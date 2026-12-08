@@ -1,0 +1,20 @@
+{
+  "name": "@tandem/desktop",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Tandem desktop app (Electron main + preload + renderer)",
+  "license": "MIT",
+  "main": "dist/main/main.cjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && node scripts/bundle.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev": "pnpm run build && electron .",
+    "pack:win": "pnpm run build && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2"
+  }
+}

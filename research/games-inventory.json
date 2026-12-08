@@ -1,0 +1,131 @@
+[
+  {
+    "name": "INSIDE",
+    "source": "steam",
+    "appid": "304430",
+    "buildid": "17981020",
+    "installed": true,
+    "engine": "Unity (legacy, no Assembly-CSharp)",
+    "engine_evidence": [
+      "INSIDE_Data/Managed/UnityEngine.dll"
+    ],
+    "mod_frameworks": "game logic is not in managed code: native hooks + reverse engineering (REA)",
+    "signals": [
+      "steam_api"
+    ],
+    "viability": "baixa",
+    "reason": "Single-player, Unity 5.0.4 com lógica fora do C# gerenciado (sem Assembly-CSharp): hook nativo + REA."
+  },
+  {
+    "name": "Monster Hunter: World",
+    "source": "steam",
+    "appid": "582010",
+    "buildid": "15539686",
+    "installed": true,
+    "engine": "unknown",
+    "engine_evidence": [],
+    "mod_frameworks": "unknown engine: start with playbook/reverse-engineering.md",
+    "signals": [
+      "steam_api"
+    ],
+    "viability": "nao-precisa",
+    "reason": "Online co-op nativo."
+  },
+  {
+    "name": "Maneater",
+    "source": "steam",
+    "appid": "629820",
+    "buildid": "7837297",
+    "installed": true,
+    "engine": "Unreal Engine 4 or 5",
+    "engine_evidence": [
+      "maneater-windowsnoeditor.pak"
+    ],
+    "mod_frameworks": "UE4SS (Lua and C++ mods), Dumper-7 SDK dump, DLL hooks",
+    "signals": [],
+    "viability": "media",
+    "reason": "Single-player, UE 4.25 sem packer: UE4SS + Dumper-7. Melhor candidato a PoC."
+  },
+  {
+    "name": "Raft",
+    "source": "steam",
+    "appid": "648800",
+    "buildid": "22312909",
+    "installed": true,
+    "engine": "Unity (Mono)",
+    "engine_evidence": [
+      "unityplayer.dll",
+      "assembly-csharp.dll"
+    ],
+    "mod_frameworks": "BepInEx or MelonLoader, dnSpyEx, Harmony patches",
+    "signals": [
+      "steam_api",
+      "steam_appid"
+    ],
+    "viability": "nao-precisa",
+    "reason": "Co-op nativo; serve como laboratório Unity/BepInEx."
+  },
+  {
+    "name": "The Elder Scrolls V: Skyrim",
+    "source": "steam",
+    "appid": "72850",
+    "buildid": "15039560",
+    "installed": true,
+    "engine": "Gamebryo / Creation Engine",
+    "engine_evidence": [
+      "skyrim - animations.bsa",
+      "skyrim - interface.bsa",
+      "skyrim - meshes.bsa",
+      "skyrim - misc.bsa",
+      "skyrim - shaders.bsa"
+    ],
+    "mod_frameworks": "script extender (SKSE, F4SE, xNVSE, OBSE) plugin, Address Library, Tilted Online style design",
+    "signals": [
+      "steam_api"
+    ],
+    "viability": "baixa",
+    "reason": "Skyrim Together Reborn já existe (Path 1). Conferir edição (LE vs SE/AE)."
+  },
+  {
+    "name": "Back 4 Blood",
+    "source": "steam",
+    "appid": "924970",
+    "buildid": "14216215",
+    "installed": true,
+    "engine": "Unreal Engine 4 or 5",
+    "engine_evidence": [
+      "pakchunk0-windowsnoeditor.pak",
+      "pakchunk1-windowsnoeditor.pak",
+      "pakchunk14-windowsnoeditor.pak",
+      "pakchunk18-windowsnoeditor.pak",
+      "pakchunk21-windowsnoeditor.pak"
+    ],
+    "mod_frameworks": "UE4SS (Lua and C++ mods), Dumper-7 SDK dump, DLL hooks",
+    "signals": [
+      "anticheat_files"
+    ],
+    "viability": "fora",
+    "reason": "Anticheat presente: nada de mod (regra do projeto)."
+  },
+  {
+    "name": "Hogwarts Legacy",
+    "source": "steam",
+    "appid": "990080",
+    "buildid": "26707981",
+    "installed": true,
+    "engine": "Unreal Engine 4 or 5",
+    "engine_evidence": [
+      "global.ucas",
+      "global.utoc",
+      "pakchunk0-windowsnoeditor.pak",
+      "pakchunk0-windowsnoeditor.ucas",
+      "pakchunk0-windowsnoeditor.utoc"
+    ],
+    "mod_frameworks": "UE4SS (Lua and C++ mods), Dumper-7 SDK dump, DLL hooks",
+    "signals": [
+      "eos"
+    ],
+    "viability": "media",
+    "reason": "Single-player. Mods da comunidade existem (Wandrealm playable, HogWarp abandoned)."
+  }
+]

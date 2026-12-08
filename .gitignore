@@ -1,0 +1,31 @@
+# deps e builds
+node_modules/
+dist/
+release/
+builds/*
+!builds/.gitkeep
+installers/out/
+*.tsbuildinfo
+__pycache__/
+*.pyc
+
+# estado privado da máquina (regra do Co-op Anything: local/ nunca vai pro git)
+local/
+*.log
+
+# nada de arquivo de jogo, dump ou save no repo
+*.pak
+*.utoc
+*.ucas
+*.sav
+*.dmp
+*.exe
+*.dll
+!adapters/**/fixtures/**/*.dll
+saves/
+dumps/
+gamecopies/
+
+.env
+.env.*
+.DS_Store

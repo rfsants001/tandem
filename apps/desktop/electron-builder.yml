@@ -1,0 +1,19 @@
+appId: io.github.rfsants001.tandem
+productName: Tandem
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/main/**
+  - dist/preload/**
+  - renderer/**
+  - package.json
+asar: true
+npmRebuild: false
+win:
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
