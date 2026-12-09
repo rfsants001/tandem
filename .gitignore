@@ -29,3 +29,6 @@ gamecopies/
 .env
 .env.*
 .DS_Store
+
+# documentação SDD é local (não vai pro GitHub), mesmo padrão do babelforge
+docs/

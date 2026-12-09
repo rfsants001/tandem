@@ -5,7 +5,7 @@ Co-op Anything's detector (upstream/coop-anything, MIT) and adds Tandem's own ve
 Extra folders outside Steam can be passed with --game-dir.
 
     python3 tools/steam_scan.py                          # auto: Windows Steam via /mnt/c or C:\\
-    python3 tools/steam_scan.py --steam "D:/Steam" --json research/games-inventory.json
+    python3 tools/steam_scan.py --steam "D:/Steam" --json docs/research/games-inventory.json
     python3 tools/steam_scan.py --game-dir "/mnt/d/Games/SomeGame"
 
 Pure standard library. Output never contains user names or absolute paths, only game names,

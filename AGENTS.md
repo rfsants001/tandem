@@ -3,17 +3,20 @@
 > Entrada única pra **qualquer agente** (Codex, Claude Code, Gemini CLI…). Curto de propósito: leia só o que a tarefa pede.
 
 ## O que é
-App desktop **Windows** (Electron) + mods por jogo que transformam jogos **single-player** em **co-op LAN pra 2 jogadores**, em 2 PCs, sem servidor externo. Base de conhecimento: [Co-op Anything](upstream/coop-anything) (submodule, MIT). **MIT.**
+**Plataforma genérica** (app desktop Windows em Electron + núcleo de rede + runtimes por engine + perfis por jogo) que transforma jogos **single-player de qualquer engine** em **co-op LAN pra 2 jogadores**, em 2 PCs, sem servidor externo. Nenhum jogo é "o foco": jogos específicos só validam runtimes. Base de conhecimento: [Co-op Anything](upstream/coop-anything) (submodule, MIT). **MIT.**
 
 ## Ordem de leitura (economize tokens)
 1. Este arquivo.
-2. [docs/upstream-architecture.md](docs/upstream-architecture.md): resumo do Co-op Anything. **Não releia o upstream inteiro**; vá direto à página do playbook que a tarefa pede.
-3. O plano do jogo em que vai trabalhar: `games/<slug>/PLAN.md` + `NOTES.md`.
-4. Mexendo no app: [specs/app-desktop.md](specs/app-desktop.md).
-5. Dependência ou código de terceiro: [docs/references.md](docs/references.md).
-6. Pesquisa já feita, **não refaça**: [research/games-inventory.md](research/games-inventory.md), [docs/environment.md](docs/environment.md).
+2. A sua tarefa em [docs/TASKS.md](docs/TASKS.md) + a seção citada da [docs/TECHNICAL_SPECIFICATION.md](docs/TECHNICAL_SPECIFICATION.md).
+3. Mudança estrutural: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) + [docs/adr/](docs/adr/README.md). Segurança, arquivos do jogo, rede ou deps: [docs/SECURITY.md](docs/SECURITY.md).
+4. Requisito/prioridade: [docs/PRD.md](docs/PRD.md), [docs/ROADMAP.md](docs/ROADMAP.md).
+5. Co-op Anything: [docs/upstream-architecture.md](docs/upstream-architecture.md). **Não releia o upstream inteiro**; vá direto à página do playbook que a tarefa pede.
+6. Trabalho num jogo de validação: `docs/games/<slug>/PLAN.md` + `games/<slug>/NOTES.md`.
+7. Pesquisa já feita, **não refaça**: [docs/research/](docs/research/games-inventory.md), [docs/references.md](docs/references.md), [docs/environment.md](docs/environment.md).
+Índice completo: [docs/README.md](docs/README.md).
 
 ## Regras invioláveis
+0. **Genérico primeiro.** Nada de nome, classe ou regra de jogo específico em `apps/`, `packages/`, `core/` ou `adapters/`. Jogo específico só em `games/<slug>/`. Código que se repete em 2 jogos sobe pra camada de cima (ADR-003).
 1. **Só jogos comprados legalmente.** Testes, docs e fixtures do repo usam só cópias legítimas.
 2. **Sem bypass:** não contornar DRM nem anticheat; não mexer em jogo com anticheat; não tocar em servidor oficial nem em partida pública.
 3. **Nunca tocar no install nem nos saves do dono.** Trabalhar numa cópia de teste; backup antes de qualquer escrita.
@@ -33,7 +36,7 @@ Notas **durante** o trabalho em `games/<slug>/NOTES.md`, não no fim.
 - Código, identificadores, commits: **inglês**. Docs e UI: **PT-BR**.
 - TypeScript strict no app. Python sem dependências nas tools.
 - Commits Conventional Commits, 1 tarefa = 1 commit. Sem `Co-Authored-By`.
-- Fluxo SDD: spec em `specs/` antes de código novo de produto.
+- Fluxo SDD: toda doc em `docs/` (spec, ADR, tasks). Uma tarefa do `docs/TASKS.md` por vez, 1 commit, done-when verificado. Não commitar/pushar sem pedido do mantenedor.
 
 ## Comandos
 ```bash
@@ -45,7 +48,7 @@ pnpm pack:win                        # instalador NSIS (precisa do binário do E
 ```
 
 ## Mapa
-`apps/desktop` (Electron) · `packages/` (game-library, engine-detector, mod-installer, lan; a portar do babelforge) · `core/` (código de rede/sync compartilhado entre adapters) · `adapters/{unity,unreal,custom}` · `games/<slug>/` (plano, notas, mod por jogo) · `tools/` · `research/` · `tests/` · `docs/` · `specs/` · `upstream/coop-anything` (somente leitura) · `builds/`, `installers/` (saída, gitignored).
+`apps/desktop` (Electron) · `packages/` (contracts, game-library, engine-detector, profile-registry, mod-installer, lan-lobby) · `core/` (`tandem_core`, C++ com ABI C) · `adapters/<runtime>/` (ue4ss, bepinex-mono, bepinex-il2cpp, native) · `games/<slug>/` (perfil, hooks, pacote, NOTES) · `tools/` · `tests/` · `docs/` (toda a documentação) · `upstream/coop-anything` (somente leitura) · `builds/`, `installers/` (saída).
 
 ## Colaboração Codex ↔ Claude Code
-Toda descoberta vai pra Markdown no repo (o `NOTES.md` do jogo, `research/` ou `docs/`). Antes de analisar algo, procure se já foi feito. Ao terminar uma sessão, deixe em `games/<slug>/NOTES.md` o estado e o próximo passo.
+Toda descoberta vai pra Markdown em `docs/` (ou no `games/<slug>/NOTES.md` durante o trabalho num jogo). Antes de analisar algo, procure se já foi feito. Ao terminar uma sessão, deixe em `games/<slug>/NOTES.md` o estado e o próximo passo.
