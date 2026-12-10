@@ -239,3 +239,6 @@ export async function detectEngine(gameDir: string, source: DetectionSource = { 
     ...preliminaryViability(runtime, anticheat),
   };
 }
+
+export { readPeIdentity } from "./pe-identity.js";
+export type { PeIdentity } from "./pe-identity.js";
