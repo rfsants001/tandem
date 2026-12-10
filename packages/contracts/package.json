@@ -1,0 +1,17 @@
+{
+  "name": "@tandem/contracts",
+  "private": true,
+  "version": "0.0.1",
+  "license": "MIT",
+  "type": "module",
+  "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "schemas": "pnpm run build && node scripts/schemas.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": { "zod": "4.6.7" },
+  "devDependencies": { "vitest": "4.1.12", "vite": "7.3.8", "typescript": "^5.9.0" }
+}
