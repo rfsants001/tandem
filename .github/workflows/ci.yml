@@ -32,7 +32,8 @@ jobs:
           python-version: '3.14'
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
       - run: pnpm build
+      - run: pnpm typecheck
       - run: pnpm validate:profiles
+      - run: pnpm -r --if-present test
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m unittest discover -s tests
