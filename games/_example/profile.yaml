@@ -1,0 +1,18 @@
+schema: tandem.profile/1
+slug: example
+name: Synthetic Game
+runtime: native
+engine:
+  name: Synthetic Engine
+builds:
+  - store: manual
+    exe: fixture.exe
+    sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+level: L0
+tickHz: 30
+player:
+  locate: { kind: hook, value: findPlayer }
+  puppet: { strategy: marker, value: player }
+entities: []
+events: []
+knownIssues: []

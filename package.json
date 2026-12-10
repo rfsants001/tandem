@@ -9,10 +9,13 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test && python3 -m unittest discover -s tests",
+    "validate:profiles": "pnpm --filter @tandem/contracts build && node tools/validate_profiles.mjs",
     "dev:desktop": "pnpm --filter @tandem/desktop dev",
     "pack:win": "pnpm --filter @tandem/desktop pack:win"
   },
   "devDependencies": {
-    "typescript": "^5.9.0"
+    "@tandem/contracts": "workspace:*",
+    "typescript": "^5.9.0",
+    "yaml": "2.9.1"
   }
 }
