@@ -1,0 +1,205 @@
+diff --git a/mod/CanEmAllCoop/Avatar/RemoteAvatar.cs b/mod/CanEmAllCoop/Avatar/RemoteAvatar.cs
+index 712bcfc..500f3a3 100644
+--- a/mod/CanEmAllCoop/Avatar/RemoteAvatar.cs
++++ b/mod/CanEmAllCoop/Avatar/RemoteAvatar.cs
+@@ -145,8 +145,24 @@ internal sealed class RemoteAvatar
+         float bodyBottom = bottom;
+         float bodyTop = _headY - headD * 0.35f;
+         float bodyH = Mathf.Max(r * 2f, bodyTop - bodyBottom);
+-        Prim(PrimitiveType.Capsule, "Body", _visual, visLayer,
+-            new Vector3(center.x, bodyBottom + bodyH * 0.5f, center.z), new Vector3(r * 2f, bodyH * 0.5f, r * 2f), tintColor, true);
++        // The simulation collider is separate. Only the silhouette and slot-colored workwear change.
++        float waist = bodyBottom + bodyH * 0.44f;
++        float torso = bodyBottom + bodyH * 0.73f;
++        var pants = new Color(0.14f, 0.18f, 0.25f);
++        var boots = new Color(0.08f, 0.09f, 0.12f);
++        var reflective = new Color(0.9f, 0.87f, 0.55f);
++        Prim(PrimitiveType.Cube, "WorkVest", _visual, visLayer,
++            new Vector3(center.x, torso, center.z), new Vector3(r * 1.85f, bodyH * 0.52f, r * 1.25f), tintColor, true);
++        Prim(PrimitiveType.Cube, "ReflectiveBand", _visual, visLayer,
++            new Vector3(center.x, torso - bodyH * 0.13f, center.z), new Vector3(r * 1.88f, bodyH * 0.055f, r * 1.28f), reflective, false);
++        for (int side = -1; side <= 1; side += 2)
++        {
++            float legX = center.x + side * r * 0.46f;
++            Prim(PrimitiveType.Cube, side < 0 ? "LegL" : "LegR", _visual, visLayer,
++                new Vector3(legX, (waist + bodyBottom) * 0.5f, center.z), new Vector3(r * 0.75f, waist - bodyBottom, r * 0.9f), pants, true);
++            Prim(PrimitiveType.Cube, side < 0 ? "BootL" : "BootR", _visual, visLayer,
++                new Vector3(legX, bodyBottom + bodyH * 0.06f, center.z + r * 0.13f), new Vector3(r * 0.81f, bodyH * 0.12f, r * 1.16f), boots, true);
++        }
+
+         var headPivot = NewChild("Head", _visual, visLayer).transform;
+         headPivot.localPosition = new Vector3(center.x, _headY, center.z);
+diff --git a/mod/CanEmAllCoop/CoopConfig.cs b/mod/CanEmAllCoop/CoopConfig.cs
+index 6ed5b59..67d8459 100644
+--- a/mod/CanEmAllCoop/CoopConfig.cs
++++ b/mod/CanEmAllCoop/CoopConfig.cs
+@@ -5,6 +5,7 @@ using UnityEngine;
+ namespace CanEmAllCoop;
+
+ public enum PaceMode { Neutral, Free }
++public enum SessionBadgeCorner { BottomRight, BottomLeft, TopRight, TopLeft, Off }
+ public enum ReadyPolicy { All, Majority, AllWithTimeout }
+
+ /// <summary>
+@@ -31,6 +32,9 @@ public static class CoopConfig
+     static ConfigEntry<float> _steamConnectTimeoutSeconds;
+     static ConfigEntry<bool> _steamFriendsOnly;
+     static ConfigEntry<float> _stateLogSeconds;
++    static ConfigEntry<SessionBadgeCorner> _badgeCorner;
++
++    public static SessionBadgeCorner BadgeCorner => _badgeCorner?.Value ?? SessionBadgeCorner.BottomRight;
+
+     // [Balance]
+     public static float WorkloadExponent => _workloadExponent?.Value ?? 0.8f;
+@@ -113,6 +117,9 @@ public static class CoopConfig
+         _steamFriendsOnly = cfg.Bind("Network", "SteamFriendsOnly", false,
+             "Host (Steam): only accept session requests from users on your Steam friends list. Off by default so joining by SteamID64 also works for someone you have not added yet.");
+
++        _badgeCorner = cfg.Bind("Interface", "SessionBadgeCorner", SessionBadgeCorner.BottomRight,
++            "Screen corner used by the compact session status and notices. Off hides them; F7 remains available.");
++
+         _stateLogSeconds = cfg.Bind("Debug", "StateLogSeconds", 0f,
+             new ConfigDescription("Write a [STATE] line (role, peers, per-module state) to the BepInEx log every N seconds. 0 = off.",
+                 new AcceptableValueRange<float>(0f, 3600f)));
+diff --git a/mod/CanEmAllCoop/Flow/FlowOverlay.cs b/mod/CanEmAllCoop/Flow/FlowOverlay.cs
+index b97d312..b5dc0d8 100644
+--- a/mod/CanEmAllCoop/Flow/FlowOverlay.cs
++++ b/mod/CanEmAllCoop/Flow/FlowOverlay.cs
+@@ -14,6 +14,7 @@ internal static class FlowHud
+
+     public static void Draw()
+     {
++        if (CoopMenu.PanelOpen || CoopConfig.BadgeCorner == SessionBadgeCorner.Off || Event.current.type != EventType.Repaint) return;
+         bool toast = FlowCore.HasToast;
+         if (!Net.IsOnline && !Net.Connecting && !FlowCore.HasNotice && !toast) return;
+         Lines.Clear();
+@@ -21,37 +22,28 @@ internal static class FlowHud
+         if (Lines.Count == 0 && !toast) return;
+
+         float scale = Mathf.Max(0.75f, Screen.height / 1080f);
++        float width = Screen.width / scale, height = Screen.height / scale;
++        float panelWidth = Mathf.Min(CoopMenu.BadgeWidth, width - 32f);
++        if (panelWidth < 120f) return;
++        float offset = Net.IsOnline || Net.Connecting ? CoopMenu.BadgeHeight + 6f : 0f;
+         var saved = GUI.matrix;
+         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+         try
+         {
+-            float virtualWidth = Screen.width / scale;
+-            float w = 420f, rowH = 22f;
+-            float x = (virtualWidth - w) / 2f, y = 34f;
+-            for (int i = 0; i < Lines.Count; i++)
+-            {
+-                var r = new Rect(x, y + i * (rowH + 2f), w, rowH);
+-                GUI.Box(r, "");
+-                GUI.Label(new Rect(r.x + 8f, r.y + 2f, r.width - 16f, rowH - 2f), Lines[i]);
+-            }
+-            if (toast) DrawToast(virtualWidth, y + Lines.Count * (rowH + 2f) + 10f);
++            string text = toast ? FlowCore.ToastText : string.Join("\n", Lines);
++            if (text.Length > 175) text = text.Substring(0, 172) + "...";
++            const int fontSize = 12;
++            int rows = 0;
++            foreach (var part in text.Split('\n'))
++                rows += Mathf.Max(1, Mathf.CeilToInt(part.Length * fontSize * 0.55f / (panelWidth - 16f)));
++            float panelHeight = Mathf.Clamp(rows * 16f + 12f, 30f, 128f);
++            var rect = CoopMenu.CornerRect(width, height, panelWidth, panelHeight, offset);
++            OpaqueBox.Draw(rect, text, fontSize, new Color(0.11f, 0.10f, 0.19f),
++                toast ? new Color(1f, 0.78f, 0.85f) : Color.white, bold: toast, wrap: true);
+         }
+         finally { GUI.matrix = saved; }
+     }
+
+-    /// <summary>Red box with the wrapped message. Drawn with OpaqueBox (GUI.Box only: other IMGUI calls are stripped in this build).</summary>
+-    static void DrawToast(float virtualWidth, float y)
+-    {
+-        const int fontSize = 18;
+-        float w = Mathf.Min(680f, virtualWidth - 40f);
+-        string text = FlowCore.ToastText;
+-        int lines = 0;
+-        foreach (var part in text.Split('\n')) lines += Mathf.Max(1, Mathf.CeilToInt(part.Length * fontSize * 0.52f / (w - 24f)));
+-        float h = lines * (fontSize + 5f) + 18f;
+-        var rect = new Rect((virtualWidth - w) / 2f, y, w, h);
+-
+-        OpaqueBox.Draw(rect, text, fontSize, new Color(0.55f, 0.06f, 0.06f, 1f), Color.white, bold: true, wrap: true);
+-    }
+ }
+
+ /// <summary>Injected MonoBehaviour that only draws FlowHud. A failure to create it just means no on-screen hints.</summary>
+diff --git a/mod/CanEmAllCoop/Net/Net.cs b/mod/CanEmAllCoop/Net/Net.cs
+index 794eaad..33118cc 100644
+--- a/mod/CanEmAllCoop/Net/Net.cs
++++ b/mod/CanEmAllCoop/Net/Net.cs
+@@ -906,6 +906,12 @@ public static class Net
+           .Append(" pkts=").Append(PacketsSent).Append('/').Append(PacketsReceived)
+           .Append(" backlog=").Append(_t?.Backlog ?? 0)
+           .Append(" stalls=").Append(_stallEvents);
++        int rtt = -1;
++        if (IsClient) rtt = GetPingMs(HostPeer);
++        else if (IsHost)
++            foreach (var peer in Peers)
++                if (!peer.IsHost) rtt = Math.Max(rtt, GetPingMs(peer));
++        if (rtt >= 0) sb.Append(" rttMs=").Append(rtt);
+         if (_t != null && _t.Kind == "Steam")
+             sb.Append(" relay=").Append(SteamStates.Availability(SteamNative.RelayAvailability()));
+         string d = _t?.StatusDetail;
+diff --git a/mod/CanEmAllCoop/UI/CoopMenu.cs b/mod/CanEmAllCoop/UI/CoopMenu.cs
+index b28dfbf..bb2e773 100644
+--- a/mod/CanEmAllCoop/UI/CoopMenu.cs
++++ b/mod/CanEmAllCoop/UI/CoopMenu.cs
+@@ -143,21 +143,46 @@ internal static class CoopMenu
+         finally { GUI.matrix = saved; }
+     }
+
++    internal const float BadgeWidth = 258f;
++    internal const float BadgeHeight = 50f;
++    internal static bool PanelOpen => _open;
++
++    internal static Rect CornerRect(float width, float height, float panelWidth, float panelHeight, float offset)
++    {
++        const float margin = 16f;
++        var corner = CoopConfig.BadgeCorner;
++        bool left = corner == SessionBadgeCorner.BottomLeft || corner == SessionBadgeCorner.TopLeft;
++        bool bottom = corner == SessionBadgeCorner.BottomLeft || corner == SessionBadgeCorner.BottomRight;
++        float x = left ? margin : width - margin - panelWidth;
++        float y = bottom ? height - margin - offset - panelHeight : margin + offset;
++        return new Rect(x, Mathf.Clamp(y, margin, Mathf.Max(margin, height - margin - panelHeight)), panelWidth, panelHeight);
++    }
++
+     static void DrawHud(float virtualWidth)
+     {
++        if (_open || CoopConfig.BadgeCorner == SessionBadgeCorner.Off || Event.current.type != EventType.Repaint) return;
+         if (!Net.IsOnline && !Net.Connecting) return;
+-        string text = Net.Connecting ? Net.Status : $"CO-OP {Net.Role}  {Net.PlayerCount} player(s)";
+-        var pace = CoopUI.GetPaceText();
+-        if (!Net.Connecting && !string.IsNullOrEmpty(pace)) text += "  " + pace;
+-        if (Net.IsClient)
++
++        float width = Mathf.Min(BadgeWidth, virtualWidth - 32f);
++        if (width < 120f) return;
++        float virtualHeight = Screen.height / Mathf.Max(0.75f, Screen.height / 1080f);
++        var rect = CornerRect(virtualWidth, virtualHeight, width, BadgeHeight, 0f);
++        bool waiting = Net.Connecting || (Net.IsHost && Net.PlayerCount <= 1);
++        string heading = Net.Connecting ? "Conectando ao anfitrião" : waiting ? "Aguardando jogador" : "Sessão conectada";
++        string detail = Net.Connecting ? "Tandem  ·  Co-op" : Net.PlayerCount == 1 ? "1 jogador conectado" : $"{Net.PlayerCount} jogadores conectados";
++        int ping = Net.IsClient ? Net.GetPingMs(Net.HostPeer) : -1;
++        if (ping >= 0) detail += $"  ·  {ping} ms";
++        var background = new Color(0.11f, 0.10f, 0.19f);
++        OpaqueBox.Draw(rect, "", 12, background, Color.white, bold: false, wrap: false);
++        var savedContent = GUI.contentColor;
++        try
+         {
+-            int ping = Net.GetPingMs(Net.HostPeer);
+-            if (ping >= 0) text += $"  {ping} ms";
++            GUI.contentColor = waiting ? new Color(1f, 0.84f, 0.58f) : new Color(0.46f, 1f, 0.87f);
++            GUI.Label(new Rect(rect.x + 12f, rect.y + 4f, rect.width - 24f, 21f), heading);
++            GUI.contentColor = Color.white;
++            GUI.Label(new Rect(rect.x + 12f, rect.y + 24f, rect.width - 24f, 21f), detail);
+         }
+-        float w = Net.Connecting ? Mathf.Min(virtualWidth - 20f, 640f) : 360f;
+-        var r = new Rect((virtualWidth - w) / 2f, 6f, w, 22f);
+-        GUI.Box(r, "");
+-        GUI.Label(new Rect(r.x + 8f, r.y + 2f, r.width - 16f, 20f), text);
++        finally { GUI.contentColor = savedContent; }
+     }
+
+     // The panel is laid out twice: once to measure the height for the background box, once to draw.
