@@ -12,13 +12,14 @@ export const Observation = z.strictObject({
   startupTimeoutSeconds: z.number().int().min(15).max(600).default(300),
 });
 type Observation = z.infer<typeof Observation>;
-type NetworkSample = { backlog: number; stalls: number; sendFailures: number; rttMs?: number };
+export type NetworkSample = { backlog: number; stalls: number; sendFailures: number; rttMs?: number; framePeakMs?: number };
 export type SessionStatus =
   | { state: 'idle' | 'waiting' | 'startup-timeout' | 'stale' | 'route-lost' | 'closed' | 'left' }
   | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample };
 
 function networkSample(suffix: string): NetworkSample | undefined {
-  const net = suffix.split(' | ', 3)[1];
+  const sections = suffix.split(' | ');
+  const net = sections[1];
   if (!net?.startsWith('net: ')) return undefined;
   const value = (name: string) => {
     const token = net.split(' ').find((field) => field.startsWith(name + '='));
@@ -29,8 +30,20 @@ function networkSample(suffix: string): NetworkSample | undefined {
   const stalls = value('stalls');
   const sendFailures = value('sendFail');
   const rttMs = value('rttMs');
+  const framePeak = sections.find((section) => section.startsWith('Debug: '))
+    ?.match(/\bframeMs avg=[\d.,]+ max=([0-9]{1,7})(?:\s|$)/)?.[1];
   if (backlog === undefined || stalls === undefined || sendFailures === undefined) return undefined;
-  return { backlog, stalls, sendFailures, ...(rttMs === undefined ? {} : { rttMs }) };
+  return {
+    backlog, stalls, sendFailures,
+    ...(rttMs === undefined ? {} : { rttMs }),
+    ...(framePeak === undefined ? {} : { framePeakMs: Number(framePeak) }),
+  };
+}
+
+export function describeSample(sample: NetworkSample) {
+  return 'Fila de rede: ' + sample.backlog + ' · pausas reportadas: ' + sample.stalls + ' · falhas de envio: ' + sample.sendFailures
+    + ' · RTT: ' + (sample.rttMs === undefined ? 'indisponível' : sample.rttMs + ' ms')
+    + (sample.framePeakMs === undefined ? '' : ' · pico de frame na amostra: ' + sample.framePeakMs + ' ms');
 }
 
 async function openLog(root: string, logPath: string) {

@@ -418,7 +418,8 @@
     at('session-network').hidden = !network;
     if (network) at('session-network').textContent = 'Fila de rede: ' + network.backlog
       + ' · Pausas reportadas: ' + network.stalls + ' · Falhas de envio: ' + network.sendFailures
-      + ' · RTT: ' + (network.rttMs === undefined ? 'indisponível' : network.rttMs + ' ms');
+      + ' · RTT: ' + (network.rttMs === undefined ? 'indisponível' : network.rttMs + ' ms')
+      + (network.framePeakMs === undefined ? '' : ' · Pico de frame na amostra: ' + network.framePeakMs + ' ms');
     at('leave-session').hidden = status.state === 'closed';
     at('dismiss-session').hidden = status.state !== 'closed';
     at('copy-active-address').hidden = sessionContext?.role !== 'host' || !['hosting', 'connected'].includes(status.state);

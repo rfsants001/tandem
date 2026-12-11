@@ -14,7 +14,7 @@ import { GameBuildMismatch, Installer, type InstallPlan, type Package } from '..
 import { catalogPins, readPackage, selectPackage } from '../installer/package-catalog.js';
 import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
-import { Observation, observeSession, type SessionStatus } from '../online/session-log.js';
+import { describeSample, Observation, observeSession, type NetworkSample, type SessionStatus } from '../online/session-log.js';
 
 async function requestGameClose(child: ChildProcess, program: string) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
@@ -76,9 +76,10 @@ export function registerWorkflow(
   let active: {
     child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string;
     observe: Awaited<ReturnType<typeof observeSession>>;
-    network?: { backlog: number; stalls: number; sendFailures: number; rttMs?: number };
+    network?: NetworkSample;
   } | undefined;
   let lastStatus: SessionStatus['state'] = 'idle';
+  let lastNetwork: { root: string; sample: NetworkSample } | undefined;
   let queue: Promise<unknown> = Promise.resolve();
   log.add('Tandem ' + app.getVersion() + ' iniciado.');
 
@@ -417,6 +418,10 @@ export function registerWorkflow(
     lastStatus = 'waiting';
     child.once('exit', () => {
       if (active?.child === child) {
+        if (active.network) {
+          lastNetwork = { root: active.root, sample: active.network };
+          log.add('Última amostra da sessão via ' + active.mode + ' · ' + describeSample(active.network));
+        }
         active = undefined;
         lastStatus = 'closed';
         log.add('Jogo encerrado. Sessão finalizada.');
@@ -507,11 +512,10 @@ export function registerWorkflow(
       const text = tail.toString('utf8', 0, bytesRead);
       const loaded = text.includes(acceptance.loadMarker);
       const errors = text.match(/\[(?:Error|Fatal)\s*:/gi)?.length ?? 0;
+      const sample = active?.root === target ? active.network : lastNetwork?.root === target ? lastNetwork.sample : undefined;
       const summary = 'Runtime · ' + slug + ': ' + (loaded ? 'carregamento identificado' : 'marcador de carregamento ausente no trecho lido')
         + ' · ' + errors + ' erros no trecho recente.'
-        + (active?.root === target && active.network ? '\nRede · fila: ' + active.network.backlog
-          + ' · pausas reportadas: ' + active.network.stalls + ' · falhas de envio: ' + active.network.sendFailures
-          + ' · RTT: ' + (active.network.rttMs === undefined ? 'indisponível' : active.network.rttMs + ' ms') : '');
+        + (sample ? '\nÚltima amostra · ' + describeSample(sample) : '');
       log.add(summary);
       return summary;
     } finally {

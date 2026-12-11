@@ -78,6 +78,6 @@ it('expires startup waiting and reads available network counters without inventi
   await writeFile(log, online.trimEnd() + counters + '\n');
   expect(await observe()).toMatchObject({ state: 'connected', network: { backlog: 17, stalls: 2, sendFailures: 3 } });
   expect(await observe()).not.toHaveProperty('network.rttMs');
-  await appendFile(log, online.trimEnd() + counters + ' rttMs=41 | flow: state=Running\n');
-  expect(await observe()).toMatchObject({ state: 'connected', network: { rttMs: 41 } });
+  await appendFile(log, online.trimEnd() + counters + ' rttMs=41 | flow: state=Running | Debug: frameMs avg=16,3 max=79\n');
+  expect(await observe()).toMatchObject({ state: 'connected', network: { rttMs: 41, framePeakMs: 79 } });
 });
