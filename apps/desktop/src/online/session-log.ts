@@ -1,0 +1,104 @@
+import { open, realpath } from 'node:fs/promises';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { z } from 'zod';
+
+export const Observation = z.strictObject({
+  flag: z.string().regex(/^--[a-z][a-z0-9-]*=\d+$/),
+  linePrefix: z.string().min(1).max(120),
+  statePattern: z.string().min(1).max(300),
+  roles: z.strictObject({ host: z.string(), client: z.string(), offline: z.string() }),
+  transport: z.string().min(1),
+  maxPlayers: z.number().int().min(2).max(32),
+});
+type Observation = z.infer<typeof Observation>;
+export type SessionStatus =
+  | { state: 'idle' | 'waiting' | 'stale' | 'route-lost' | 'closed' | 'left' }
+  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[] };
+
+async function openLog(root: string, logPath: string) {
+  const path = await realpath(join(root, logPath)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  if (!path) return undefined;
+  const location = relative(root, path);
+  if (!location || isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) {
+    throw new Error('O log aponta para fora da pasta do jogo.');
+  }
+  return open(path, 'r');
+}
+
+const tailLimit = 64 * 1024;
+const stateTimeout = 12_000;
+
+export async function observeSession(root: string, logPath: string, config: Observation, role: 'host' | 'client') {
+  const pattern = new RegExp(config.statePattern);
+  const initial = await openLog(root, logPath);
+  const before = await initial?.stat().then(async (info) => {
+    if (!info.isFile()) throw new Error('O log selecionado não é um arquivo.');
+    const anchor = Buffer.alloc(Math.min(info.size, 256));
+    await initial.read(anchor, 0, anchor.length, info.size - anchor.length);
+    return { info, anchor };
+  }).finally(() => initial.close());
+  let last: { observedAt: number; status: SessionStatus } | undefined;
+  let lastLine: string | undefined;
+  let wasOnline = false;
+
+  return async (now = Date.now()): Promise<SessionStatus> => {
+    const file = await openLog(root, logPath);
+    if (file) {
+      try {
+        const info = await file.stat();
+        if (!info.isFile()) throw new Error('O log selecionado não é um arquivo.');
+        const sameFile = before && info.ino === before.info.ino && info.dev === before.info.dev;
+        const unchanged = sameFile && info.size === before.info.size && info.mtimeMs === before.info.mtimeMs;
+        if (!unchanged) {
+          const start = Math.max(0, info.size - tailLimit);
+          const content = Buffer.alloc(info.size - start);
+          const { bytesRead } = await file.read(content, 0, content.length, start);
+          const text = content.toString('utf8', 0, bytesRead);
+          const lines = text.split('\n');
+          lines.pop(); // Wait for the writer to finish the current line.
+          const entry = lines.findLastIndex((line) => line.startsWith(config.linePrefix));
+          if (entry >= 0) {
+            const line = lines[entry]!;
+            const match = pattern.exec(line)?.groups;
+            const position = start + (entry ? 1 + Buffer.byteLength(lines.slice(0, entry).join('\n')) : 0);
+            // BepInEx can reopen the same file with truncation. Compare a boundary sample before skipping old lines.
+            let oldEntry = false;
+            if (sameFile && position < before.info.size && info.size >= before.info.size) {
+              const anchor = Buffer.alloc(before.anchor.length);
+              await file.read(anchor, 0, anchor.length, before.info.size - anchor.length);
+              oldEntry = anchor.equals(before.anchor);
+            }
+            // Later unrelated appends must not renew the same observation.
+            const identity = [info.dev, info.ino, position, line].join('|');
+            if (match && !oldEntry && lastLine !== identity) {
+              lastLine = identity;
+              const count = Number(match.count);
+              if (match.role === config.roles.offline && wasOnline) {
+                last = { observedAt: Math.min(now, info.mtimeMs), status: { state: 'left' } };
+              }
+              if (match.role === config.roles[role] && match.transport === config.transport
+                && Number.isInteger(count) && count >= (role === 'host' ? 1 : 2) && count <= config.maxPlayers) {
+                wasOnline = true;
+                const players = Array.from((match.roster ?? '').matchAll(/(?:^|,)([^,\r\n]{1,80})#(\d{1,2})(?=,|$)/g), (peer) => ({
+                  slot: Number(peer[2]),
+                  name: peer[1]!.replace(/[\p{Cc}\p{Cf}]/gu, '').trim(),
+                }));
+                const validRoster = players.length === count && new Set(players.map(({ slot }) => slot)).size === count
+                  && players.every(({ name, slot }) => name && slot < config.maxPlayers);
+                last = { observedAt: Math.min(now, info.mtimeMs), status: { state: count > 1 ? 'connected' : 'hosting', count, players: validRoster ? players : [] } };
+              }
+            }
+          }
+        }
+      } finally {
+        await file.close();
+      }
+    }
+    if (!last) return { state: 'waiting' };
+    if (last.status.state === 'left') return last.status;
+    return now - last.observedAt <= stateTimeout ? last.status : { state: 'stale' };
+  };
+}

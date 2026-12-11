@@ -1,0 +1,21 @@
+schema: tandem.profile/1
+slug: can-em-all
+name: Can 'Em All
+runtime: bepinex-il2cpp
+engine:
+  name: Unity
+  version: "6000.2.15f1"
+builds:
+  - store: manual
+    exe: Can 'Em All.exe
+    sha256: 31a18eb5671e8679721fded9766c08d3331bb8025a4dccc4e1ffd89af6581d86
+level: L0
+tickHz: 30
+player:
+  locate: { kind: hook, value: external-mod }
+  puppet: { strategy: marker, value: external-mod }
+entities: []
+events: []
+knownIssues:
+  - A identificação do executável é preliminar. O Steam Build ID e a compatibilidade com o mod precisam de validação em cópias legítimas de teste.
+  - Multiplayer por IP VPN e a sincronização do saldo aguardam teste real em dois PCs.

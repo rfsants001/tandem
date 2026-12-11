@@ -1,0 +1,239 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { z } from 'zod';
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const entry = z.object({ path: z.string(), sha256: digest, bucket: z.enum(['payload', 'notices']) });
+export const stagedPackage = z.object({
+  schema: z.literal('tandem.external-package/1'),
+  slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  release: z.object({ version: z.string(), sha256: digest }),
+  buildCandidate: z.object({ files: z.array(entry.omit({ bucket: true })).min(1) }),
+  files: z.array(entry).min(1).max(1024),
+});
+type Package = z.infer<typeof stagedPackage>;
+const change = z.object({ path: z.string(), after: digest, before: digest.nullable() });
+const journalSchema = z.object({
+  target: z.string(),
+  slug: z.string(),
+  phase: z.enum(['applying', 'installed', 'restoring']),
+  files: z.array(change),
+  verified: z.array(entry.omit({ bucket: true }).extend({ runtimeConfig: z.boolean() })).optional(),
+  directories: z.array(z.string()),
+});
+type Journal = z.infer<typeof journalSchema>;
+export type InstallPlan = { slug: string; version: string; changes: z.infer<typeof change>[] };
+
+const reserved = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
+
+function parts(path: string) {
+  const segments = path.split('/');
+  if (segments.some((part) => !part || part === '.' || part === '..' || /[ .]$/.test(part)
+    || reserved.test(part) || /[\x00-\x1f<>:"\\|?*]/.test(part))) throw new Error('Caminho inseguro no pacote.');
+  return segments;
+}
+
+async function guarded(root: string, path: string) {
+  let current = root;
+  for (const segment of parts(path)) {
+    current = join(current, segment);
+    const metadata = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (metadata?.isSymbolicLink()) throw new Error('O pacote aponta para um link ou junção.');
+    if (metadata) {
+      const target = relative(root, await realpath(current));
+      if (isAbsolute(target) || target === '..' || target.startsWith('..' + sep)) {
+        throw new Error('O destino está fora da cópia de teste.');
+      }
+    }
+  }
+  return current;
+}
+
+async function checksum(path: string): Promise<string | null> {
+  const metadata = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (!metadata) return null;
+  if (!metadata.isFile()) throw new Error('O caminho do pacote não é um arquivo comum.');
+  const hash = createHash('sha256');
+  for await (const data of createReadStream(path)) hash.update(data);
+  return hash.digest('hex');
+}
+
+async function replaceFile(source: string | Buffer, target: string, expected: string) {
+  const temporary = join(dirname(target), '.tandem-' + randomUUID() + '.tmp');
+  try {
+    if (typeof source === 'string') await copyFile(source, temporary);
+    else await writeFile(temporary, source, { flag: 'wx' });
+    if (await checksum(temporary) !== expected) throw new Error('O hash mudou durante a cópia.');
+    await rename(temporary, target);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+export function trustedManifest(data: Buffer, pins: Record<string, string>) {
+  const pkg = stagedPackage.parse(JSON.parse(data.toString('utf8')));
+  const identity = createHash('sha256').update(data).digest('hex');
+  if (pins[pkg.slug] !== identity) throw new Error('O manifesto do pacote não corresponde ao catálogo Tandem.');
+  return pkg;
+}
+
+export class Installer {
+  constructor(private readonly journalRoot: string, private readonly beforeWrite: (path: string) => void = () => {}) {}
+
+  async plan(target: string, payload: string, pkg: Package, generated?: ReadonlyMap<string, Buffer>): Promise<InstallPlan> {
+    const root = await realpath(target);
+    const sourceRoot = await realpath(payload);
+    const protectedPaths = new Set(pkg.buildCandidate.files.map(({ path }) => path.toLowerCase()));
+    for (const item of pkg.buildCandidate.files) {
+      if (await checksum(await guarded(root, item.path)) !== item.sha256) throw new Error('O build da cópia de teste não corresponde ao pacote.');
+    }
+    const seen = new Set<string>();
+    const changes: InstallPlan['changes'] = [];
+    for (const file of pkg.files) {
+      if (file.bucket !== 'payload') continue;
+      const key = file.path.toLowerCase();
+      if (seen.has(key) || protectedPaths.has(key) || /(?:^|\/)(?:saves?|savedgames)(?:\/|$)|\.(?:sav|save)$/i.test(key)) {
+        throw new Error('O pacote tenta alterar uma área protegida ou repete um caminho.');
+      }
+      seen.add(key);
+      const bytes = generated?.get(file.path);
+      const sourceHash = bytes ? createHash('sha256').update(bytes).digest('hex') : await checksum(await guarded(sourceRoot, file.path));
+      if (sourceHash !== file.sha256) throw new Error('Um arquivo do pacote não confere com seu SHA-256.');
+      const before = await checksum(await guarded(root, file.path));
+      if (bytes && before !== null && before !== file.sha256) throw new Error('A variante exige uma configuração de mod nova para preservar a existente.');
+      if (before !== file.sha256) changes.push({ path: file.path, before, after: file.sha256 });
+    }
+    return { slug: pkg.slug, version: pkg.release.version, changes };
+  }
+
+  private async transactionPath(target: string) {
+    const canonical = await realpath(target);
+    const key = process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+    return join(this.journalRoot, createHash('sha256').update(key).digest('hex'));
+  }
+
+  private async save(path: string, journal: Journal) {
+    const temporary = join(path, 'state.tmp');
+    await writeFile(temporary, JSON.stringify(journal));
+    await rename(temporary, join(path, 'state.json'));
+  }
+
+  async apply(target: string, payload: string, pkg: Package, reviewed: InstallPlan, generated?: ReadonlyMap<string, Buffer>) {
+    const root = await realpath(target);
+    const plan = await this.plan(root, payload, pkg, generated);
+    if (JSON.stringify(plan) !== JSON.stringify(reviewed)) throw new Error('Os arquivos mudaram depois da revisão. Revise o plano novamente.');
+    const payloadRoot = await realpath(payload);
+    const path = await this.transactionPath(root);
+    await mkdir(this.journalRoot, { recursive: true });
+    await mkdir(path).catch(() => { throw new Error('Há uma instalação ou recuperação pendente nesta cópia.'); });
+    const directories = new Set<string>();
+    const verified = pkg.files.filter((file) => file.bucket === 'payload').map((file) => ({
+      path: file.path, sha256: file.sha256, runtimeConfig: generated?.has(file.path) ?? false,
+    }));
+    const journal: Journal = { target: root, slug: pkg.slug, phase: 'applying', files: plan.changes, verified, directories: [] };
+    try {
+      await mkdir(join(path, 'backup'));
+      for (const [index, file] of plan.changes.entries()) {
+        const targetFile = await guarded(root, file.path);
+        if (file.before) await replaceFile(targetFile, join(path, 'backup', String(index)), file.before);
+        const segments = parts(file.path).slice(0, -1);
+        for (let depth = 1; depth <= segments.length; depth++) {
+          const parent = segments.slice(0, depth).join('/');
+          const directory = await guarded(root, parent);
+          const metadata = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return null;
+            throw error;
+          });
+          if (!metadata) directories.add(parent);
+          else if (!metadata.isDirectory()) throw new Error('O destino do pacote contém um arquivo no lugar de uma pasta.');
+        }
+      }
+      journal.directories = [...directories];
+      await this.save(path, journal);
+      for (const directory of directories) await mkdir(await guarded(root, directory), { recursive: true });
+      for (const file of plan.changes) {
+        this.beforeWrite(file.path);
+        const targetFile = await guarded(root, file.path);
+        if (await checksum(targetFile) !== file.before) throw new Error('O arquivo mudou durante a aplicação.');
+        await replaceFile(generated?.get(file.path) ?? await guarded(payloadRoot, file.path), targetFile, file.after);
+      }
+      journal.phase = 'installed';
+      await this.save(path, journal);
+    } catch (error) {
+      if (await checksum(join(path, 'state.json'))) await this.restore(root);
+      else await rm(path, { recursive: true });
+      throw error;
+    }
+  }
+
+  async verifyBuild(target: string, files: { path: string; sha256: string }[]) {
+    const root = await realpath(target);
+    for (const item of files) {
+      if (await checksum(await guarded(root, item.path)) !== item.sha256) throw new Error('O build da cópia de teste não corresponde ao pacote.');
+    }
+  }
+
+  async installedSlug(target: string) {
+    const root = await realpath(target);
+    const path = join(await this.transactionPath(root), 'state.json');
+    const journal = journalSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+    if (journal.phase !== 'installed' || journal.target !== root || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(journal.slug)) {
+      throw new Error('A instalação da cópia de teste precisa ser revisada.');
+    }
+    const files = journal.verified ?? journal.files.map((file) => ({ path: file.path, sha256: file.after, runtimeConfig: false }));
+    for (const file of files) {
+      const current = await checksum(await guarded(root, file.path));
+      if (!current || (current !== file.sha256 && !file.runtimeConfig)) {
+        throw new Error('O conteúdo do mod mudou. Revise a instalação.');
+      }
+    }
+    return journal.slug;
+  }
+
+  async status(target: string) {
+    const path = join(await this.transactionPath(target), 'state.json');
+    try {
+      return journalSchema.parse(JSON.parse(await readFile(path, 'utf8'))).phase;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  async restore(target: string) {
+    const root = await realpath(target);
+    const directory = await this.transactionPath(root);
+    const journal = journalSchema.parse(JSON.parse(await readFile(join(directory, 'state.json'), 'utf8')));
+    if (resolve(journal.target) !== root) throw new Error('O backup pertence a outra cópia.');
+    journal.phase = 'restoring';
+    await this.save(directory, journal);
+    const conflicts: string[] = [];
+    for (let index = journal.files.length - 1; index >= 0; index--) {
+      const file = journal.files[index]!;
+      const path = await guarded(root, file.path);
+      const current = await checksum(path);
+      if (current === file.before) continue;
+      if (current !== file.after) {
+        conflicts.push(file.path);
+        continue;
+      }
+      if (file.before) await replaceFile(join(directory, 'backup', String(index)), path, file.before);
+      else await rm(path);
+    }
+    for (const path of journal.directories.toSorted((a, b) => b.length - a.length)) {
+      await rmdir(await guarded(root, path)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTEMPTY' && error.code !== 'EEXIST') throw error;
+      });
+    }
+    if (!conflicts.length) await rm(directory, { recursive: true });
+    return { conflicts };
+  }
+}

@@ -2,21 +2,208 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'">
   <title>Tandem</title>
-  <style>
-    body { font-family: system-ui, sans-serif; background: #12131a; color: #e8e8f0; margin: 0; display: grid; place-items: center; height: 100vh; }
-    main { text-align: center; }
-    h1 { font-size: 2.5rem; margin: 0 0 .5rem; }
-    p { color: #a0a3b5; }
-  </style>
+  <link rel="stylesheet" href="library.css">
 </head>
 <body>
-  <main>
-    <h1>Tandem</h1>
-    <p>Co-op LAN para jogos single-player. Biblioteca de jogos chegando.</p>
-    <p id="info"></p>
+  <header class="app-bar">
+    <span class="brand"><span class="brand-mark" aria-hidden="true"></span>Tandem</span>
+    <nav aria-label="Navegação principal">
+      <button type="button" data-screen="library" aria-pressed="true">Biblioteca</button>
+      <button type="button" data-screen="play" aria-pressed="false">Jogar junto</button>
+      <button type="button" data-screen="diagnostics" aria-pressed="false">Diagnóstico</button>
+      <button type="button" data-screen="settings" aria-pressed="false">Configurações</button>
+    </nav>
+    <span id="version" class="app-version"></span>
+  </header>
+  <main class="workspace" id="screen-library">
+    <section class="library" aria-labelledby="library-title">
+      <div class="library-heading">
+        <div><h1 id="library-title">Biblioteca</h1><p id="game-count"></p></div>
+        <button type="button" class="button accent" id="add-folder"><span aria-hidden="true">＋</span> Adicionar pasta</button>
+      </div>
+      <div class="toolbar">
+        <label class="search-label"><span class="sr-only">Buscar jogos</span><input type="search" id="search" placeholder="Buscar jogos"></label>
+        <button type="button" class="button" id="refresh">Atualizar</button>
+      </div>
+      <details class="install-tools">
+        <summary>Mod multiplayer</summary>
+        <p>Selecione o jogo na Biblioteca para preparar o mod.</p>
+        <div class="workflow-controls">
+          <button type="button" class="button accent" id="plan-package">Revisar pacote</button>
+          <button type="button" class="button" id="restore-package">Restaurar arquivos</button>
+        </div>
+        <section id="review-package" hidden>
+          <h2 id="review-title"></h2>
+          <ol id="review-files"></ol>
+          <button type="button" class="button accent" id="apply-package">Aplicar pacote</button>
+        </section>
+        <p id="install-status" role="status"></p>
+        <label>Regras da variante <input id="variant-request" maxlength="500" placeholder="Ex.: todos precisam confirmar antes de avançar"></label>
+        <button type="button" class="button" id="create-variant">Criar variante do mod com IA</button>
+        <button type="button" class="button" id="draft-pilot">Planejar teste com IA</button>
+        <progress id="draft-progress" aria-label="Planejamento em andamento" hidden></progress>
+        <p id="draft-status" role="status"></p>
+        <pre id="draft-result" hidden></pre>
+      </details>
+      <p id="feedback" role="status"></p>
+      <ul id="games" class="game-list" aria-label="Jogos"></ul>
+    </section>
+    <section class="detail" aria-labelledby="selected-title">
+      <div id="empty-detail" class="empty-detail">
+        <h2 id="empty-title">Nenhum jogo selecionado</h2>
+        <p>Adicione uma pasta para identificar a engine e verificar se há um perfil compatível.</p>
+      </div>
+      <article id="selected" hidden>
+        <div class="hero">
+          <img id="banner" alt="" hidden>
+          <div class="hero-copy">
+            <span id="selected-status" class="status"></span>
+            <h2 id="selected-title"></h2>
+            <p id="selected-source"></p>
+          </div>
+        </div>
+        <div class="detail-body">
+          <p id="selected-reason"></p>
+          <dl class="facts" id="facts"></dl>
+          <details id="identity" hidden>
+            <summary>Identidade e evidências</summary>
+            <dl id="identity-facts" class="identity-facts"></dl>
+          </details>
+          <section id="capabilities" hidden>
+            <h3>Capacidades verificadas</h3>
+            <ul id="capability-list"></ul>
+            <a id="mod-source" target="_blank" rel="noopener">Fonte do mod</a>
+          </section>
+          <section id="known-issues" hidden>
+            <h3>Problemas conhecidos</h3>
+            <ul id="issue-list"></ul>
+          </section>
+          <div class="actions">
+            <details id="artwork">
+              <summary>Capas e banners</summary>
+              <div class="art-actions">
+                <button type="button" class="button" data-art="cover" data-action="choose">Trocar capa</button>
+                <button type="button" class="button" data-art="cover" data-action="reset">Restaurar capa</button>
+                <button type="button" class="button" data-art="banner" data-action="choose">Trocar banner</button>
+                <button type="button" class="button" data-art="banner" data-action="reset">Restaurar banner</button>
+              </div>
+            </details>
+            <button type="button" class="button quiet" id="remove">Remover da biblioteca</button>
+          </div>
+          <p id="art-feedback" role="status"></p>
+        </div>
+      </article>
+    </section>
+  </main>
+  <main class="workflow-page" id="screen-play" hidden>
+    <header class="workflow-hero"><h1>Jogar junto</h1><p>Hospede ou entre pelo endereço da rede escolhida.</p></header>
+    <form id="session-form" class="workflow-panel">
+      <div class="workflow-controls">
+        <label>Modo<select id="session-role"><option value="join">Entrar</option><option value="host">Hospedar</option></select></label>
+        <label>Interface de rede<select id="session-route"></select></label>
+        <button type="button" class="button" id="refresh-routes">Atualizar rede</button>
+      </div>
+      <p id="route-status" role="status"></p>
+      <label id="peer-field">IPv4 do anfitrião<input id="session-peer" placeholder="100.64.10.12" autocomplete="off"></label>
+      <button type="submit" class="button accent" id="prepare-session">Preparar conexão</button>
+      <p id="session-status" role="status"></p>
+      <div id="session-result" hidden>
+        <div class="workflow-controls">
+          <button type="button" class="button" id="enroll-profile">Cadastrar perfil descartável</button>
+          <button type="button" class="button accent" id="launch-session">Abrir jogo neste perfil</button>
+        </div>
+        <label>Endereço da partida<input id="session-address" readonly></label>
+        <label>Argumento de inicialização<input id="session-argument" readonly></label>
+        <p id="session-instruction"></p>
+      </div>
+    </form>
+    <section id="active-session" class="workflow-panel" aria-label="Sessão atual" hidden>
+      <p id="runtime-session-status" role="status"></p>
+      <ul id="session-players" aria-label="Participantes" hidden></ul>
+      <button class="button" id="leave-session" type="button">Sair da sessão e fechar jogo</button>
+    </section>
+  </main>
+  <main class="workflow-page" id="screen-diagnostics" hidden>
+    <header class="workflow-hero"><h1>Diagnóstico</h1><p>Eventos recentes do Tandem.</p></header>
+    <section class="workflow-panel" aria-label="Eventos do app">
+      <div class="workflow-controls">
+        <button type="button" class="button" id="refresh-diagnostic">Atualizar app</button>
+        <button type="button" class="button" id="runtime-diagnostic">Ver runtime do jogo</button>
+        <button type="button" class="button accent" id="copy-diagnostic">Copiar diagnóstico</button>
+      </div>
+      <pre id="diagnostic-text"></pre>
+      <p id="diagnostic-status" role="status"></p>
+    </section>
+  </main>
+  <main class="workflow-page" id="screen-settings" hidden>
+    <header class="workflow-hero"><h1>Configurações</h1><label>Buscar configurações<input type="search" id="settings-search" placeholder="Ex.: tema, VPN, Ollama"></label></header>
+    <div class="settings-grid">
+      <nav aria-label="Categorias de configurações">
+        <button type="button" data-setting="setup" aria-pressed="true">Configuração inicial</button>
+        <button type="button" data-setting="network" aria-pressed="false">Rede e VPN</button>
+        <button type="button" data-setting="appearance" aria-pressed="false">Aparência</button>
+        <button type="button" data-setting="ai" aria-pressed="false">Inteligência artificial</button>
+        <button type="button" data-setting="about" aria-pressed="false">Sobre</button>
+      </nav>
+      <div>
+        <section class="workflow-panel setting" id="setting-network" hidden>
+          <h2>Rede e VPN</h2>
+          <label>Usar VPN no Tandem<select id="setting-mode"><option value="lan">Desativada · Rede local</option><option value="zerotier">Ativada · ZeroTier</option><option value="tailscale">Ativada · Tailscale</option></select></label>
+          <p>Instale o cliente nos dois PCs, coloque-os na mesma rede virtual e confira o IP em Jogar junto.</p>
+          <p id="settings-network-status" role="status"></p>
+          <button type="button" class="button" id="detect-settings">Verificar conexão selecionada</button>
+          <button type="button" class="button" id="auto-setup">Detectar VPN</button>
+          <p id="setup-status" role="status"></p>
+          <div class="workflow-controls">
+            <a href="https://www.zerotier.com/download/" target="_blank" rel="noopener">Baixar ZeroTier</a>
+            <a href="https://docs.zerotier.com/" target="_blank" rel="noopener">Guia ZeroTier</a>
+            <a href="https://tailscale.com/download" target="_blank" rel="noopener">Baixar Tailscale</a>
+            <a href="https://tailscale.com/docs/how-to/quickstart" target="_blank" rel="noopener">Guia Tailscale</a>
+          </div>
+        </section>
+        <section class="workflow-panel setting" id="setting-appearance" hidden>
+          <h2>Aparência</h2>
+          <label>Tema<select id="setting-theme"><option value="dark">Escuro</option><option value="light">Claro</option><option value="system">Seguir o sistema</option></select></label>
+          <p>Troque capas e banners no detalhe de cada jogo.</p>
+        </section>
+        <section class="workflow-panel setting" id="setting-ai" hidden>
+          <h2>Inteligência artificial</h2>
+          <button type="button" class="button" id="detect-ai">Detectar Ollama</button>
+          <p id="ai-status" role="status"></p>
+          <p>A criação de variantes usa um modelo local do Ollama.</p>
+          <label>Modelo local<select id="local-ai-model"></select></label>
+          <label>Preferência de provedor<select id="setting-provider"><option value="off">Desativado</option><option value="ollama">Ollama local</option><option value="codex-api">Codex API</option><option value="codex-account">Codex assinatura</option><option value="claude-api">Claude API</option><option value="claude-account">Claude assinatura</option></select></label>
+          <section id="provider-credentials" hidden>
+            <label id="provider-key-field">Chave da API<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
+            <p id="provider-login-help" hidden></p>
+            <div class="workflow-controls">
+              <button type="button" class="button" id="provider-test">Testar conexão</button>
+              <button type="button" class="button" id="provider-forget">Remover chave salva</button>
+            </div>
+            <p id="provider-status" role="status"></p>
+          </section>
+        </section>
+        <section class="workflow-panel setting" id="setting-setup">
+          <h2>Configuração inicial</h2>
+          <button type="button" class="button" id="find-local-ai">Detectar e configurar Ollama</button>
+          <p id="setup-ai-status" role="status"></p>
+          <p>Prepare a conexão e o provedor de IA para começar.</p>
+          <div class="workflow-controls">
+            <button type="button" class="button" data-open-setting="network">Configurar rede e VPN</button>
+            <button type="button" class="button" data-open-setting="ai">Configurar inteligência artificial</button>
+          </div>
+        </section>
+        <section class="workflow-panel setting" id="setting-about" hidden>
+          <h2>Sobre o Tandem</h2><p id="about-version"></p><p>Código aberto · MIT · Windows x64</p>
+        </section>
+        <p id="settings-status" role="status"></p>
+      </div>
+    </div>
   </main>
   <script src="renderer.js"></script>
+  <script src="workflow.js"></script>
 </body>
 </html>

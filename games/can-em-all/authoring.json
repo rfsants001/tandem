@@ -1,0 +1,10 @@
+{
+  "schema": "tandem.authoring/1",
+  "destination": "BepInEx/config/com.eren.canemallcoop.cfg",
+  "section": "Rules",
+  "options": {
+    "RespawnSeconds": { "kind": "integer", "min": 0, "max": 60 },
+    "ReadyPolicy": { "kind": "choice", "values": ["All", "Majority", "AllWithTimeout"] },
+    "ReadyTimeoutSeconds": { "kind": "integer", "min": 5, "max": 600 }
+  }
+}

@@ -1,0 +1,28 @@
+import { ipcRenderer } from 'electron';
+
+export const workflow = {
+  testAiProvider: (provider: string, key?: string) => ipcRenderer.invoke('tandem:workflow.testAiProvider', provider, key),
+  removeAiKey: (provider: string) => ipcRenderer.invoke('tandem:workflow.removeAiKey', provider),
+  detectAi: () => ipcRenderer.invoke('tandem:workflow.detectAi'),
+  draftPilot: (id: string, model: string) => ipcRenderer.invoke('tandem:workflow.draftPilot', id, model),
+  createVariant: (id: string, model: string, prompt: string) => ipcRenderer.invoke('tandem:workflow.createVariant', id, model, prompt),
+  onVariantProgress: (listener: (stage: string) => void) => {
+    ipcRenderer.on('tandem:variant.progress', (_event, stage: string) => listener(stage));
+  },
+  openCopies: () => ipcRenderer.invoke('tandem:workflow.openCopies'),
+  plan: (id?: string) => ipcRenderer.invoke('tandem:workflow.plan', id),
+  apply: () => ipcRenderer.invoke('tandem:workflow.apply'),
+  restore: (id?: string) => ipcRenderer.invoke('tandem:workflow.restore', id),
+  initialSetup: () => ipcRenderer.invoke('tandem:workflow.initialSetup'),
+  savePreferences: (value: unknown) => ipcRenderer.invoke('tandem:workflow.savePreferences', value),
+  vpnOptions: () => ipcRenderer.invoke('tandem:workflow.vpnOptions'),
+  routes: () => ipcRenderer.invoke('tandem:workflow.routes'),
+  enrollSaveProfile: () => ipcRenderer.invoke('tandem:workflow.enrollSaveProfile'),
+  launchSession: () => ipcRenderer.invoke('tandem:workflow.launchSession'),
+  sessionStatus: () => ipcRenderer.invoke('tandem:workflow.sessionStatus'),
+  leaveSession: () => ipcRenderer.invoke('tandem:workflow.leaveSession'),
+  sessionPlan: (value: unknown) => ipcRenderer.invoke('tandem:workflow.sessionPlan', value),
+  runtimeDiagnostic: (id?: string) => ipcRenderer.invoke('tandem:workflow.runtimeDiagnostic', id),
+  diagnostic: () => ipcRenderer.invoke('tandem:workflow.diagnostic'),
+  copyDiagnostic: () => ipcRenderer.invoke('tandem:workflow.copyDiagnostic'),
+};

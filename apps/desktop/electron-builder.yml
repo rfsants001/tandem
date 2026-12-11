@@ -8,9 +8,29 @@ files:
   - dist/preload/**
   - renderer/**
   - package.json
+extraResources:
+  - from: build/tandem.ico
+    to: tandem.ico
+  - from: ../../games
+    to: catalog
+    filter:
+      - "*/profile.yaml"
+      - "*/compatibility.json"
+      - "*/package-pin.json"
+      - "*/external-package.json"
+      - "*/authoring.json"
+      - "*/lifecycle.json"
+  - from: ../../local/packages/can-em-all/0.1.3
+    to: pilot-package
+    filter:
+      - manifest.json
+      - payload/**
+      - notices/**
 asar: true
 npmRebuild: false
 win:
+  icon: build/tandem.ico
+  signExecutable: false
   target:
     - nsis
 nsis:

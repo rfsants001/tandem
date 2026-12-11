@@ -1,0 +1,49 @@
+{
+  "schema": "tandem.external-package/1",
+  "slug": "can-em-all",
+  "release": {
+    "version": "0.1.3",
+    "source": "https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3",
+    "url": "https://github.com/erencivril/CanEmAll-Coop/releases/download/v0.1.3/CanEmAll-Coop-0.1.3-full.zip",
+    "sha256": "6b4c9dd37330a2e7caf85dacc5d5271edbb86fead18b8e936dbe52c9bdb5ce95"
+  },
+  "runtime": "bepinex-il2cpp",
+  "loaderVersion": "6.0.0-be.791",
+  "buildCandidate": {
+    "steamAppId": "5133900",
+    "steamBuildId": null,
+    "unityVersion": "6000.2.15f1",
+    "status": "experimental",
+    "files": [
+      { "path": "Can 'Em All.exe", "sha256": "31a18eb5671e8679721fded9766c08d3331bb8025a4dccc4e1ffd89af6581d86" },
+      { "path": "GameAssembly.dll", "sha256": "d4fb07b54e70b0f146ca688f9bcad358b4deea07ab8b8a7be224a53b6727fd70" },
+      { "path": "Can 'Em All_Data/il2cpp_data/Metadata/global-metadata.dat", "sha256": "cfa5d593734df452ee47043aa495d203907cb9a9070699e2c8b85acba29fa37e" }
+    ]
+  },
+  "archive": {
+    "payloadFiles": [".doorstop_version", "doorstop_config.ini", "winhttp.dll", "BepInEx/plugins/CanEmAllCoop/CanEmAllCoop.dll"],
+    "payloadPrefixes": ["BepInEx/core/", "dotnet/"],
+    "noticeFiles": ["LICENSE", "THIRD_PARTY_NOTICES.md", "README-INSTALL.txt", "changelog.txt"],
+    "noticePrefixes": ["licenses/"],
+    "requiredFiles": [
+      { "path": "BepInEx/plugins/CanEmAllCoop/CanEmAllCoop.dll", "sha256": "c040794cb9a0650dc9f7b4de5717543556d319e26fbfc7ca3ea80a2bf7752f81" },
+      { "path": "doorstop_config.ini", "sha256": "7daebb02054747faee66c875a778e0e8d54dad24dd460e1fb69aa31378d9ea8f" },
+      { "path": "winhttp.dll", "sha256": "0f39399eba05dea9419781187ae2a6b0555afcdf1859f1319b6213be7729013b" }
+    ]
+  },
+  "session": {
+    "transport": "direct-tcp",
+    "ipVersion": 4,
+    "defaultPort": 27555,
+    "hostFlag": "--coop-host-direct",
+    "joinFlag": "--coop-join-direct",
+    "providers": ["zerotier", "tailscale"],
+    "upstreamDeclaredPlayerLimit": 4,
+    "tandemVerifiedPlayers": 0
+  },
+  "acceptance": {
+    "logPath": "BepInEx/LogOutput.log",
+    "loadMarker": "Can 'Em All Co-op 0.1.3 loaded",
+    "interaction": "Sell one can and compare the shared wallet on both clients."
+  }
+}

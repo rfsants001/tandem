@@ -1,0 +1,16 @@
+{
+  "saveDirectory": "AppData/LocalLow/LuisDev/Can 'Em All",
+  "executable": "Can 'Em All.exe",
+  "observation": {
+    "flag": "--coop-statelog=2",
+    "linePrefix": "[Info   :Can 'Em All Co-op] [STATE] ",
+    "statePattern": "\\[STATE\\] role=(?<role>\\w+) transport=(?<transport>\\w+) players=(?<count>\\d+) peers=(?<roster>.{0,512}?) sent=\\d+ recv=\\d+",
+    "roles": {
+      "host": "Host",
+      "client": "Client",
+      "offline": "Offline"
+    },
+    "transport": "Direct",
+    "maxPlayers": 4
+  }
+}

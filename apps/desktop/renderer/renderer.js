@@ -1,4 +1,203 @@
-// Placeholder até o renderer Angular (ver specs/app-desktop.md).
-window.tandem?.info().then((i) => {
-  document.getElementById('info').textContent = `v${i.version} · ${i.platform}`;
+const elements = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), (element) => [element.id, element]));
+const statusLabels = {
+  verified: 'Mod verificado',
+  experimental: 'Mod experimental',
+  'needs-adaptation': 'Precisa de adaptação',
+  unavailable: 'Indisponível',
+};
+const covers = new Map();
+let entries = [];
+let selectedId;
+let busy = false;
+let detailVersion = 0;
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  return element;
+}
+
+function setArt(image, source) {
+  if (source) image.src = source;
+  else image.removeAttribute('src');
+  image.hidden = !source;
+}
+
+function status(element, value) {
+  element.dataset.state = value;
+  element.textContent = statusLabels[value];
+}
+
+function sourceLabel(entry) {
+  return entry.source === 'steam' ? 'Steam' : 'Pasta manual';
+}
+
+function renderFacts(container, facts) {
+  container.replaceChildren(...facts.map(([name, value]) => {
+    const block = node('div');
+    block.append(node('dt', name), node('dd', value));
+    return block;
+  }));
+}
+
+const coverObserver = new IntersectionObserver((items) => {
+  for (const { target, isIntersecting } of items) {
+    if (!isIntersecting) continue;
+    coverObserver.unobserve(target);
+    const id = target.dataset.id;
+    const pending = covers.get(id) ?? window.tandem.library.art(id, 'cover').catch(() => null);
+    covers.set(id, pending);
+    void pending.then((source) => {
+      if (covers.get(id) === pending && target.isConnected) setArt(target.querySelector('img'), source);
+    });
+  }
 });
+
+function renderList() {
+  const query = elements.search.value.trim().toLocaleLowerCase('pt-BR');
+  const visible = entries.filter((entry) => [entry.name, entry.engine, statusLabels[entry.status]]
+    .some((text) => text.toLocaleLowerCase('pt-BR').includes(query)));
+  coverObserver.disconnect();
+  const previousFocus = document.activeElement?.dataset.id;
+  const selected = [];
+  const items = visible.map((entry) => {
+    const item = node('li');
+    const button = node('button', '', 'game');
+    button.type = 'button';
+    button.dataset.id = entry.id;
+    button.setAttribute('aria-pressed', String(entry.id === selectedId));
+    const cover = node('span', entry.name.slice(0, 2).toUpperCase(), 'cover');
+    cover.setAttribute('aria-hidden', 'true');
+    const image = node('img');
+    image.alt = '';
+    image.hidden = true;
+    cover.append(image);
+    const summary = node('span');
+    summary.append(node('strong', entry.name), node('small', entry.engine + ' · ' + sourceLabel(entry)));
+    const label = node('span', '', 'status');
+    status(label, entry.status);
+    button.append(cover, summary, label);
+    button.addEventListener('click', () => {
+      selectedId = entry.id;
+      for (const row of elements.games.querySelectorAll('.game')) row.setAttribute('aria-pressed', String(row.dataset.id === selectedId));
+      renderDetails();
+    });
+    item.append(button);
+    selected.push(button);
+    return item;
+  });
+  elements.games.replaceChildren(...items);
+  for (const button of selected) coverObserver.observe(button);
+  if (previousFocus) selected.find((button) => button.dataset.id === previousFocus)?.focus();
+  elements['game-count'].textContent = visible.length === 1 ? '1 jogo' : `${visible.length} jogos`;
+  if (query && visible.length === 0) {
+    const empty = node('li', 'Nenhum jogo corresponde à busca.');
+    elements.games.append(empty);
+  }
+}
+
+function renderDetails() {
+  const version = ++detailVersion;
+  const entry = entries.find(({ id }) => id === selectedId);
+  document.documentElement.dataset.selectedGame = entry?.id ?? '';
+  elements.selected.hidden = !entry;
+  elements['empty-detail'].hidden = !!entry;
+  elements['art-feedback'].textContent = '';
+  setArt(elements.banner, null);
+  if (!entry) return;
+  const compatibility = entry.compatibility;
+  elements['selected-title'].textContent = entry.name;
+  elements['selected-source'].textContent = sourceLabel(entry);
+  elements['selected-reason'].textContent = entry.reason;
+  status(elements['selected-status'], entry.status);
+
+  const facts = [
+    ['Engine', entry.engineVersion ? entry.engine + ' ' + entry.engineVersion : entry.engine],
+    ['Build Steam', entry.buildId || 'Desconhecido'],
+    ['Arquitetura', entry.executable?.machine || 'Desconhecida'],
+  ];
+  if (entry.profile) facts.push(['Runtime', entry.profile.runtime]);
+  if (compatibility) facts.push(['Mod testado', compatibility.modVersion], ['Jogadores testados', String(compatibility.testedPlayers)]);
+  renderFacts(elements.facts, facts);
+
+  const identity = [];
+  if (entry.executable) identity.push(['Executável', entry.executable.path], ['SHA-256', entry.executable.sha256]);
+  if (entry.evidence.length) identity.push(['Sinais detectados', entry.evidence.join(', ')]);
+  if (compatibility) identity.push(['Prova registrada', compatibility.testedAt + ' · ' + compatibility.method]);
+  elements.identity.hidden = identity.length === 0;
+  renderFacts(elements['identity-facts'], identity);
+
+  elements.capabilities.hidden = !compatibility;
+  elements['capability-list'].replaceChildren(...(compatibility?.capabilities ?? []).map((item) => node('li', item)));
+  if (compatibility) elements['mod-source'].href = compatibility.source;
+  else elements['mod-source'].removeAttribute('href');
+  const issues = entry.profile?.knownIssues ?? [];
+  elements['known-issues'].hidden = issues.length === 0;
+  elements['issue-list'].replaceChildren(...issues.map((issue) => node('li', issue)));
+  void window.tandem.library.art(entry.id, 'banner').then((source) => {
+    if (version === detailVersion) setArt(elements.banner, source);
+  }).catch(() => {});
+}
+
+async function updateLibrary(action, message) {
+  if (busy) return;
+  busy = true;
+  elements.feedback.textContent = message;
+  for (const button of [elements.refresh, elements['add-folder'], elements.remove]) button.disabled = true;
+  try {
+    const updated = await action();
+    if (updated) {
+      entries = updated;
+      covers.clear();
+      if (!entries.some(({ id }) => id === selectedId)) selectedId = entries[0]?.id;
+      renderList();
+      renderDetails();
+    }
+    elements.feedback.textContent = entries.length ? '' : 'Nenhum jogo encontrado. Você pode adicionar uma pasta manualmente.';
+  } catch {
+    elements.feedback.textContent = 'Não foi possível atualizar a Biblioteca. Confira o acesso às pastas e tente novamente.';
+  } finally {
+    busy = false;
+    for (const button of [elements.refresh, elements['add-folder'], elements.remove]) button.disabled = false;
+  }
+}
+
+elements.refresh.addEventListener('click', () => updateLibrary(() => window.tandem.library.list(), 'Atualizando jogos…'));
+elements['add-folder'].addEventListener('click', () => updateLibrary(() => window.tandem.library.addFolder(), 'Adicionando pasta…'));
+elements.remove.addEventListener('click', () => {
+  if (selectedId) void updateLibrary(() => window.tandem.library.remove(selectedId), 'Removendo da Biblioteca…');
+});
+elements.search.addEventListener('input', renderList);
+elements.artwork.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-art]');
+  if (!button || !selectedId || button.disabled) return;
+  const id = selectedId;
+  const version = detailVersion;
+  const kind = button.dataset.art;
+  const action = button.dataset.action === 'choose' ? 'chooseArt' : 'resetArt';
+  for (const actionButton of elements.artwork.querySelectorAll('button')) actionButton.disabled = true;
+  try {
+    const source = await window.tandem.library[action](id, kind);
+    if (kind === 'cover') {
+      covers.set(id, Promise.resolve(source));
+      renderList();
+    } else if (version === detailVersion) {
+      detailVersion++;
+      setArt(elements.banner, source);
+    }
+  } catch {
+    if (selectedId === id) elements['art-feedback'].textContent = 'Não foi possível usar a imagem. Escolha um PNG ou JPG de até 8 MB.';
+  } finally {
+    for (const actionButton of elements.artwork.querySelectorAll('button')) actionButton.disabled = false;
+  }
+});
+
+if (window.tandem) {
+  void window.tandem.info().then(({ version }) => { elements.version.textContent = 'v' + version; }).catch(() => {});
+  void updateLibrary(() => window.tandem.library.list(), 'Buscando jogos…');
+} else {
+  elements.feedback.textContent = 'A Biblioteca está disponível na janela do Tandem.';
+  elements.refresh.disabled = true;
+  elements['add-folder'].disabled = true;
+}

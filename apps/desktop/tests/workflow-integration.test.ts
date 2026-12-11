@@ -1,0 +1,138 @@
+import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { BrowserWindow } from 'electron';
+import { afterEach, expect, it, vi } from 'vitest';
+import { registerWorkflow } from '../src/main/workflow-ipc.js';
+
+type Handler = (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => Promise<unknown>;
+const harness = vi.hoisted(() => ({
+  handlers: new Map<string, Handler>(),
+  home: '',
+  data: '',
+  vpn: true,
+  launch: vi.fn(),
+  confirm: vi.fn(async () => ({ response: 1 })),
+}));
+
+vi.mock('electron', () => ({
+  app: { isPackaged: true, getPath: (name: string) => name === 'home' ? harness.home : harness.data, getVersion: () => '0.0.3' },
+  ipcMain: { handle: (channel: string, fn: Handler) => harness.handlers.set(channel, fn) },
+  dialog: { showMessageBox: harness.confirm },
+  BrowserWindow: {},
+  clipboard: {},
+  safeStorage: {},
+  shell: {},
+}));
+
+vi.mock('node:os', async (importOriginal) => ({
+  ...await importOriginal<typeof import('node:os')>(),
+  networkInterfaces: () => harness.vpn ? {
+    Tailscale: [{ address: '100.64.0.20', netmask: '255.255.255.255', family: 'IPv4', internal: false }],
+  } : {},
+}));
+
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...await importOriginal<typeof import('node:child_process')>(),
+  spawn: harness.launch,
+}));
+
+const hash = (data: string) => createHash('sha256').update(data).digest('hex');
+const originalEnv = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+let root: string | undefined;
+
+afterEach(async () => {
+  if (originalEnv) Object.defineProperty(process, 'resourcesPath', originalEnv);
+  else Reflect.deleteProperty(process, 'resourcesPath');
+  if (root) await rm(root, { recursive: true, force: true });
+  harness.handlers.clear();
+  vi.unstubAllGlobals();
+});
+
+it('takes a synthetic pilot from AI review through VPN multiplayer and a reversible install', async () => {
+  root = await mkdtemp(join(tmpdir(), 'tandem-pilot-flow-'));
+  const game = join(root, 'game');
+  const resources = join(root, 'resources');
+  const packageRoot = join(resources, 'pilot-package');
+  const catalog = join(resources, 'catalog', 'fixture-pilot');
+  harness.home = join(root, 'disposable-home');
+  harness.data = join(harness.home, 'AppData', 'Roaming', 'Tandem');
+  const originalSave = join(root, 'original-home', 'save.sav');
+  Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resources });
+  for (const path of [game, packageRoot, catalog, harness.data, join(root, 'original-home')]) {
+    await mkdir(path, { recursive: true });
+  }
+  await writeFile(originalSave, 'solo wallet');
+  await writeFile(join(game, 'pilot.exe'), 'synthetic build');
+  await mkdir(join(packageRoot, 'payload', 'runtime'), { recursive: true });
+  await writeFile(join(packageRoot, 'payload', 'runtime', 'plugin.bin'), 'synthetic mod');
+  const buildCandidate = { files: [{ path: 'pilot.exe', sha256: hash('synthetic build') }] };
+  const manifest = JSON.stringify({
+    schema: 'tandem.external-package/1', slug: 'fixture-pilot',
+    release: { version: '1.0.0', sha256: hash('release') },
+    buildCandidate,
+    files: [{ path: 'runtime/plugin.bin', sha256: hash('synthetic mod'), bucket: 'payload' }],
+  });
+  await writeFile(join(packageRoot, 'manifest.json'), manifest);
+  await writeFile(join(catalog, 'package-pin.json'), JSON.stringify({ manifestSha256: hash(manifest) }));
+  await writeFile(join(catalog, 'external-package.json'), JSON.stringify({
+    session: { transport: 'direct-tcp', ipVersion: 4, defaultPort: 27555, hostFlag: '--fixture-host', joinFlag: '--fixture-join' },
+    buildCandidate, acceptance: { logPath: 'runtime/session.log', loadMarker: 'Fixture loaded' },
+  }));
+  await writeFile(join(catalog, 'lifecycle.json'), JSON.stringify({
+    saveDirectory: 'AppData/LocalLow/Fixture/Pilot', executable: 'pilot.exe',
+    observation: {
+      flag: '--fixture-state=2', linePrefix: '[Fixture] ',
+      statePattern: 'role=(?<role>\\w+) transport=(?<transport>\\w+) players=(?<count>\\d+) peers=(?<roster>.*)',
+      roles: { host: 'host', client: 'client', offline: 'offline' }, transport: 'Direct', maxPlayers: 4,
+    },
+  }));
+  await writeFile(join(catalog, 'authoring.json'), JSON.stringify({
+    schema: 'tandem.authoring/1', destination: 'BepInEx/config/fixture.cfg', section: 'Rules',
+    options: { ReadyTimeout: { kind: 'integer', min: 5, max: 30 } },
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => Response.json(input.endsWith('/api/tags')
+    ? { models: [{ name: 'fixture-model' }] }
+    : { message: { content: JSON.stringify({ ReadyTimeout: 12 }) } })));
+  const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+  harness.launch.mockImplementation(() => {
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  });
+  const frame = {};
+  const webContents = { mainFrame: frame, send: vi.fn() };
+  const gameId = 'steam-1000';
+  registerWorkflow({ webContents } as unknown as BrowserWindow, (id) => id === gameId ? game : undefined, 'win32');
+  const invoke = (name: string, ...args: unknown[]) =>
+    harness.handlers.get('tandem:workflow.' + name)!({ sender: webContents, senderFrame: frame }, ...args);
+  expect(await invoke('initialSetup')).toEqual({
+    automatic: true, preferences: { ai: 'ollama', theme: 'dark', mode: 'tailscale' }, models: ['fixture-model'],
+  });
+  await invoke('savePreferences', { ai: 'ollama', theme: 'light', mode: 'tailscale' });
+  expect(await invoke('initialSetup')).toEqual({
+    automatic: false, preferences: { ai: 'ollama', theme: 'light', mode: 'tailscale' },
+  });
+  expect(await invoke('detectAi')).toEqual({ available: true, models: ['fixture-model'] });
+  expect(await invoke('createVariant', gameId, 'fixture-model', 'Use 12 seconds')).toMatchObject({ preview: '[Rules]\nReadyTimeout = 12\n' });
+  expect(webContents.send).toHaveBeenCalledTimes(3);
+  expect(await invoke('apply')).toBe(true);
+  expect(await invoke('sessionPlan', { role: 'host', local: '100.64.0.20', gameId })).toMatchObject({ address: '100.64.0.20:27555' });
+  await expect(invoke('launchSession')).rejects.toThrow('Cadastre');
+  expect(await invoke('enrollSaveProfile')).toBe(true);
+  expect(await invoke('launchSession')).toBe(true);
+  expect(harness.launch).toHaveBeenCalledWith(join(game, 'pilot.exe'), ['--fixture-host=27555', '--fixture-state=2'], expect.objectContaining({ shell: false }));
+  const log = join(game, 'runtime', 'session.log');
+  await writeFile(log, 'Fixture loaded\n[Fixture] role=host transport=Direct players=2 peers=Host#0,Guest#1\n');
+  expect(await invoke('sessionStatus')).toMatchObject({ state: 'connected', count: 2 });
+  expect(await invoke('runtimeDiagnostic', gameId)).toContain('carregamento identificado');
+  await expect(invoke('restore', gameId)).rejects.toThrow('Feche o jogo');
+  harness.vpn = false;
+  expect(await invoke('sessionStatus')).toEqual({ state: 'route-lost' });
+  child.emit('exit', 0, null);
+  expect(await invoke('sessionStatus')).toEqual({ state: 'closed' });
+  expect(await invoke('restore', gameId)).toEqual({ conflicts: [] });
+  await expect(readFile(join(game, 'runtime', 'plugin.bin'))).rejects.toHaveProperty('code', 'ENOENT');
+  expect(await readFile(originalSave, 'utf8')).toBe('solo wallet');
+});
