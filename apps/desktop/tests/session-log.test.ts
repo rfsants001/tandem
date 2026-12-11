@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -19,7 +19,7 @@ const online = line('role=Host transport=Direct players=2 peers=Host Fixture#0,G
 const offline = line('role=Offline transport=none players=1 peers= sent=0 recv=0');
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'tandem-session-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'tandem-session-')));
   await mkdir(join(root, 'logs'));
 });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -118,7 +118,7 @@ it('persists manual folders, handles a moved folder and removes only the referen
   expect(entry).toMatchObject({ status: 'needs-adaptation', executable: { sha256: hash(original) } });
   const restarted = new GameLibrary(state, catalog, async () => null);
   expect(await restarted.list()).toHaveLength(1);
-  expect(restarted.getGameDirectory(entry!.id)).toBe(game);
+  expect(restarted.getGameDirectory(entry!.id)).toBe(await realpath(game));
   expect(restarted.getGameDirectory('unknown')).toBeUndefined();
   const moved = join(root, 'moved-game');
   await rename(game, moved);

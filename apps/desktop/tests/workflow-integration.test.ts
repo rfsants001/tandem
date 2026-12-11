@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
@@ -122,7 +122,7 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   await expect(invoke('launchSession')).rejects.toThrow('Cadastre');
   expect(await invoke('enrollSaveProfile')).toBe(true);
   expect(await invoke('launchSession')).toBe(true);
-  expect(harness.launch).toHaveBeenCalledWith(join(game, 'pilot.exe'), ['--fixture-host=27555', '--fixture-state=2'], expect.objectContaining({ shell: false }));
+  expect(harness.launch).toHaveBeenCalledWith(await realpath(join(game, 'pilot.exe')), ['--fixture-host=27555', '--fixture-state=2'], expect.objectContaining({ shell: false }));
   const log = join(game, 'runtime', 'session.log');
   await writeFile(log, 'Fixture loaded\n[Fixture] role=host transport=Direct players=2 peers=Host#0,Guest#1\n');
   expect(await invoke('sessionStatus')).toMatchObject({ state: 'connected', count: 2 });
