@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="420" viewBox="0 0 1440 420" role="img" aria-labelledby="title description">
+  <title id="title">Tandem</title>
+  <desc id="description">Online co-op for single-player games.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1">
+      <stop stop-color="#101320"/>
+      <stop offset="1" stop-color="#211b37"/>
+    </linearGradient>
+    <radialGradient id="backlight">
+      <stop stop-color="#7755a6" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#7755a6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="green" x2="1" y2="1">
+      <stop stop-color="#e1ffad"/>
+      <stop offset="1" stop-color="#a9ee56"/>
+    </linearGradient>
+    <linearGradient id="purple" x2="1" y2="1">
+      <stop stop-color="#c1aaff"/>
+      <stop offset="1" stop-color="#8463ff"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0v32" fill="none" stroke="#a4a9d6" stroke-opacity=".12"/>
+    </pattern>
+    <clipPath id="frame">
+      <rect x="1" y="1" width="1438" height="418" rx="28"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <path d="M0 0H1440V420H0z" fill="url(#background)"/>
+    <ellipse cx="1130" cy="208" rx="550" ry="460" fill="url(#backlight)"/>
+    <path d="M785 0H1440V420H585z" fill="url(#grid)"/>
+    <g fill="none" stroke="#8792ba" stroke-opacity=".34">
+      <path d="M626 345h134l36-36h54M729 381h191l31-31h283l47-47h159M772 88h79l40 40h36m307 60h80l47-47h79"/>
+      <path d="M933 87h275l72 72v103l-72 71H933l-72-72V159z" stroke-dasharray="5 6"/>
+      <circle cx="626" cy="345" r="3" fill="#c6ff73"/>
+      <circle cx="772" cy="88" r="3" fill="#a487ff"/>
+      <circle cx="1314" cy="188" r="3" fill="#a487ff"/>
+    </g>
+    <path d="M0 0h538l-31 4H0z" fill="#c6ff73"/>
+    <path d="M1032 416h408v4h-433z" fill="#a487ff"/>
+    <g transform="translate(850 75)">
+      <rect x="80" y="38" width="288" height="194" rx="36" fill="#101221" stroke="#454963" stroke-width="2"/>
+      <g transform="translate(124 61) skewX(-23)">
+        <rect x="76" y="67" width="140" height="60" rx="10" fill="url(#purple)"/>
+        <rect x="39" y="38" width="140" height="60" rx="10" fill="url(#green)"/>
+      </g>
+    </g>
+    <g font-family="Segoe UI, DejaVu Sans, sans-serif">
+      <text x="82" y="220" font-size="111" font-weight="750" letter-spacing="-6" fill="#f2f4ff">Tandem</text>
+      <text x="89" y="281" font-size="30" letter-spacing=".2" fill="#bbc5dc">Online co-op for single-player games</text>
+    </g>
+  </g>
+  <rect x="1" y="1" width="1438" height="418" rx="28" fill="none" stroke="#454963" stroke-width="2"/>
+</svg>
