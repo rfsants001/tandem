@@ -9,11 +9,29 @@ export const Observation = z.strictObject({
   roles: z.strictObject({ host: z.string(), client: z.string(), offline: z.string() }),
   transport: z.string().min(1),
   maxPlayers: z.number().int().min(2).max(32),
+  startupTimeoutSeconds: z.number().int().min(15).max(600).default(300),
 });
 type Observation = z.infer<typeof Observation>;
+type NetworkSample = { backlog: number; stalls: number; sendFailures: number; rttMs?: number };
 export type SessionStatus =
-  | { state: 'idle' | 'waiting' | 'stale' | 'route-lost' | 'closed' | 'left' }
-  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[] };
+  | { state: 'idle' | 'waiting' | 'startup-timeout' | 'stale' | 'route-lost' | 'closed' | 'left' }
+  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample };
+
+function networkSample(suffix: string): NetworkSample | undefined {
+  const net = suffix.split(' | ', 3)[1];
+  if (!net?.startsWith('net: ')) return undefined;
+  const value = (name: string) => {
+    const token = net.split(' ').find((field) => field.startsWith(name + '='));
+    const number = token?.slice(name.length + 1);
+    return number && /^[0-9]{1,9}$/.test(number) ? Number(number) : undefined;
+  };
+  const backlog = value('backlog');
+  const stalls = value('stalls');
+  const sendFailures = value('sendFail');
+  const rttMs = value('rttMs');
+  if (backlog === undefined || stalls === undefined || sendFailures === undefined) return undefined;
+  return { backlog, stalls, sendFailures, ...(rttMs === undefined ? {} : { rttMs }) };
+}
 
 async function openLog(root: string, logPath: string) {
   const path = await realpath(join(root, logPath)).catch((error: NodeJS.ErrnoException) => {
@@ -33,6 +51,7 @@ const stateTimeout = 12_000;
 
 export async function observeSession(root: string, logPath: string, config: Observation, role: 'host' | 'client') {
   const pattern = new RegExp(config.statePattern);
+  const startedAt = Date.now();
   const initial = await openLog(root, logPath);
   const before = await initial?.stat().then(async (info) => {
     if (!info.isFile()) throw new Error('O log selecionado não é um arquivo.');
@@ -62,7 +81,8 @@ export async function observeSession(root: string, logPath: string, config: Obse
           const entry = lines.findLastIndex((line) => line.startsWith(config.linePrefix));
           if (entry >= 0) {
             const line = lines[entry]!;
-            const match = pattern.exec(line)?.groups;
+            const parsed = pattern.exec(line);
+            const match = parsed?.groups;
             const position = start + (entry ? 1 + Buffer.byteLength(lines.slice(0, entry).join('\n')) : 0);
             // BepInEx can reopen the same file with truncation. Compare a boundary sample before skipping old lines.
             let oldEntry = false;
@@ -79,7 +99,7 @@ export async function observeSession(root: string, logPath: string, config: Obse
               if (match.role === config.roles.offline && wasOnline) {
                 last = { observedAt: Math.min(now, info.mtimeMs), status: { state: 'left' } };
               }
-              if (match.role === config.roles[role] && match.transport === config.transport
+              if (parsed && match.role === config.roles[role] && match.transport === config.transport
                 && Number.isInteger(count) && count >= (role === 'host' ? 1 : 2) && count <= config.maxPlayers) {
                 wasOnline = true;
                 const players = Array.from((match.roster ?? '').matchAll(/(?:^|,)([^,\r\n]{1,80})#(\d{1,2})(?=,|$)/g), (peer) => ({
@@ -88,7 +108,11 @@ export async function observeSession(root: string, logPath: string, config: Obse
                 }));
                 const validRoster = players.length === count && new Set(players.map(({ slot }) => slot)).size === count
                   && players.every(({ name, slot }) => name && slot < config.maxPlayers);
-                last = { observedAt: Math.min(now, info.mtimeMs), status: { state: count > 1 ? 'connected' : 'hosting', count, players: validRoster ? players : [] } };
+                const network = networkSample(line.slice(parsed.index + parsed[0].length));
+                last = {
+                  observedAt: Math.min(now, info.mtimeMs),
+                  status: { state: count > 1 ? 'connected' : 'hosting', count, players: validRoster ? players : [], ...(network ? { network } : {}) },
+                };
               }
             }
           }
@@ -97,7 +121,7 @@ export async function observeSession(root: string, logPath: string, config: Obse
         await file.close();
       }
     }
-    if (!last) return { state: 'waiting' };
+    if (!last) return { state: now - startedAt >= config.startupTimeoutSeconds * 1000 ? 'startup-timeout' : 'waiting' };
     if (last.status.state === 'left') return last.status;
     return now - last.observedAt <= stateTimeout ? last.status : { state: 'stale' };
   };

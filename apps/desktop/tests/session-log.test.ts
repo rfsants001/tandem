@@ -69,3 +69,15 @@ it('refuses to follow a log outside the selected game', async () => {
   await writeFile(join(root, logPath), online);
   await expect(observeSession(game, logPath, config, 'host')).rejects.toThrow('fora da pasta');
 });
+
+it('expires startup waiting and reads available network counters without inventing RTT', async () => {
+  const log = join(root, logPath);
+  const observe = await observeSession(root, logPath, config, 'host');
+  expect(await observe(Date.now() + 301_000)).toEqual({ state: 'startup-timeout' });
+  const counters = ' | net: transport=Direct sendFail=3 backlog=17 stalls=2';
+  await writeFile(log, online.trimEnd() + counters + '\n');
+  expect(await observe()).toMatchObject({ state: 'connected', network: { backlog: 17, stalls: 2, sendFailures: 3 } });
+  expect(await observe()).not.toHaveProperty('network.rttMs');
+  await appendFile(log, online.trimEnd() + counters + ' rttMs=41 | flow: state=Running\n');
+  expect(await observe()).toMatchObject({ state: 'connected', network: { rttMs: 41 } });
+});

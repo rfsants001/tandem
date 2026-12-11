@@ -134,7 +134,9 @@
     const supported = Boolean(entry?.profile);
     packagePhase = undefined;
     at('plan-package').hidden = true;
+    at('import-package').hidden = true;
     at('restore-package').hidden = true;
+    at('restore-save').hidden = true;
     at('open-session').hidden = true;
     at('game-diagnostic').hidden = !entry;
     at('variant-tools').hidden = true;
@@ -144,9 +146,12 @@
       const phase = await api.packageStatus(entry.id);
       if (request !== packageRequest) return;
       packagePhase = phase;
-      at('plan-package').hidden = !supported || phase !== null;
+      at('plan-package').hidden = phase !== null;
+      at('plan-package').textContent = supported ? 'Revisar pacote' : 'Buscar pacote compatível';
+      at('import-package').hidden = phase !== null;
       at('restore-package').hidden = phase === null;
       at('open-session').hidden = phase !== 'installed';
+      at('restore-save').hidden = phase !== 'installed';
       at('variant-tools').hidden = !supported || phase !== null;
       at('package-state').textContent = phase === 'installed' ? 'Instalação gerenciada pelo Tandem.'
         : phase ? 'Instalação incompleta. Restaure os arquivos para continuar.'
@@ -169,16 +174,18 @@
     at('review-title').focus();
   }
 
-  on('plan-package', async () => {
+  async function reviewPackage(importPackage) {
     clearReview();
     const revision = gameRevision;
     try {
-      const plan = await api.plan(packageTarget());
+      const plan = await api.plan(packageTarget(), importPackage);
       if (plan && revision === gameRevision) showInstallPlan(plan);
     } catch (error) {
       if (revision === gameRevision) throw error;
     }
-  });
+  }
+  on('plan-package', () => reviewPackage(false));
+  on('import-package', () => reviewPackage(true));
   on('cancel-package', () => {
     clearReview();
     at('install-status').textContent = 'Revisão cancelada.';
@@ -231,6 +238,11 @@
         await refreshPackageState();
       }
     }
+  });
+  on('restore-save', async () => {
+    const revision = gameRevision;
+    const restored = await api.restoreSave(packageTarget());
+    if (restored && revision === gameRevision) at('install-status').textContent = 'Backup do progresso restaurado.';
   });
 
   const zeroTierMessages = {
@@ -395,12 +407,18 @@
     at('session-shortcut').hidden = status.state === 'idle' || status.state === 'closed';
     const messages = {
       idle: '', waiting: 'Aguardando confirmação do mod.',
+      'startup-timeout': 'O mod ainda não confirmou a sessão. Confira o runtime no Diagnóstico.',
       stale: 'O mod parou de atualizar. Confira o jogo.',
       'route-lost': 'A rota da sessão foi perdida.', closed: 'Jogo fechado. Sessão encerrada.',
       left: 'O mod confirmou a saída da sessão.', hosting: 'Você está hospedando. Aguardando participantes.',
       connected: 'Sessão confirmada. ' + status.count + ' participantes.',
     };
     at('runtime-session-status').textContent = messages[status.state];
+    const network = status.network;
+    at('session-network').hidden = !network;
+    if (network) at('session-network').textContent = 'Fila de rede: ' + network.backlog
+      + ' · Pausas reportadas: ' + network.stalls + ' · Falhas de envio: ' + network.sendFailures
+      + ' · RTT: ' + (network.rttMs === undefined ? 'indisponível' : network.rttMs + ' ms');
     at('leave-session').hidden = status.state === 'closed';
     at('dismiss-session').hidden = status.state !== 'closed';
     at('copy-active-address').hidden = sessionContext?.role !== 'host' || !['hosting', 'connected'].includes(status.state);

@@ -63,8 +63,10 @@
           <p id="package-state" role="status"></p>
           <div class="workflow-controls">
             <button type="button" class="button accent" id="plan-package" hidden>Revisar pacote</button>
+            <button type="button" class="button" id="import-package" hidden>Importar pacote do catálogo</button>
             <button type="button" class="button accent" id="open-session" hidden>Jogar junto</button>
             <button type="button" class="button" id="restore-package" hidden>Restaurar arquivos</button>
+            <button type="button" class="button" id="restore-save" hidden>Restaurar backup do save</button>
             <button type="button" class="button" id="game-diagnostic" hidden>Ver diagnóstico do jogo</button>
           </div>
           <section class="workflow-panel" id="review-package" aria-labelledby="review-title" hidden>
@@ -139,6 +141,7 @@
     <section id="active-session" class="workflow-panel" aria-label="Sessão atual" hidden>
       <h3 id="active-session-title" tabindex="-1">Sessão atual</h3>
       <p id="runtime-session-status" role="status"></p>
+      <p id="session-network" hidden></p>
       <ul id="session-players" aria-label="Participantes" hidden></ul>
       <dl class="facts" id="active-session-facts"><div><dt>Interface de rede</dt><dd id="active-route"></dd></div><div><dt>Endereço</dt><dd id="active-address"></dd></div></dl>
       <div class="workflow-controls">

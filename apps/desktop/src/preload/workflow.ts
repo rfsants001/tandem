@@ -10,10 +10,11 @@ export const workflow = {
     ipcRenderer.on('tandem:variant.progress', (_event, stage: string) => listener(stage));
   },
   openCopies: () => ipcRenderer.invoke('tandem:workflow.openCopies'),
-  plan: (id?: string) => ipcRenderer.invoke('tandem:workflow.plan', id),
+  plan: (id?: string, importPackage?: boolean) => ipcRenderer.invoke('tandem:workflow.plan', id, importPackage),
   packageStatus: (id: string) => ipcRenderer.invoke('tandem:workflow.packageStatus', id),
   apply: () => ipcRenderer.invoke('tandem:workflow.apply'),
   restore: (id?: string) => ipcRenderer.invoke('tandem:workflow.restore', id),
+  restoreSave: (id: string) => ipcRenderer.invoke('tandem:workflow.restoreSave', id),
   initialSetup: () => ipcRenderer.invoke('tandem:workflow.initialSetup'),
   savePreferences: (value: unknown) => ipcRenderer.invoke('tandem:workflow.savePreferences', value),
   routes: (refresh?: boolean) => ipcRenderer.invoke('tandem:workflow.routes', refresh),

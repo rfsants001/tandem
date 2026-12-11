@@ -14,6 +14,7 @@ export const stagedPackage = z.object({
   files: z.array(entry).min(1).max(1024),
 });
 type Package = z.infer<typeof stagedPackage>;
+export type { Package };
 type BuildFile = Package['buildCandidate']['files'][number];
 type BuildDifference = BuildFile & { actual: string | null };
 
@@ -31,6 +32,8 @@ const change = z.object({ path: z.string(), after: digest, before: digest.nullab
 const journalSchema = z.object({
   target: z.string(),
   slug: z.string(),
+  releaseVersion: z.string().optional(),
+  buildFiles: z.array(entry.omit({ bucket: true })).min(1).optional(),
   phase: z.enum(['applying', 'installed', 'restoring']),
   files: z.array(change),
   verified: z.array(entry.omit({ bucket: true }).extend({ runtimeConfig: z.boolean() })).optional(),
@@ -91,10 +94,13 @@ async function replaceFile(source: string | Buffer, target: string, expected: st
   }
 }
 
-export function trustedManifest(data: Buffer, pins: Record<string, string>) {
+export function trustedManifest(data: Buffer, pins: Record<string, string | string[]>) {
   const pkg = stagedPackage.parse(JSON.parse(data.toString('utf8')));
   const identity = createHash('sha256').update(data).digest('hex');
-  if (pins[pkg.slug] !== identity) throw new Error('O manifesto do pacote não corresponde ao catálogo Tandem.');
+  const pin = pins[pkg.slug];
+  if (Array.isArray(pin) ? !pin.includes(identity) : pin !== identity) {
+    throw new Error('O manifesto do pacote não corresponde ao catálogo Tandem.');
+  }
   return pkg;
 }
 
@@ -149,7 +155,10 @@ export class Installer {
     const verified = pkg.files.filter((file) => file.bucket === 'payload').map((file) => ({
       path: file.path, sha256: file.sha256, runtimeConfig: generated?.has(file.path) ?? false,
     }));
-    const journal: Journal = { target: root, slug: pkg.slug, phase: 'applying', files: plan.changes, verified, directories: [] };
+    const journal: Journal = {
+      target: root, slug: pkg.slug, releaseVersion: pkg.release.version, buildFiles: pkg.buildCandidate.files,
+      phase: 'applying', files: plan.changes, verified, directories: [],
+    };
     try {
       await mkdir(join(path, 'backup'));
       for (const [index, file] of plan.changes.entries()) {
@@ -196,6 +205,10 @@ export class Installer {
   }
 
   async installedSlug(target: string) {
+    return (await this.installedPackage(target)).slug;
+  }
+
+  async installedPackage(target: string) {
     const root = await realpath(target);
     const path = join(await this.transactionPath(root), 'state.json');
     const journal = journalSchema.parse(JSON.parse(await readFile(path, 'utf8')));
@@ -209,7 +222,7 @@ export class Installer {
         throw new Error('O conteúdo do mod mudou. Revise a instalação.');
       }
     }
-    return journal.slug;
+    return { slug: journal.slug, version: journal.releaseVersion, buildFiles: journal.buildFiles };
   }
 
   async status(target: string) {

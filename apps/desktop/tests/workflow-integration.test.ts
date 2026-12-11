@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
@@ -17,12 +17,13 @@ const harness = vi.hoisted(() => ({
   launch: vi.fn(),
   copy: vi.fn(),
   confirm: vi.fn(async () => ({ response: 1 })),
+  pick: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
   app: { isPackaged: true, getPath: (name: string) => name === 'home' ? harness.home : harness.data, getVersion: () => '0.0.6' },
   ipcMain: { handle: (channel: string, fn: Handler) => harness.handlers.set(channel, fn) },
-  dialog: { showMessageBox: harness.confirm },
+  dialog: { showMessageBox: harness.confirm, showOpenDialog: harness.pick },
   BrowserWindow: {},
   clipboard: { writeText: harness.copy },
   safeStorage: {},
@@ -69,7 +70,7 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   root = await mkdtemp(join(tmpdir(), 'tandem-pilot-flow-'));
   const game = join(root, 'game');
   const resources = join(root, 'resources');
-  const packageRoot = join(resources, 'pilot-package');
+  const packageRoot = join(resources, 'packages', 'fixture-pilot', '1.0.0');
   const catalog = join(resources, 'catalog', 'fixture-pilot');
   harness.home = join(root, 'disposable-home');
   harness.data = join(harness.home, 'AppData', 'Roaming', 'Tandem');
@@ -93,7 +94,31 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
     files: [{ path: 'runtime/plugin.bin', sha256: hash('synthetic mod'), bucket: 'payload' }],
   });
   await writeFile(join(packageRoot, 'manifest.json'), manifest);
-  await writeFile(join(catalog, 'package-pin.json'), JSON.stringify({ manifestSha256: hash(manifest) }));
+  const secondGame = join(root, 'another-game');
+  const alternateRoot = join(resources, 'packages', 'fixture-pilot', '2.0.0');
+  const secondRoot = join(resources, 'packages', 'second-game', '3.0.0');
+  const secondCatalog = join(resources, 'catalog', 'second-game');
+  await mkdir(secondGame);
+  await writeFile(join(secondGame, 'other.exe'), 'second game');
+  for (const path of [alternateRoot, secondRoot]) {
+    await mkdir(join(path, 'payload', 'runtime'), { recursive: true });
+    await writeFile(join(path, 'payload', 'runtime', 'plugin.bin'), 'synthetic mod');
+  }
+  const alternative = JSON.stringify({
+    ...JSON.parse(manifest), release: { version: '2.0.0', sha256: hash('alternate release') },
+    buildCandidate: { files: [{ path: 'pilot.exe', sha256: hash('alternate build') }] },
+  });
+  const secondManifest = JSON.stringify({
+    ...JSON.parse(manifest), slug: 'second-game', release: { version: '3.0.0', sha256: hash('second release') },
+    buildCandidate: { files: [{ path: 'other.exe', sha256: hash('second game') }] },
+  });
+  await writeFile(join(alternateRoot, 'manifest.json'), alternative);
+  await writeFile(join(secondRoot, 'manifest.json'), secondManifest);
+  await mkdir(secondCatalog);
+  await writeFile(join(secondCatalog, 'package-pin.json'), JSON.stringify({ manifestSha256: hash(secondManifest) }));
+  await writeFile(join(catalog, 'package-pin.json'), JSON.stringify({
+    manifestSha256: hash(manifest), manifestSha256s: [hash(alternative)],
+  }));
   await writeFile(join(catalog, 'external-package.json'), JSON.stringify({
     session: { transport: 'direct-tcp', ipVersion: 4, defaultPort: 27555, hostFlag: '--fixture-host', joinFlag: '--fixture-join' },
     buildCandidate, acceptance: { logPath: 'runtime/session.log', loadMarker: 'Fixture loaded' },
@@ -121,10 +146,18 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const frame = {};
   const webContents = { mainFrame: frame, send: vi.fn() };
   const gameId = 'steam-1000';
-  registerWorkflow({ webContents } as unknown as BrowserWindow, (id) => id === gameId ? game : undefined, 'win32');
+  const secondId = 'steam-1001';
+  const directories = new Map([[gameId, game],[secondId, secondGame]]);
+  registerWorkflow({ webContents } as unknown as BrowserWindow, (id) => directories.get(id), 'win32');
   const invoke = (name: string, ...args: unknown[]) =>
     harness.handlers.get('tandem:workflow.' + name)!({ sender: webContents, senderFrame: frame }, ...args);
   expect(await invoke('packageStatus', gameId)).toBeNull();
+  expect(await invoke('plan', secondId)).toMatchObject({ slug: 'second-game', version: '3.0.0' });
+  expect(await invoke('apply')).toBe(true);
+  expect(await invoke('restore', secondId)).toEqual({ conflicts: [] });
+  await writeFile(join(game, 'pilot.exe'), 'alternate build');
+  expect(await invoke('plan', gameId)).toMatchObject({ slug: 'fixture-pilot', version: '2.0.0' });
+  await writeFile(join(game, 'pilot.exe'), 'synthetic build');
   expect(await invoke('initialSetup')).toEqual({
     automatic: true, preferences: { ai: 'ollama', theme: 'dark', mode: 'tailscale' }, models: ['fixture-model'],
   });
@@ -177,9 +210,17 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(harness.launch).toHaveBeenCalledTimes(1);
   await expect(invoke('launchSession')).resolves.toBe(true);
   expect(harness.confirm).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
-    buttons: ['Cancelar', 'Usar save atual'],
+    buttons: ['Cancelar', 'Fazer backup e abrir'],
   }));
+  const backups = join(harness.data, 'save-backups', 'fixture-pilot');
+  const [backup] = await readdir(backups);
+  expect(await readFile(join(backups, backup!), 'utf8')).toBe('solo wallet');
   child.emit('exit', 0, null);
+  await writeFile(originalSave, 'session wallet');
+  harness.pick.mockResolvedValueOnce({ canceled: false, filePaths: [join(backups, backup!)] });
+  expect(await invoke('restoreSave', gameId)).toBe(true);
+  expect(await readFile(originalSave, 'utf8')).toBe('solo wallet');
+  expect(await readdir(backups)).toHaveLength(2);
   const confirmBeforeJoin = harness.confirm.mock.calls.length;
   const invite = { role: 'client', mode: 'zerotier', local: '10.22.0.7', remote: '10.22.0.8', gameId };
   await expect(invoke('sessionPlan', { ...invite, remotePort: 27556 })).rejects.toThrow('porta do convite');

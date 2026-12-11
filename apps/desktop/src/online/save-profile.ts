@@ -1,5 +1,6 @@
-import { lstat, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { RelativePathSchema } from '@tandem/contracts';
 
 export const ProgressFile = RelativePathSchema.refine((file) => !/[\\/]/.test(file));
@@ -24,7 +25,7 @@ async function checkedSavePath(home: string, directory: string) {
   return current;
 }
 
-export async function hasGameSave(home: string, directory: string, progressFile: string) {
+async function saveLocation(home: string, directory: string, progressFile: string) {
   const file = ProgressFile.parse(progressFile);
   const path = join(await checkedSavePath(home, directory), file);
   const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -32,5 +33,52 @@ export async function hasGameSave(home: string, directory: string, progressFile:
     throw error;
   });
   if (info && !info.isFile()) throw new Error('O save do jogo aponta para um link ou caminho não permitido.');
-  return info !== null;
+  return { path, exists: info !== null };
+}
+
+export async function hasGameSave(home: string, directory: string, progressFile: string) {
+  return (await saveLocation(home, directory, progressFile)).exists;
+}
+
+async function saveBytes(path: string) {
+  const info = await lstat(path);
+  if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error('Arquivo de save inválido ou maior que 64 MiB.');
+  return readFile(path);
+}
+
+async function writeVerified(path: string, bytes: Buffer) {
+  const temporary = path + '.' + randomUUID() + '.tmp';
+  try {
+    await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
+    if (!bytes.equals(await readFile(temporary))) {
+      throw new Error('Não foi possível verificar a cópia do save.');
+    }
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+export async function backupGameSave(home: string, directory: string, progressFile: string, destination: string) {
+  const { path, exists } = await saveLocation(home, directory, progressFile);
+  if (!exists) return null;
+  const bytes = await saveBytes(path);
+  await mkdir(destination, { recursive: true });
+  const backup = join(destination, new Date().toISOString().replaceAll(':', '-') + '-' + randomUUID() + '.sav');
+  await writeVerified(backup, bytes);
+  return backup;
+}
+
+export async function restoreGameSave(home: string, directory: string, progressFile: string, destination: string, backup: string) {
+  const backupRoot = await realpath(destination);
+  const resolved = await realpath(backup);
+  const location = relative(backupRoot, resolved);
+  if (!/^\d{4}-[0-9TZ.-]+-[a-f0-9-]{36}\.sav$/.test(location) || !(await lstat(backup)).isFile()) {
+    throw new Error('Selecione um backup criado pelo Tandem para este jogo.');
+  }
+  const bytes = await saveBytes(resolved);
+  const { path } = await saveLocation(home, directory, progressFile);
+  await backupGameSave(home, directory, progressFile, destination);
+  await mkdir(dirname(path), { recursive: true });
+  await writeVerified(path, bytes);
 }

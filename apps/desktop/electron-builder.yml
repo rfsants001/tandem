@@ -20,12 +20,15 @@ extraResources:
       - "*/external-package.json"
       - "*/authoring.json"
       - "*/lifecycle.json"
-  - from: ../../local/packages/can-em-all/0.1.3
-    to: pilot-package
+      - "*/releases/*/external-package.json"
+      - "*/releases/*/lifecycle.json"
+      - "*/releases/*/authoring.json"
+  - from: ../../local/packages
+    to: packages
     filter:
-      - manifest.json
-      - payload/**
-      - notices/**
+      - "*/*/manifest.json"
+      - "*/*/payload/**"
+      - "*/*/notices/**"
 asar: true
 npmRebuild: false
 win:

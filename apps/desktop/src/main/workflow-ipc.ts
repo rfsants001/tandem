@@ -1,16 +1,17 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
-import { hasGameSave, ProgressFile } from '../online/save-profile.js';
-import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
+import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
 import { z } from 'zod';
 import { AccountProvider, ApiProvider, listProviderModels, testAccount } from '../authoring/provider-setup.js';
 import { localModels, draftPilot, generateOptions } from '../authoring/ollama.js';
 import { compileRecipe, recipeSchema, suggestedSettings } from '../authoring/recipe.js';
 import { LibraryIdSchema } from '../shared/library.js';
-import { GameBuildMismatch, Installer, trustedManifest, type InstallPlan } from '../installer/transaction.js';
+import { GameBuildMismatch, Installer, type InstallPlan, type Package } from '../installer/transaction.js';
+import { catalogPins, readPackage, selectPackage } from '../installer/package-catalog.js';
 import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
 import { Observation, observeSession, type SessionStatus } from '../online/session-log.js';
@@ -64,14 +65,18 @@ export function registerWorkflow(
   const preferencesFile = join(userData, 'settings.json');
   const copies = join(userData, 'test-copies');
   const catalog = app.isPackaged ? join(process.resourcesPath, 'catalog') : join(app.getAppPath(), '../../games');
+  const packages = app.isPackaged ? [
+    join(process.resourcesPath, 'packages'), join(process.resourcesPath, 'pilot-package'),
+  ] : [join(app.getAppPath(), '../../local/packages')];
   const installer = new Installer(join(userData, 'install-journals'));
   const log = new DiagnosticLog();
   const findRoutes = createRouteFinder();
-  let prepared: { target: string; payload: string; pkg: ReturnType<typeof trustedManifest>; plan: InstallPlan; gameId?: string; generated?: ReadonlyMap<string, Buffer> } | undefined;
+  let prepared: { target: string; payload: string; pkg: Package; plan: InstallPlan; gameId?: string; generated?: ReadonlyMap<string, Buffer> } | undefined;
   let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string } | undefined;
   let active: {
     child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string;
     observe: Awaited<ReturnType<typeof observeSession>>;
+    network?: { backlog: number; stalls: number; sendFailures: number; rttMs?: number };
   } | undefined;
   let lastStatus: SessionStatus['state'] = 'idle';
   let queue: Promise<unknown> = Promise.resolve();
@@ -130,8 +135,17 @@ export function registerWorkflow(
     return testCopy(picked.filePaths[0]);
   }
 
-  async function sessionMetadata(slug: string) {
-    const descriptor: unknown = JSON.parse(await readFile(join(catalog, slug, 'external-package.json'), 'utf8'));
+  async function metadata(slug: string, file: string, version?: string) {
+    const directory = join(catalog, slug);
+    if (version && /^\d+\.\d+\.\d+$/.test(version)) {
+      try { return JSON.parse(await readFile(join(directory, 'releases', version, file), 'utf8')) as unknown; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    }
+    return JSON.parse(await readFile(join(directory, file), 'utf8')) as unknown;
+  }
+
+  async function sessionMetadata(slug: string, version?: string) {
+    const descriptor = await metadata(slug, 'external-package.json', version);
     return z.object({ session: sessionSchema, buildCandidate: z.object({
       files: z.array(z.object({ path: z.string(), sha256: z.string() })).min(1),
     }), acceptance: z.object({
@@ -145,14 +159,10 @@ export function registerWorkflow(
     await mkdir(copies, { recursive: true });
     if (await shell.openPath(copies)) throw new Error('Não foi possível abrir a pasta de cópias de teste.');
   });
-  async function catalogPins() {
-    const pins: Record<string, string> = Object.create(null);
-    for (const folder of await readdir(catalog, { withFileTypes: true })) {
-      if (!folder.isDirectory()) continue;
-      const data = await readFile(join(catalog, folder.name, 'package-pin.json'), 'utf8').catch(() => null);
-      if (data) pins[folder.name] = z.object({ manifestSha256: z.string() }).parse(JSON.parse(data)).manifestSha256;
-    }
-    return pins;
+  async function bundledPackage(target: string) {
+    const selected = await selectPackage(target, installer, catalog, packages);
+    if (!selected) throw new Error('Nenhum pacote do catálogo corresponde ao build deste jogo.');
+    return selected;
   }
 
   register('detectAi', async (...args) => {
@@ -207,11 +217,9 @@ export function registerWorkflow(
     const [id, model] = z.tuple([LibraryIdSchema, z.string().min(1).max(160)]).parse(args);
     const target = await selectedTarget(id);
     if (!(await localModels()).includes(model)) throw new Error('Selecione um modelo disponível no Ollama.');
-    if (!app.isPackaged) throw new Error('O pacote do piloto precisa estar presente no app empacotado.');
-    const root = join(process.resourcesPath, 'pilot-package');
-    const pkg = trustedManifest(await readFile(join(root, 'manifest.json')), await catalogPins());
-    const plan = await installer.plan(target, join(root, 'payload'), pkg);
-    const { session } = await sessionMetadata(pkg.slug);
+    const { pkg, payload } = await bundledPackage(target);
+    const plan = await installer.plan(target, payload, pkg);
+    const { session } = await sessionMetadata(pkg.slug, pkg.release.version);
     const draft = await draftPilot(model, { game: pkg.slug, slug: pkg.slug, port: session.defaultPort });
     return { ...draft, files: plan.changes.length };
   });
@@ -224,14 +232,10 @@ export function registerWorkflow(
     const progress = (stage: string) => window.webContents.send('tandem:variant.progress', stage);
     progress('Verificando o jogo e o pacote');
     const target = await selectedTarget(gameId);
-    if (!app.isPackaged) throw new Error('O pacote do piloto precisa estar presente no app empacotado.');
     if (!(await localModels()).includes(model)) throw new Error('Selecione um modelo disponível no Ollama.');
-    const root = join(process.resourcesPath, 'pilot-package');
-    const pkg = trustedManifest(await readFile(join(root, 'manifest.json')), await catalogPins());
-    const payload = join(root, 'payload');
-    await installer.verifyBuild(target, pkg.buildCandidate.files);
+    const { pkg, payload } = await bundledPackage(target);
     if (await installer.status(target)) throw new Error('Restaure o pacote anterior antes de criar a variante.');
-    const recipe = recipeSchema.parse(JSON.parse(await readFile(join(catalog, pkg.slug, 'authoring.json'), 'utf8')));
+    const recipe = recipeSchema.parse(await metadata(pkg.slug, 'authoring.json', pkg.release.version));
     progress('Gerando parâmetros com Ollama');
     const suggested = await generateOptions(model, requestText, suggestedSettings(recipe));
     progress('Validando a variante e preparando a revisão');
@@ -250,24 +254,21 @@ export function registerWorkflow(
     return installer.status(await realpath(directory));
   });
   register('plan', async (...args) => {
-    const [gameId] = z.tuple([LibraryIdSchema.optional()]).parse(args);
+    const [gameId, importPackage = false] = z.tuple([LibraryIdSchema.optional(), z.boolean().optional()]).parse(args);
     prepared = undefined;
-    let file = app.isPackaged ? join(process.resourcesPath, 'pilot-package', 'manifest.json') : '';
-    if (!file || !await stat(file).then((entry) => entry.isFile(), () => false)) {
+    const target = gameId ? await selectedTarget(gameId) : await pickCopy();
+    if (!target) return null;
+    if (await installer.status(target)) throw new Error('Já existe uma instalação ou recuperação. Restaure os arquivos antes de continuar.');
+    let selected;
+    if (importPackage) {
       const picked = await dialog.showOpenDialog(window, {
         title: 'Selecionar manifesto do pacote preparado', properties: ['openFile'],
         filters: [{ name: 'Manifesto JSON', extensions: ['json'] }],
       });
       if (picked.canceled || !picked.filePaths[0]) return null;
-      file = picked.filePaths[0];
-    }
-    if (basename(file) !== 'manifest.json' || (await stat(file)).size > 512 * 1024) throw new Error('Selecione o manifesto do pacote preparado.');
-    const pkg = trustedManifest(await readFile(file), await catalogPins());
-    const target = gameId ? await selectedTarget(gameId) : await pickCopy();
-    if (!target) return null;
-    const prior = await installer.status(target);
-    if (prior) throw new Error('Há uma instalação ou recuperação nesta cópia. Use Restaurar cópia antes de continuar.');
-    const payload = join(file, '..', 'payload');
+      selected = await readPackage(picked.filePaths[0], await catalogPins(catalog));
+    } else selected = await bundledPackage(target);
+    const { pkg, payload } = selected;
     const plan = await installer.plan(target, payload, pkg);
     prepared = { target, pkg, payload, plan, ...(gameId ? { gameId } : {}) };
     log.add('Plano validado para ' + pkg.slug + '.');
@@ -288,6 +289,7 @@ export function registerWorkflow(
       if (answer.response !== 1) return false;
     }
     if ((gameId ? await selectedTarget(gameId) : await testCopy(target)) !== target) throw new Error('O destino mudou depois da revisão.');
+    if (nextLaunch?.root === target) nextLaunch = undefined;
     await installer.apply(target, payload, pkg, plan, generated);
     log.add('Pacote aplicado no destino revisado.');
     return true;
@@ -298,6 +300,7 @@ export function registerWorkflow(
     if (!target) return null;
     if (active?.root === target) throw new Error('Feche o jogo antes de restaurar o pacote.');
     if (!await installer.status(target)) throw new Error('A cópia selecionada não tem uma instalação gerenciada.');
+    if (nextLaunch?.root === target) nextLaunch = undefined;
     const result = await installer.restore(target);
     log.add(result.conflicts.length ? 'Restauração parcial: arquivos modificados foram preservados.' : 'Cópia restaurada.');
     return result;
@@ -341,14 +344,39 @@ export function registerWorkflow(
   const routeExists = async (mode: Mode, address: string) =>
     (await findRoutes()).available.some((route) => route.mode === mode && route.address === address);
 
-  async function lifecycle(slug: string) {
-    const path = join(catalog, slug, 'lifecycle.json');
+  async function lifecycle(slug: string, version?: string) {
     return z.strictObject({
       saveDirectory: RelativePathSchema, progressFile: ProgressFile,
       guestPreservesSave: z.boolean().default(false), executable: RelativePathSchema, observation: Observation,
     })
-      .parse(JSON.parse(await readFile(path, 'utf8')));
+      .parse(await metadata(slug, 'lifecycle.json', version));
   }
+
+  const saveBackups = (slug: string) => join(userData, 'save-backups', slug);
+
+  register('restoreSave', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const root = await selectedTarget(id);
+    const { slug, version } = await installer.installedPackage(root);
+    if (active) throw new Error('Encerre a sessão antes de restaurar um save.');
+    const { saveDirectory, progressFile } = await lifecycle(slug, version);
+    const destination = saveBackups(slug);
+    await mkdir(destination, { recursive: true });
+    const picked = await dialog.showOpenDialog(window, {
+      title: 'Selecione um backup do Tandem', defaultPath: destination, properties: ['openFile'],
+      filters: [{ name: 'Backup do save', extensions: ['sav'] }],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return false;
+    const answer = await dialog.showMessageBox(window, {
+      type: 'warning', buttons: ['Cancelar', 'Restaurar save'], cancelId: 0, defaultId: 0,
+      message: 'Restaurar este progresso?',
+      detail: 'Feche o jogo. O Tandem guardará uma cópia do progresso atual antes de restaurar o backup.',
+    });
+    if (answer.response !== 1) return false;
+    await restoreGameSave(home, saveDirectory, progressFile, destination, picked.filePaths[0]);
+    log.add('Backup do progresso restaurado para ' + slug + '.');
+    return true;
+  });
 
   register('launchSession', async (...args) => {
     z.tuple([]).parse(args);
@@ -356,23 +384,28 @@ export function registerWorkflow(
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
     if (active) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
     const { root, slug, argument, mode, address, role, endpoint } = nextLaunch;
-    const { executable, saveDirectory, progressFile, guestPreservesSave, observation } = await lifecycle(slug);
+    const installation = await installer.installedPackage(root);
+    const { executable, saveDirectory, progressFile, guestPreservesSave, observation } = await lifecycle(slug, installation.version);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
-    if (await installer.installedSlug(root) !== slug) throw new Error('O pacote instalado mudou.');
-    const { buildCandidate, acceptance } = await sessionMetadata(slug);
-    if (!buildCandidate.files.some((file) => file.path === executable)) throw new Error('Executável fora do manifesto.');
-    await installer.verifyBuild(root, buildCandidate.files);
+    if (installation.slug !== slug) throw new Error('O pacote instalado mudou.');
+    const { buildCandidate, acceptance } = await sessionMetadata(slug, installation.version);
+    const buildFiles = installation.buildFiles ?? buildCandidate.files;
+    if (!buildFiles.some((file) => file.path === executable)) throw new Error('Executável fora do manifesto.');
+    await installer.verifyBuild(root, buildFiles);
     const program = await realpath(join(root, executable));
     const location = relative(root, program);
     if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) throw new Error('Executável fora da pasta do jogo.');
     if ((role === 'host' || !guestPreservesSave) && await hasGameSave(home, saveDirectory, progressFile)) {
       const answer = await dialog.showMessageBox(window, {
-        type: 'warning', buttons: ['Cancelar', 'Usar save atual'], cancelId: 0, defaultId: 0,
+        type: 'warning', buttons: ['Cancelar', 'Fazer backup e abrir'], cancelId: 0, defaultId: 0,
         message: 'Abrir a sessão com o progresso atual do jogo?',
-        detail: 'O jogo pode atualizar este save durante a sessão. Faça uma cópia do progresso antes de confirmar se quiser preservá-lo.',
+        detail: 'O jogo pode atualizar este save durante a sessão. O Tandem verificará uma cópia do progresso antes de abrir.',
       });
       if (answer.response !== 1) return false;
       if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
+      if (await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug))) {
+        log.add('Backup verificado do progresso de ' + slug + '.');
+      }
     }
     const observe = await observeSession(root, acceptance.logPath, observation, role);
     const child = spawn(program, [argument, observation.flag], { cwd: root, shell: false, detached: true, stdio: 'ignore' });
@@ -402,9 +435,11 @@ export function registerWorkflow(
     const status = await routeExists(current.mode, current.address)
       ? await current.observe() : { state: 'route-lost' } as const;
     if (active !== current) return { state: 'closed' };
+    if ('network' in status && status.network) current.network = status.network;
     if (lastStatus !== status.state) {
       lastStatus = status.state;
-      const details = { idle: '', waiting: '', stale: 'O mod deixou de atualizar o estado.',
+      const details = { idle: '', waiting: '', 'startup-timeout': 'O mod não confirmou a sessão antes do prazo.',
+        stale: 'O mod deixou de atualizar o estado.',
         'route-lost': 'A rota da sessão foi perdida.', closed: '', left: 'O mod confirmou a saída.',
         hosting: 'O mod está hospedando e aguardando participantes.', connected: 'O mod confirmou a sessão multiplayer.' };
       if (details[status.state]) log.add(details[status.state]);
@@ -429,10 +464,10 @@ export function registerWorkflow(
     const target = choice.gameId ? await selectedTarget(choice.gameId) : await pickCopy();
     if (!target) return null;
     if (await installer.status(target) !== 'installed') throw new Error('Aplique o pacote no jogo primeiro.');
-    const installedPackage = await installer.installedSlug(target);
-    const { session, buildCandidate } = await sessionMetadata(installedPackage);
+    const installation = await installer.installedPackage(target);
+    const { session, buildCandidate } = await sessionMetadata(installation.slug, installation.version);
     if (!await routeExists(mode, route.address)) throw new Error('A rota mudou durante a seleção da cópia.');
-    await installer.verifyBuild(target, buildCandidate.files);
+    await installer.verifyBuild(target, installation.buildFiles ?? buildCandidate.files);
     if (choice.role === 'client' && (!choice.remote || !validPeer(mode, route, choice.remote))) {
       throw new Error('Informe um IPv4 válido para a rede selecionada.');
     }
@@ -442,7 +477,7 @@ export function registerWorkflow(
     const address = (choice.role === 'host' ? route.address : choice.remote) + ':' + session.defaultPort;
     const argument = choice.role === 'host' ? session.hostFlag + '=' + session.defaultPort : session.joinFlag + '=' + address;
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
-    nextLaunch = { root: target, slug: installedPackage, argument, mode, address: route.address, role: choice.role, endpoint: address };
+    nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role, endpoint: address };
     return { address, argument, participants: null };
   });
   register('copySessionAddress', (...args) => {
@@ -455,8 +490,8 @@ export function registerWorkflow(
     const [gameId] = z.tuple([LibraryIdSchema.optional()]).parse(args);
     const target = gameId ? await selectedTarget(gameId) : await pickCopy();
     if (!target) return null;
-    const slug = await installer.installedSlug(target);
-    const { acceptance } = await sessionMetadata(slug);
+    const { slug, version } = await installer.installedPackage(target);
+    const { acceptance } = await sessionMetadata(slug, version);
     const logFile = await realpath(join(target, acceptance.logPath)).catch(() => null);
     if (!logFile) return 'Nenhum log do runtime encontrado no jogo.';
     const location = relative(target, logFile);
@@ -473,7 +508,10 @@ export function registerWorkflow(
       const loaded = text.includes(acceptance.loadMarker);
       const errors = text.match(/\[(?:Error|Fatal)\s*:/gi)?.length ?? 0;
       const summary = 'Runtime · ' + slug + ': ' + (loaded ? 'carregamento identificado' : 'marcador de carregamento ausente no trecho lido')
-        + ' · ' + errors + ' erros no trecho recente.';
+        + ' · ' + errors + ' erros no trecho recente.'
+        + (active?.root === target && active.network ? '\nRede · fila: ' + active.network.backlog
+          + ' · pausas reportadas: ' + active.network.stalls + ' · falhas de envio: ' + active.network.sendFailures
+          + ' · RTT: ' + (active.network.rttMs === undefined ? 'indisponível' : active.network.rttMs + ' ms') : '');
       log.add(summary);
       return summary;
     } finally {
