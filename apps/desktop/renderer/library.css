@@ -222,6 +222,18 @@ dd { margin: 3px 0 0; overflow-wrap: anywhere; font-weight: 650; }
 #feedback:empty, #art-feedback:empty, #install-status:empty, #package-state:empty, #session-feedback:empty, #session-status:empty, #route-status:empty, #appearance-status:empty { display: none; }
 #install-status, #draft-status, #session-status, #diagnostic-text, #draft-result { white-space: pre-wrap; overflow-wrap: anywhere; }
 #review-files { margin-block: 0; max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
+#hud-options { width: 100%; min-width: 0; display: grid; gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+#hud-options legend { padding-inline: 5px; color: var(--accent); font-weight: 700; }
+.hud-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); gap: 10px; }
+.hud-fields > div { display: grid; gap: 5px; min-width: 0; }
+.hud-preview { min-height: 105px; display: grid; align-items: end; justify-items: end; padding: 9px; background: var(--raised); border-radius: 7px; }
+.hud-preview:is([data-corner="TopRight"], [data-corner="TopLeft"]) { align-items: start; }
+.hud-preview:is([data-corner="BottomLeft"], [data-corner="TopLeft"]) { justify-items: start; }
+.hud-preview span { padding: 4px 9px; border-radius: 5px; background: #1c192f; color: #ffda94; font-size: .85rem; }
+.hud-preview[data-palette="Amber"] span { background: #302110; color: #ffe4a3; }
+.hud-preview[data-palette="Mono"] span { background: #151515; color: #fff; }
+.hud-preview[data-size="Compact"] span { font-size: .75rem; }
+.hud-preview[data-size="Large"] span { font-size: 1rem; }
 .workflow-page { max-width: 1050px; }
 .workflow-hero { display: grid; gap: 12px; margin-bottom: 20px; }
 .workflow-hero label { max-width: 440px; }

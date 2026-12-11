@@ -126,6 +126,8 @@
   function clearReview() {
     reviewRevision = undefined;
     at('review-package').hidden = true;
+    at('hud-options').hidden = true;
+    at('hud-status').textContent = '';
   }
 
   async function refreshPackageState() {
@@ -161,7 +163,22 @@
     }
   }
 
-  function showInstallPlan(plan) {
+  const hudInputs = {
+    corner: at('hud-corner'), palette: at('hud-palette'), size: at('hud-size'), language: at('hud-language'),
+  };
+  function hudValues() {
+    return Object.fromEntries(Object.entries(hudInputs).map(([field, control]) => [field, control.value]));
+  }
+  function showHudPreview() {
+    const { corner, palette, size, language } = hudValues();
+    const preview = at('hud-preview');
+    preview.dataset.corner = corner;
+    preview.dataset.palette = palette;
+    preview.dataset.size = size;
+    at('hud-preview-status').hidden = corner === 'Off';
+    at('hud-preview-status').textContent = language === 'English' ? 'Waiting for players' : 'Aguardando jogador';
+  }
+  function showInstallPlan(plan, focus = true) {
     reviewRevision = gameRevision;
     at('review-title').textContent = 'Revisar pacote · ' + plan.version;
     at('review-files').replaceChildren(...plan.changes.map((change) => {
@@ -171,8 +188,38 @@
     }));
     at('install-status').textContent = plan.changes.length + ' arquivos a alterar.';
     at('review-package').hidden = false;
-    at('review-title').focus();
+    at('apply-package').disabled = false;
+    at('hud-options').hidden = !plan.hud;
+    if (plan.hud) {
+      for (const [field, control] of Object.entries(hudInputs)) control.value = plan.hud[field];
+      showHudPreview();
+      at('update-hud-plan').disabled = true;
+    }
+    if (focus) at('review-title').focus();
   }
+
+  for (const control of Object.values(hudInputs)) control.addEventListener('change', () => {
+    showHudPreview();
+    at('apply-package').disabled = true;
+    at('update-hud-plan').disabled = false;
+    at('hud-status').textContent = 'Atualize o plano para incluir as escolhas deste PC.';
+  });
+  at('update-hud-plan').addEventListener('click', async () => {
+    const revision = gameRevision;
+    const fieldset = at('hud-options');
+    fieldset.disabled = true;
+    try {
+      const plan = await api.configureHud(packageTarget(), hudValues());
+      if (revision !== gameRevision || at('review-package').hidden) return;
+      showInstallPlan(plan, false);
+      at('hud-status').textContent = 'Preferências incluídas no plano.';
+      at('apply-package').focus();
+    } catch (error) {
+      if (revision === gameRevision) at('hud-status').textContent = displayError(error);
+    } finally {
+      fieldset.disabled = false;
+    }
+  });
 
   async function reviewPackage(importPackage) {
     clearReview();
@@ -229,8 +276,11 @@
     clearReview();
     try {
       const result = await api.restore(packageTarget());
-      if (result && revision === gameRevision) at('install-status').textContent = result.conflicts.length
-        ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ') : 'Arquivos gerenciados restaurados.';
+      if (result && revision === gameRevision) {
+        const summary = result.conflicts.length ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ')
+          : 'Arquivos gerenciados restaurados.';
+        at('install-status').textContent = summary + (result.preserved?.length ? ' As preferências locais do HUD foram mantidas.' : '');
+      }
     } finally {
       if (revision === gameRevision) {
         if (!sessionContext) at('screen-play').hidden = true;
@@ -385,7 +435,7 @@
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
-        ? 'Compartilhe o IPv4 apenas na rede escolhida. O jogo usa o progresso do anfitrião.'
+        ? 'Você pode continuar seu save no jogo. O Tandem faz um backup antes de abrir e mantém o progresso gravado na partida.'
         : 'Abra pelo Tandem e aguarde a conexão no menu principal do jogo.';
       at('session-status').textContent = 'Parâmetros preparados. A conexão ainda precisa ser confirmada pelo mod.';
       at('copy-prepared-address').hidden = role !== 'host';

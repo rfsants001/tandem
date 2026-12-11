@@ -6,6 +6,24 @@ namespace Tandem.Hud
     public enum HudCorner { BottomRight, BottomLeft, TopRight, TopLeft, Off }
     public enum HudTone { Waiting, Connected }
     public enum HudLanguage { Portuguese, English }
+    public enum HudPalette { Neon, Amber, Mono }
+    public enum HudSize { Compact, Normal, Large }
+
+    public readonly struct HudColors
+    {
+        internal HudColors(uint background, uint waiting, uint connected, uint notice)
+        {
+            Background = background;
+            Waiting = waiting;
+            Connected = connected;
+            Notice = notice;
+        }
+
+        public uint Background { get; }
+        public uint Waiting { get; }
+        public uint Connected { get; }
+        public uint Notice { get; }
+    }
 
     public readonly struct HudStatus
     {
@@ -60,6 +78,20 @@ namespace Tandem.Hud
         public const float NoticeGap = 6f;
         public const float MinimumWidth = 120f;
         const float Margin = 16f;
+
+        public static HudColors Colors(HudPalette palette)
+        {
+            if (palette == HudPalette.Amber) return new HudColors(0x302110, 0xFFE4A3, 0xFFD06B, 0xFFCCB5);
+            if (palette == HudPalette.Mono) return new HudColors(0x151515, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF);
+            return new HudColors(0x1C192F, 0xFFDA94, 0x76FFDE, 0xFFC7DC);
+        }
+
+        public static float SizeScale(HudSize size)
+        {
+            if (size == HudSize.Compact) return 0.85f;
+            if (size == HudSize.Large) return 1.2f;
+            return 1f;
+        }
 
         public static HudStatus? Present(SessionPhase phase, int connectedPlayers, int? roundTripMs,
             HudLanguage language = HudLanguage.Portuguese)

@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
@@ -12,6 +13,7 @@ import { compileRecipe, recipeSchema, suggestedSettings } from '../authoring/rec
 import { LibraryIdSchema } from '../shared/library.js';
 import { GameBuildMismatch, Installer, type InstallPlan, type Package } from '../installer/transaction.js';
 import { catalogPins, readPackage, selectPackage } from '../installer/package-catalog.js';
+import { compileHud, HudOptions, readHudOptions } from '../installer/hud-config.js';
 import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
 import { describeSample, Observation, observeSession, type NetworkSample, type SessionStatus } from '../online/session-log.js';
@@ -71,7 +73,8 @@ export function registerWorkflow(
   const installer = new Installer(join(userData, 'install-journals'));
   const log = new DiagnosticLog();
   const findRoutes = createRouteFinder();
-  let prepared: { target: string; payload: string; pkg: Package; plan: InstallPlan; gameId?: string; generated?: ReadonlyMap<string, Buffer> } | undefined;
+  type Draft = { target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer> };
+  let prepared: { draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
   let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string } | undefined;
   let active: {
     child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string;
@@ -166,6 +169,36 @@ export function registerWorkflow(
     return selected;
   }
 
+  async function prepareReview(draft: Draft, options?: HudOptions) {
+    prepared = undefined;
+    const { target, payload } = draft;
+    let { pkg, generated } = draft;
+    const hud = pkg.hud;
+    let original: Buffer | null = null;
+    let hudFile: Package['files'][number] | undefined;
+    if (hud) {
+      const variant = generated?.get(hud.path);
+      if (!variant && pkg.files.some(({ path }) => path.toLowerCase() === hud.path.toLowerCase())) {
+        throw new Error('O arquivo do HUD também está no conteúdo fixo do pacote.');
+      }
+      original = await installer.readConfig(target, hud.path);
+      options ??= readHudOptions(hud, original);
+      const bytes = compileHud(hud, options, original, variant);
+      hudFile = { path: hud.path, sha256: createHash('sha256').update(bytes).digest('hex'), bucket: 'payload' };
+      pkg = { ...pkg, files: [...pkg.files.filter(({ path }) => path !== hud.path), hudFile] };
+      generated = new Map([...(generated ?? []), [hud.path, bytes]]);
+    }
+    const plan = await installer.plan(target, payload, pkg, generated);
+    if (hudFile) {
+      const change = plan.changes.find(({ path }) => path === hudFile.path);
+      const prior = change ? change.before : hudFile.sha256;
+      const expected = original ? createHash('sha256').update(original).digest('hex') : null;
+      if (prior !== expected) throw new Error('A configuração do mod mudou. Revise o pacote novamente.');
+    }
+    prepared = { draft, pkg, plan, ...(generated ? { generated } : {}) };
+    return { ...plan, ...(options ? { hud: options } : {}) };
+  }
+
   register('detectAi', async (...args) => {
     z.tuple([]).parse(args);
     try {
@@ -243,8 +276,7 @@ export function registerWorkflow(
     const compiled = compileRecipe(recipe, suggested);
     const generated = new Map([[compiled.file.path, compiled.bytes]]);
     const variant = { ...pkg, files: [...pkg.files, compiled.file] };
-    const plan = await installer.plan(target, payload, variant, generated);
-    prepared = { target, payload, pkg: variant, plan, gameId, generated };
+    const plan = await prepareReview({ target, payload, pkg: variant, gameId, generated });
     return { plan, preview: compiled.preview };
   });
 
@@ -270,16 +302,21 @@ export function registerWorkflow(
       selected = await readPackage(picked.filePaths[0], await catalogPins(catalog));
     } else selected = await bundledPackage(target);
     const { pkg, payload } = selected;
-    const plan = await installer.plan(target, payload, pkg);
-    prepared = { target, pkg, payload, plan, ...(gameId ? { gameId } : {}) };
+    const plan = await prepareReview({ target, payload, pkg, ...(gameId ? { gameId } : {}) });
     log.add('Plano validado para ' + pkg.slug + '.');
     return plan;
+  });
+  register('configureHud', async (...args) => {
+    const [gameId, options] = z.tuple([LibraryIdSchema, HudOptions]).parse(args);
+    if (!prepared?.draft.pkg.hud || prepared.draft.gameId !== gameId) {
+      throw new Error('Revise um pacote com suporte a HUD antes de ajustá-lo.');
+    }
+    return prepareReview(prepared.draft, options);
   });
   register('apply', async (...args) => {
     z.tuple([]).parse(args);
     if (!prepared) throw new Error('Revise o plano antes de aplicar.');
-    const { target, payload, pkg, plan, gameId, generated } = prepared;
-    prepared = undefined;
+    const { draft: { target, payload, gameId }, pkg, plan, generated } = prepared;
     if (active?.root === target) throw new Error('Feche o jogo antes de aplicar o pacote.');
     if (gameId) {
       const answer = await dialog.showMessageBox(window, {
@@ -289,6 +326,7 @@ export function registerWorkflow(
       });
       if (answer.response !== 1) return false;
     }
+    prepared = undefined;
     if ((gameId ? await selectedTarget(gameId) : await testCopy(target)) !== target) throw new Error('O destino mudou depois da revisão.');
     if (nextLaunch?.root === target) nextLaunch = undefined;
     await installer.apply(target, payload, pkg, plan, generated);
@@ -400,13 +438,13 @@ export function registerWorkflow(
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Fazer backup e abrir'], cancelId: 0, defaultId: 0,
         message: 'Abrir a sessão com o progresso atual do jogo?',
-        detail: 'O jogo pode atualizar este save durante a sessão. O Tandem verificará uma cópia do progresso antes de abrir.',
+        detail: 'O Tandem verifica um backup antes de abrir. O jogo usa o save atual e o progresso gravado fica disponível ao voltar ao single-player. O backup só é restaurado se você escolher.',
       });
       if (answer.response !== 1) return false;
       if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
-      if (await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug))) {
-        log.add('Backup verificado do progresso de ' + slug + '.');
-      }
+      const backup = await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug));
+      if (!backup) throw new Error('O save deixou de estar disponível. Confira o progresso antes de iniciar a sessão.');
+      log.add('Backup verificado antes da sessão de ' + slug + '.');
     }
     const observe = await observeSession(root, acceptance.logPath, observation, role);
     const child = spawn(program, [argument, observation.flag], { cwd: root, shell: false, detached: true, stdio: 'ignore' });
@@ -416,7 +454,7 @@ export function registerWorkflow(
     });
     active = { child, program, root, mode, address, observe, ...(role === 'host' ? { hostEndpoint: endpoint } : {}) };
     lastStatus = 'waiting';
-    child.once('exit', () => {
+    child.once('exit', (code, signal) => {
       if (active?.child === child) {
         if (active.network) {
           lastNetwork = { root: active.root, sample: active.network };
@@ -425,6 +463,13 @@ export function registerWorkflow(
         active = undefined;
         lastStatus = 'closed';
         log.add('Jogo encerrado. Sessão finalizada.');
+        if (role === 'host' && code === 0 && signal === null) {
+          queue = queue.then(async () => {
+            if (await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug))) {
+              log.add('Cópia do progresso atual verificada após a sessão de ' + slug + '.');
+            }
+          }).catch(() => { log.add('Falha ao criar a cópia do progresso após a sessão.'); });
+        }
       }
     });
     child.unref();

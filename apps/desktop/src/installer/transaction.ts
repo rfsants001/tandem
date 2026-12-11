@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
+import { HudConfig } from './hud-config.js';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const entry = z.object({ path: z.string(), sha256: digest, bucket: z.enum(['payload', 'notices']) });
@@ -12,6 +13,7 @@ export const stagedPackage = z.object({
   release: z.object({ version: z.string(), sha256: digest }),
   buildCandidate: z.object({ files: z.array(entry.omit({ bucket: true })).min(1) }),
   files: z.array(entry).min(1).max(1024),
+  hud: HudConfig.optional(),
 });
 type Package = z.infer<typeof stagedPackage>;
 export type { Package };
@@ -34,6 +36,7 @@ const journalSchema = z.object({
   slug: z.string(),
   releaseVersion: z.string().optional(),
   buildFiles: z.array(entry.omit({ bucket: true })).min(1).optional(),
+  hudPath: HudConfig.shape.path.optional(),
   phase: z.enum(['applying', 'installed', 'restoring']),
   files: z.array(change),
   verified: z.array(entry.omit({ bucket: true }).extend({ runtimeConfig: z.boolean() })).optional(),
@@ -107,6 +110,17 @@ export function trustedManifest(data: Buffer, pins: Record<string, string | stri
 export class Installer {
   constructor(private readonly journalRoot: string, private readonly beforeWrite: (path: string) => void = () => {}) {}
 
+  async readConfig(target: string, name: string) {
+    const path = await guarded(await realpath(target), name);
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!info) return null;
+    if (!info.isFile() || info.size > 256 * 1024) throw new Error('O arquivo de configuração do mod é inválido ou excede 256 KiB.');
+    return readFile(path);
+  }
+
   async plan(target: string, payload: string, pkg: Package, generated?: ReadonlyMap<string, Buffer>): Promise<InstallPlan> {
     const root = await realpath(target);
     const sourceRoot = await realpath(payload);
@@ -125,7 +139,9 @@ export class Installer {
       const sourceHash = bytes ? createHash('sha256').update(bytes).digest('hex') : await checksum(await guarded(sourceRoot, file.path));
       if (sourceHash !== file.sha256) throw new Error('Um arquivo do pacote não confere com seu SHA-256.');
       const before = await checksum(await guarded(root, file.path));
-      if (bytes && before !== null && before !== file.sha256) throw new Error('A variante exige uma configuração de mod nova para preservar a existente.');
+      if (bytes && before !== null && before !== file.sha256 && pkg.hud?.path !== file.path) {
+        throw new Error('A variante exige uma configuração de mod nova para preservar a existente.');
+      }
       if (before !== file.sha256) changes.push({ path: file.path, before, after: file.sha256 });
     }
     return { slug: pkg.slug, version: pkg.release.version, changes };
@@ -157,6 +173,7 @@ export class Installer {
     }));
     const journal: Journal = {
       target: root, slug: pkg.slug, releaseVersion: pkg.release.version, buildFiles: pkg.buildCandidate.files,
+      ...(pkg.hud && generated?.has(pkg.hud.path) ? { hudPath: pkg.hud.path } : {}),
       phase: 'applying', files: plan.changes, verified, directories: [],
     };
     try {
@@ -240,16 +257,19 @@ export class Installer {
     const directory = await this.transactionPath(root);
     const journal = journalSchema.parse(JSON.parse(await readFile(join(directory, 'state.json'), 'utf8')));
     if (resolve(journal.target) !== root) throw new Error('O backup pertence a outra cópia.');
+    const preserveHud = journal.phase !== 'applying' ? journal.hudPath : undefined;
     journal.phase = 'restoring';
     await this.save(directory, journal);
     const conflicts: string[] = [];
+    const preserved: string[] = [];
     for (let index = journal.files.length - 1; index >= 0; index--) {
       const file = journal.files[index]!;
       const path = await guarded(root, file.path);
       const current = await checksum(path);
       if (current === file.before) continue;
       if (current !== file.after) {
-        conflicts.push(file.path);
+        if (file.path === preserveHud && current !== null) preserved.push(file.path);
+        else conflicts.push(file.path);
         continue;
       }
       if (file.before) await replaceFile(join(directory, 'backup', String(index)), path, file.before);
@@ -261,6 +281,6 @@ export class Installer {
       });
     }
     if (!conflicts.length) await rm(directory, { recursive: true });
-    return { conflicts };
+    return { conflicts, ...(preserved.length ? { preserved } : {}) };
   }
 }

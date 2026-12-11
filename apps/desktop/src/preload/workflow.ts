@@ -11,6 +11,7 @@ export const workflow = {
   },
   openCopies: () => ipcRenderer.invoke('tandem:workflow.openCopies'),
   plan: (id?: string, importPackage?: boolean) => ipcRenderer.invoke('tandem:workflow.plan', id, importPackage),
+  configureHud: (id: string, options: unknown) => ipcRenderer.invoke('tandem:workflow.configureHud', id, options),
   packageStatus: (id: string) => ipcRenderer.invoke('tandem:workflow.packageStatus', id),
   apply: () => ipcRenderer.invoke('tandem:workflow.apply'),
   restore: (id?: string) => ipcRenderer.invoke('tandem:workflow.restore', id),

@@ -1,0 +1,11 @@
+{
+  "format": "bepinex-ini",
+  "path": "BepInEx/config/com.eren.canemallcoop.cfg",
+  "section": "Interface",
+  "keys": {
+    "corner": "SessionBadgeCorner",
+    "palette": "SessionBadgePalette",
+    "size": "SessionBadgeSize",
+    "language": "SessionBadgeLanguage"
+  }
+}

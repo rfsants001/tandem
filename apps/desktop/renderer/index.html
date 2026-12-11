@@ -71,6 +71,23 @@
           </div>
           <section class="workflow-panel" id="review-package" aria-labelledby="review-title" hidden>
             <h3 id="review-title" tabindex="-1"></h3>
+            <fieldset id="hud-options" hidden>
+              <legend>HUD neste PC</legend>
+              <p>Cada jogador pode escolher como o HUD aparece no próprio jogo.</p>
+              <div class="hud-fields">
+                <div><label for="hud-corner">Posição</label><select id="hud-corner">
+                  <option value="BottomRight">Inferior direito</option><option value="BottomLeft">Inferior esquerdo</option>
+                  <option value="TopRight">Superior direito</option><option value="TopLeft">Superior esquerdo</option>
+                  <option value="Off">Oculto</option>
+                </select></div>
+                <div><label for="hud-palette">Cores</label><select id="hud-palette"><option value="Neon">Neon</option><option value="Amber">Âmbar</option><option value="Mono">Alto contraste</option></select></div>
+                <div><label for="hud-size">Tamanho</label><select id="hud-size"><option value="Compact">Compacto</option><option value="Normal">Normal</option><option value="Large">Grande</option></select></div>
+                <div><label for="hud-language">Idioma</label><select id="hud-language"><option value="Portuguese">Português</option><option value="English">Inglês</option></select></div>
+              </div>
+              <div class="hud-preview" id="hud-preview" aria-hidden="true"><span id="hud-preview-status"></span></div>
+              <button type="button" class="button" id="update-hud-plan" disabled>Atualizar plano</button>
+              <p id="hud-status" role="status"></p>
+            </fieldset>
             <ol id="review-files"></ol>
             <div class="workflow-controls">
               <button type="button" class="button accent" id="apply-package">Instalar mod</button>

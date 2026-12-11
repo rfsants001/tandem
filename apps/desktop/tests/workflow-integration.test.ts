@@ -34,6 +34,7 @@ vi.mock('node:os', async (importOriginal) => ({
   ...await importOriginal<typeof import('node:os')>(),
   networkInterfaces: () => harness.vpn ? {
     Tailscale: [{ address: '100.64.0.20', netmask: '255.255.255.255', family: 'IPv4', internal: false }],
+    Ethernet: [{ address: '192.168.1.7', netmask: '255.255.255.0', family: 'IPv4', internal: false }],
   } : {},
 }));
 
@@ -87,11 +88,19 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   await mkdir(join(packageRoot, 'payload', 'runtime'), { recursive: true });
   await writeFile(join(packageRoot, 'payload', 'runtime', 'plugin.bin'), 'synthetic mod');
   const buildCandidate = { files: [{ path: 'pilot.exe', sha256: hash('synthetic build') }] };
+  const configPath = 'BepInEx/config/fixture.cfg';
+  const originalConfig = '# player preferences\n[Audio]\nVolume = 6\n\n[Interface]\nLanguage = English\n';
+  await mkdir(join(game, 'BepInEx/config'), { recursive: true });
+  await writeFile(join(game, configPath), originalConfig);
   const manifest = JSON.stringify({
     schema: 'tandem.external-package/1', slug: 'fixture-pilot',
     release: { version: '1.0.0', sha256: hash('release') },
     buildCandidate,
     files: [{ path: 'runtime/plugin.bin', sha256: hash('synthetic mod'), bucket: 'payload' }],
+    hud: {
+      format: 'bepinex-ini', path: configPath, section: 'Interface',
+      keys: { corner: 'Corner', palette: 'Palette', size: 'Size', language: 'Language' },
+    },
   });
   await writeFile(join(packageRoot, 'manifest.json'), manifest);
   const secondGame = join(root, 'another-game');
@@ -153,8 +162,15 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
     harness.handlers.get('tandem:workflow.' + name)!({ sender: webContents, senderFrame: frame }, ...args);
   expect(await invoke('packageStatus', gameId)).toBeNull();
   expect(await invoke('plan', secondId)).toMatchObject({ slug: 'second-game', version: '3.0.0' });
+  const otherHud = { corner: 'TopLeft', palette: 'Mono', size: 'Compact', language: 'English' };
+  await expect(invoke('configureHud', gameId, otherHud)).rejects.toThrow('suporte a HUD');
+  expect(await invoke('configureHud', secondId, otherHud)).toMatchObject({ hud: otherHud });
   expect(await invoke('apply')).toBe(true);
-  expect(await invoke('restore', secondId)).toEqual({ conflicts: [] });
+  expect(await readFile(join(secondGame, configPath), 'utf8')).toContain('Palette = Mono');
+  await writeFile(join(secondGame, configPath), '[Interface]\nCorner = TopLeft\nPalette = Mono\n# rewritten by runtime\n');
+  expect(await invoke('restore', secondId)).toEqual({ conflicts: [], preserved: [configPath] });
+  expect(await invoke('packageStatus', secondId)).toBeNull();
+  expect(await readFile(join(secondGame, configPath), 'utf8')).toContain('# rewritten by runtime');
   await writeFile(join(game, 'pilot.exe'), 'alternate build');
   expect(await invoke('plan', gameId)).toMatchObject({ slug: 'fixture-pilot', version: '2.0.0' });
   await writeFile(join(game, 'pilot.exe'), 'synthetic build');
@@ -177,9 +193,18 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(diagnostic).not.toContain(game);
   await writeFile(join(game, 'pilot.exe'), 'synthetic build');
   expect(await invoke('detectAi')).toEqual({ available: true, models: ['fixture-model'] });
-  expect(await invoke('createVariant', gameId, 'fixture-model', 'Use 12 seconds')).toMatchObject({ preview: '[Rules]\nReadyTimeout = 12\n' });
+  expect(await invoke('createVariant', gameId, 'fixture-model', 'Use 12 seconds')).toMatchObject({
+    preview: '[Rules]\nReadyTimeout = 12\n', plan: { hud: { language: 'English', palette: 'Neon' } },
+  });
+  const localHud = { corner: 'BottomLeft', palette: 'Amber', size: 'Large', language: 'Portuguese' };
+  expect(await invoke('configureHud', gameId, localHud)).toMatchObject({ hud: localHud });
   expect(webContents.send).toHaveBeenCalledTimes(3);
   expect(await invoke('apply')).toBe(true);
+  const config = await readFile(join(game, configPath), 'utf8');
+  expect(config).toContain('[Audio]\nVolume = 6');
+  expect(config).toContain('[Rules]\nReadyTimeout = 12');
+  expect(config).toContain('Palette = Amber');
+  expect(config).toContain('Corner = BottomLeft');
   expect(await invoke('packageStatus', gameId)).toBe('installed');
   await expect(invoke('sessionPlan', { role: 'host', mode: 'lan', local: '10.22.0.7', gameId })).rejects.toThrow('rota');
   expect(await invoke('sessionPlan', { role: 'host', mode: 'zerotier', local: '10.22.0.7', gameId })).toMatchObject({ address: '10.22.0.7:27555' });
@@ -204,7 +229,7 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   harness.windowsVpn = true;
   await invoke('routes', true);
   await writeFile(originalSave, 'solo wallet');
-  await invoke('sessionPlan', { role: 'host', mode: 'zerotier', local: '10.22.0.7', gameId });
+  await invoke('sessionPlan', { role: 'host', mode: 'lan', local: '192.168.1.7', gameId });
   harness.confirm.mockResolvedValueOnce({ response: 0 });
   expect(await invoke('launchSession')).toBe(false);
   expect(harness.launch).toHaveBeenCalledTimes(1);
@@ -215,12 +240,17 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const backups = join(harness.data, 'save-backups', 'fixture-pilot');
   const [backup] = await readdir(backups);
   expect(await readFile(join(backups, backup!), 'utf8')).toBe('solo wallet');
-  child.emit('exit', 0, null);
   await writeFile(originalSave, 'session wallet');
+  child.emit('exit', 0, null);
+  expect(await invoke('sessionStatus')).toEqual({ state: 'closed' });
+  expect(await readFile(originalSave, 'utf8')).toBe('session wallet');
+  const afterSession = await readdir(backups);
+  expect(await Promise.all(afterSession.map((file) => readFile(join(backups, file), 'utf8'))))
+    .toEqual(expect.arrayContaining(['solo wallet', 'session wallet']));
   harness.pick.mockResolvedValueOnce({ canceled: false, filePaths: [join(backups, backup!)] });
   expect(await invoke('restoreSave', gameId)).toBe(true);
   expect(await readFile(originalSave, 'utf8')).toBe('solo wallet');
-  expect(await readdir(backups)).toHaveLength(2);
+  expect(await readdir(backups)).toHaveLength(3);
   const confirmBeforeJoin = harness.confirm.mock.calls.length;
   const invite = { role: 'client', mode: 'zerotier', local: '10.22.0.7', remote: '10.22.0.8', gameId };
   await expect(invoke('sessionPlan', { ...invite, remotePort: 27556 })).rejects.toThrow('porta do convite');
@@ -234,5 +264,6 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(await invoke('restore', gameId)).toEqual({ conflicts: [] });
   expect(await invoke('packageStatus', gameId)).toBeNull();
   await expect(readFile(join(game, 'runtime', 'plugin.bin'))).rejects.toHaveProperty('code', 'ENOENT');
+  expect(await readFile(join(game, configPath), 'utf8')).toBe(originalConfig);
   expect(await readFile(originalSave, 'utf8')).toBe('solo wallet');
 });

@@ -30,7 +30,7 @@ index 712bcfc..500f3a3 100644
          var headPivot = NewChild("Head", _visual, visLayer).transform;
          headPivot.localPosition = new Vector3(center.x, _headY, center.z);
 diff --git a/mod/CanEmAllCoop/CoopConfig.cs b/mod/CanEmAllCoop/CoopConfig.cs
-index 6ed5b59..c96193d 100644
+index 6ed5b59..30556c4 100644
 --- a/mod/CanEmAllCoop/CoopConfig.cs
 +++ b/mod/CanEmAllCoop/CoopConfig.cs
 @@ -1,5 +1,6 @@
@@ -40,19 +40,23 @@ index 6ed5b59..c96193d 100644
  using UnityEngine;
 
  namespace CanEmAllCoop;
-@@ -31,6 +32,11 @@ public static class CoopConfig
+@@ -31,6 +32,15 @@ public static class CoopConfig
      static ConfigEntry<float> _steamConnectTimeoutSeconds;
      static ConfigEntry<bool> _steamFriendsOnly;
      static ConfigEntry<float> _stateLogSeconds;
 +    static ConfigEntry<HudCorner> _badgeCorner;
 +    static ConfigEntry<HudLanguage> _badgeLanguage;
++    static ConfigEntry<HudPalette> _badgePalette;
++    static ConfigEntry<HudSize> _badgeSize;
 +
 +    public static HudCorner BadgeCorner => _badgeCorner?.Value ?? HudCorner.BottomRight;
 +    public static HudLanguage BadgeLanguage => _badgeLanguage?.Value ?? HudLanguage.Portuguese;
++    public static HudPalette BadgePalette => _badgePalette?.Value ?? HudPalette.Neon;
++    public static HudSize BadgeSize => _badgeSize?.Value ?? HudSize.Normal;
 
      // [Balance]
      public static float WorkloadExponent => _workloadExponent?.Value ?? 0.8f;
-@@ -113,6 +119,11 @@ public static class CoopConfig
+@@ -113,6 +123,15 @@ public static class CoopConfig
          _steamFriendsOnly = cfg.Bind("Network", "SteamFriendsOnly", false,
              "Host (Steam): only accept session requests from users on your Steam friends list. Off by default so joining by SteamID64 also works for someone you have not added yet.");
 
@@ -60,12 +64,16 @@ index 6ed5b59..c96193d 100644
 +            "Screen corner used by the compact session status and notices. Off hides them; F7 remains available.");
 +        _badgeLanguage = cfg.Bind("Interface", "SessionBadgeLanguage", HudLanguage.Portuguese,
 +            "Language of the compact Tandem session status.");
++        _badgePalette = cfg.Bind("Interface", "SessionBadgePalette", HudPalette.Neon,
++            "Local palette for the session badge and notices.");
++        _badgeSize = cfg.Bind("Interface", "SessionBadgeSize", HudSize.Normal,
++            "Local scale for the session badge and notices.");
 +
          _stateLogSeconds = cfg.Bind("Debug", "StateLogSeconds", 0f,
              new ConfigDescription("Write a [STATE] line (role, peers, per-module state) to the BepInEx log every N seconds. 0 = off.",
                  new AcceptableValueRange<float>(0f, 3600f)));
 diff --git a/mod/CanEmAllCoop/Flow/FlowOverlay.cs b/mod/CanEmAllCoop/Flow/FlowOverlay.cs
-index b97d312..dba705d 100644
+index b97d312..fe6a8b0 100644
 --- a/mod/CanEmAllCoop/Flow/FlowOverlay.cs
 +++ b/mod/CanEmAllCoop/Flow/FlowOverlay.cs
 @@ -3,6 +3,7 @@ using System.Collections.Generic;
@@ -76,7 +84,7 @@ index b97d312..dba705d 100644
 
  namespace CanEmAllCoop.Flow;
  using Net = CanEmAllCoop.Net.Net;
-@@ -14,6 +15,7 @@ internal static class FlowHud
+@@ -14,44 +15,41 @@ internal static class FlowHud
 
      public static void Draw()
      {
@@ -84,10 +92,11 @@ index b97d312..dba705d 100644
          bool toast = FlowCore.HasToast;
          if (!Net.IsOnline && !Net.Connecting && !FlowCore.HasNotice && !toast) return;
          Lines.Clear();
-@@ -21,37 +23,32 @@ internal static class FlowHud
+         FlowCore.CollectHudLines(Lines);
          if (Lines.Count == 0 && !toast) return;
 
-         float scale = Mathf.Max(0.75f, Screen.height / 1080f);
+-        float scale = Mathf.Max(0.75f, Screen.height / 1080f);
++        float scale = CoopMenu.HudScale();
 +        float width = Screen.width / scale, height = Screen.height / scale;
 +        var insets = CoopMenu.SafeInsets(scale);
 +        float offset = Net.IsOnline || Net.Connecting ? SessionHud.BadgeHeight + SessionHud.NoticeGap : 0f;
@@ -118,8 +127,9 @@ index b97d312..dba705d 100644
 +            if (!notice.HasValue) return;
 +            var bounds = notice.Value;
 +            var rect = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
-+            OpaqueBox.Draw(rect, text, fontSize, new Color(0.11f, 0.10f, 0.19f),
-+                toast ? new Color(1f, 0.78f, 0.85f) : Color.white, bold: toast, wrap: true);
++            var palette = SessionHud.Colors(CoopConfig.BadgePalette);
++            OpaqueBox.Draw(rect, text, fontSize, CoopMenu.Rgb(palette.Background),
++                toast ? CoopMenu.Rgb(palette.Notice) : Color.white, bold: toast, wrap: true);
          }
          finally { GUI.matrix = saved; }
      }
@@ -158,7 +168,7 @@ index 794eaad..33118cc 100644
              sb.Append(" relay=").Append(SteamStates.Availability(SteamNative.RelayAvailability()));
          string d = _t?.StatusDetail;
 diff --git a/mod/CanEmAllCoop/UI/CoopMenu.cs b/mod/CanEmAllCoop/UI/CoopMenu.cs
-index b28dfbf..5f23f72 100644
+index b28dfbf..8a275f0 100644
 --- a/mod/CanEmAllCoop/UI/CoopMenu.cs
 +++ b/mod/CanEmAllCoop/UI/CoopMenu.cs
 @@ -2,6 +2,7 @@ using System;
@@ -169,26 +179,45 @@ index b28dfbf..5f23f72 100644
 
  namespace CanEmAllCoop.UI;
  using Net = CanEmAllCoop.Net.Net;
-@@ -143,21 +144,42 @@ internal static class CoopMenu
+@@ -132,32 +133,58 @@ internal static class CoopMenu
+
+     public static void Draw()
+     {
++        DrawHud();
++        if (!_open) return;
+         float scale = Mathf.Max(0.75f, Screen.height / 1080f);
+         var saved = GUI.matrix;
+         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+-        try
+-        {
+-            DrawHud(Screen.width / scale);
+-            if (_open) DrawPanel();
+-        }
++        try { DrawPanel(); }
          finally { GUI.matrix = saved; }
      }
 
+-    static void DrawHud(float virtualWidth)
 +    internal static bool PanelOpen => _open;
 +
 +    internal static HudInsets SafeInsets(float scale)
-+    {
-+        var safe = Screen.safeArea;
-+        return new HudInsets(safe.xMin / scale, (Screen.height - safe.yMax) / scale,
-+            (Screen.width - safe.xMax) / scale, safe.yMin / scale);
-+    }
-+
-     static void DrawHud(float virtualWidth)
      {
 -        if (!Net.IsOnline && !Net.Connecting) return;
 -        string text = Net.Connecting ? Net.Status : $"CO-OP {Net.Role}  {Net.PlayerCount} player(s)";
 -        var pace = CoopUI.GetPaceText();
 -        if (!Net.Connecting && !string.IsNullOrEmpty(pace)) text += "  " + pace;
 -        if (Net.IsClient)
++        var safe = Screen.safeArea;
++        return new HudInsets(safe.xMin / scale, (Screen.height - safe.yMax) / scale,
++            (Screen.width - safe.xMax) / scale, safe.yMin / scale);
++    }
++
++    internal static float HudScale() => Mathf.Max(0.75f, Screen.height / 1080f) * SessionHud.SizeScale(CoopConfig.BadgeSize);
++
++    internal static Color Rgb(uint value) => new Color(((value >> 16) & 255) / 255f, ((value >> 8) & 255) / 255f, (value & 255) / 255f);
++
++    static void DrawHud()
++    {
 +        if (_open || Event.current.type != EventType.Repaint) return;
 +        var phase = Net.Connecting ? SessionPhase.Connecting
 +            : !Net.IsOnline ? SessionPhase.Offline
@@ -197,20 +226,23 @@ index b28dfbf..5f23f72 100644
 +        var status = SessionHud.Present(phase, Net.PlayerCount, ping, CoopConfig.BadgeLanguage);
 +        if (!status.HasValue) return;
 +
-+        float scale = Mathf.Max(0.75f, Screen.height / 1080f);
-+        var placement = SessionHud.Place(CoopConfig.BadgeCorner, virtualWidth, Screen.height / scale,
++        float scale = HudScale();
++        var placement = SessionHud.Place(CoopConfig.BadgeCorner, Screen.width / scale, Screen.height / scale,
 +            SessionHud.BadgeWidth, SessionHud.BadgeHeight, SafeInsets(scale));
 +        if (!placement.HasValue) return;
 +        var bounds = placement.Value;
 +        var content = status.Value;
 +        var rect = new Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height);
-+        OpaqueBox.Draw(rect, "", 12, new Color(0.11f, 0.10f, 0.19f), Color.white, bold: false, wrap: false);
++        var palette = SessionHud.Colors(CoopConfig.BadgePalette);
++        var savedMatrix = GUI.matrix;
 +        var savedContent = GUI.contentColor;
++        GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
 +        try
          {
 -            int ping = Net.GetPingMs(Net.HostPeer);
 -            if (ping >= 0) text += $"  {ping} ms";
-+            GUI.contentColor = content.Tone == HudTone.Waiting ? new Color(1f, 0.84f, 0.58f) : new Color(0.46f, 1f, 0.87f);
++            OpaqueBox.Draw(rect, "", 12, Rgb(palette.Background), Color.white, bold: false, wrap: false);
++            GUI.contentColor = Rgb(content.Tone == HudTone.Waiting ? palette.Waiting : palette.Connected);
 +            GUI.Label(new Rect(rect.x + 12f, rect.y + 4f, rect.width - 24f, 21f), content.Title);
 +            GUI.contentColor = Color.white;
 +            GUI.Label(new Rect(rect.x + 12f, rect.y + 24f, rect.width - 24f, 21f), content.Detail);
@@ -219,7 +251,7 @@ index b28dfbf..5f23f72 100644
 -        var r = new Rect((virtualWidth - w) / 2f, 6f, w, 22f);
 -        GUI.Box(r, "");
 -        GUI.Label(new Rect(r.x + 8f, r.y + 2f, r.width - 16f, 20f), text);
-+        finally { GUI.contentColor = savedContent; }
++        finally { GUI.contentColor = savedContent; GUI.matrix = savedMatrix; }
      }
 
      // The panel is laid out twice: once to measure the height for the background box, once to draw.
