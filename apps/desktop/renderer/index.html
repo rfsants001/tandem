@@ -185,69 +185,73 @@
       <p id="diagnostic-status" role="status"></p>
     </section>
   </main>
-  <main class="workflow-page" id="screen-settings" hidden>
-    <header class="workflow-hero"><h1 tabindex="-1">Configurações</h1><label>Buscar configurações<input type="search" id="settings-search" placeholder="Ex.: VPN, Ollama"></label></header>
+  <main class="workflow-page settings-page" id="screen-settings" hidden>
+    <header class="workflow-hero"><h1 tabindex="-1">Configurações</h1></header>
     <div class="settings-grid">
-      <nav aria-label="Categorias de configurações">
-        <button type="button" data-setting="setup" aria-pressed="true">Configuração inicial</button>
-        <button type="button" data-setting="network" aria-pressed="false">Rede e VPN</button>
-        <button type="button" data-setting="ai" aria-pressed="false">Autoria assistida</button>
-        <button type="button" data-setting="about" aria-pressed="false">Sobre</button>
-      </nav>
-      <div>
-        <section class="workflow-panel setting" id="setting-network" hidden>
-          <h2>Rede e VPN</h2>
-          <label>Usar VPN no Tandem<select id="setting-mode"><option value="lan">Desativada · Rede local</option><option value="zerotier">Ativada · ZeroTier</option><option value="tailscale">Ativada · Tailscale</option></select></label>
-          <p>Instale o cliente nos dois PCs, coloque-os na mesma rede virtual e confira o IP em Jogar junto.</p>
-          <p id="settings-network-status" role="status"></p>
-          <button type="button" class="button" id="detect-settings">Verificar conexão selecionada</button>
-          <button type="button" class="button" id="auto-setup">Detectar VPN</button>
-          <p id="setup-status" role="status"></p>
+      <section class="workflow-panel settings-card" aria-labelledby="settings-network-title">
+        <header>
+          <h2 id="settings-network-title">Rede e VPN</h2>
+          <p>Escolha a rede sugerida ao hospedar ou entrar.</p>
+        </header>
+        <div class="settings-group">
+          <label for="setting-mode">Rede preferida</label>
+          <select id="setting-mode" disabled><option value="lan">Rede local (LAN)</option><option value="zerotier">ZeroTier</option><option value="tailscale">Tailscale</option></select>
           <div class="workflow-controls">
+            <button type="button" class="button" id="detect-settings">Verificar interface</button>
+            <button type="button" class="button" id="auto-setup">Detectar VPN</button>
+          </div>
+          <p class="settings-feedback" id="settings-network-status" role="status"></p>
+        </div>
+        <details class="settings-help">
+          <summary>Preparar a rede nos dois PCs</summary>
+          <p>Para LAN, conecte os PCs à mesma rede local. Para VPN, conecte ambos à mesma rede virtual antes de abrir <strong>Jogar junto</strong>.</p>
+          <div class="settings-downloads">
             <a href="https://www.zerotier.com/download/" target="_blank" rel="noopener">Baixar ZeroTier</a>
             <a href="https://docs.zerotier.com/" target="_blank" rel="noopener">Guia ZeroTier</a>
             <a href="https://tailscale.com/download" target="_blank" rel="noopener">Baixar Tailscale</a>
             <a href="https://tailscale.com/docs/how-to/quickstart" target="_blank" rel="noopener">Guia Tailscale</a>
           </div>
-        </section>
-        <section class="workflow-panel setting" id="setting-ai" hidden>
-          <h2>Autoria assistida</h2>
-          <button type="button" class="button" id="detect-ai">Detectar Ollama</button>
-          <p id="ai-status" role="status"></p>
-          <p>A criação de variantes usa um modelo local do Ollama.</p>
-          <label>Modelo local<select id="local-ai-model" disabled><option value="">Nenhum modelo detectado</option></select></label>
-          <label>Preferência de provedor<select id="setting-provider"><option value="off">Desativado</option><option value="ollama">Ollama local</option><option value="codex-api">Codex API</option><option value="codex-account">Codex assinatura</option><option value="claude-api">Claude API</option><option value="claude-account">Claude assinatura</option></select></label>
-          <section id="provider-credentials" hidden>
+        </details>
+      </section>
+      <section class="workflow-panel settings-card" aria-labelledby="settings-ai-title">
+        <header>
+          <h2 id="settings-ai-title">Autoria assistida</h2>
+          <p>Configure o Ollama para gerar variantes de mods existentes.</p>
+        </header>
+        <div class="settings-group">
+          <h3>Variantes com Ollama</h3>
+          <label for="local-ai-model">Modelo local</label>
+          <select id="local-ai-model" disabled><option value="">Nenhum modelo detectado</option></select>
+          <div class="workflow-controls"><button type="button" class="button" id="detect-ai">Detectar Ollama</button></div>
+          <p class="settings-feedback" id="ai-status" role="status"></p>
+        </div>
+        <div class="settings-group settings-help">
+          <h3>Acesso a provedores</h3>
+          <label for="setting-provider">Provedor configurado</label>
+          <select id="setting-provider" aria-describedby="provider-scope" disabled><option value="off">Nenhum</option><option value="ollama">Ollama local</option><option value="codex-api">Codex API</option><option value="codex-account">Codex assinatura</option><option value="claude-api">Claude API</option><option value="claude-account">Claude assinatura</option></select>
+          <p id="provider-scope">Codex e Claude estão disponíveis para verificar credenciais ou login no CLI.</p>
+          <div class="settings-group" id="provider-credentials" hidden>
             <label id="provider-key-field">Chave da API<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
             <p id="provider-login-help" hidden></p>
             <div class="workflow-controls">
-              <button type="button" class="button" id="provider-test">Testar conexão</button>
+              <button type="button" class="button" id="provider-test">Verificar acesso</button>
               <button type="button" class="button" id="provider-forget">Remover chave salva</button>
             </div>
-            <p id="provider-status" role="status"></p>
-          </section>
-        </section>
-        <section class="workflow-panel setting" id="setting-setup">
-          <h2>Configuração inicial</h2>
-          <button type="button" class="button" id="find-local-ai">Detectar e configurar Ollama</button>
-          <p id="setup-ai-status" role="status"></p>
-          <p>Prepare a conexão e o provedor de IA para começar.</p>
-          <div class="workflow-controls">
-            <button type="button" class="button" data-open-setting="network">Configurar rede e VPN</button>
-            <button type="button" class="button" data-open-setting="ai">Configurar inteligência artificial</button>
+            <p class="settings-feedback" id="provider-status" role="status"></p>
           </div>
-        </section>
-        <section class="workflow-panel setting" id="setting-about" hidden>
-          <h2>Sobre o Tandem</h2><p id="about-version"></p><p>Código aberto · MIT · Windows x64</p>
-        </section>
-        <p id="settings-status" role="status"></p>
-      </div>
+        </div>
+      </section>
     </div>
+    <p class="settings-feedback" id="settings-status" role="status"></p>
+    <footer class="workflow-panel settings-about" aria-labelledby="settings-about-title">
+      <div><h2 id="settings-about-title">Sobre o Tandem</h2><p>Código aberto · MIT · Windows x64</p></div>
+      <p id="about-version"></p>
+    </footer>
   </main>
   <dialog id="appearance-dialog" aria-labelledby="appearance-title">
     <form method="dialog" class="stack">
       <h2 id="appearance-title">Aparência</h2>
-      <label>Tema<select id="setting-theme"><option value="dark">Escuro</option><option value="light">Claro</option><option value="system">Seguir o sistema</option></select></label>
+      <label>Tema<select id="setting-theme" disabled><option value="dark">Escuro</option><option value="light">Claro</option><option value="system">Seguir o sistema</option></select></label>
       <p id="appearance-status" role="status"></p>
       <div><button class="button accent" type="submit">Fechar</button></div>
     </form>

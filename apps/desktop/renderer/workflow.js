@@ -4,9 +4,7 @@
   const at = (id) => document.getElementById(id);
   const osTheme = matchMedia('(prefers-color-scheme: dark)');
   const screens = [...document.querySelectorAll('[data-screen]')];
-  const categories = [...document.querySelectorAll('[data-setting]')];
   const modeNames = { lan: 'Rede local', zerotier: 'ZeroTier', tailscale: 'Tailscale' };
-  let currentCategory = 'setup';
   let saved;
   let game;
   let gameRevision = 0;
@@ -73,7 +71,8 @@
     const result = await api.testAiProvider(provider, key);
     if (at('setting-provider').value !== provider) return;
     const messages = {
-      ready: result.models.length ? 'Conexão confirmada. Modelos disponíveis: ' + result.models.length : 'Assinatura detectada no CLI.',
+      ready: provider.endsWith('-account') ? 'Assinatura detectada no CLI.'
+        : 'Acesso à API confirmado. Modelos disponíveis: ' + result.models.length + '.',
       login: 'Entre com sua assinatura no CLI oficial e tente novamente.',
       missing: 'O executável oficial precisa estar disponível no PATH.',
       'key-required': 'Informe sua chave da API para testar a conexão.',
@@ -85,17 +84,6 @@
     await api.removeAiKey(provider);
     if (at('setting-provider').value === provider) at('provider-status').textContent = 'Chave removida deste PC.';
   }, 'provider-status');
-  on('find-local-ai', async () => {
-    const result = await detectAi();
-    if (result.models.length) {
-      at('setting-provider').value = 'ollama';
-      await savePreferences();
-      renderAiControls();
-    }
-    at('setup-ai-status').textContent = result.models.length
-      ? 'Ollama configurado. Escolha o modelo em Autoria assistida.'
-      : 'Nenhum modelo local disponível. Confira o Ollama ou configure outro provedor.';
-  }, 'setup-ai-status');
 
   on('draft-pilot', async () => {
     const id = document.documentElement.dataset.selectedGame;
@@ -573,11 +561,13 @@
     });
     applyTheme();
   }
-  for (const id of ['setting-mode', 'setting-theme', 'setting-provider']) {
+  const preferenceFields = ['setting-mode', 'setting-theme', 'setting-provider'];
+  for (const id of preferenceFields) {
     at(id).addEventListener('change', () => {
       const status = at(id === 'setting-theme' ? 'appearance-status' : 'settings-status');
       status.textContent = '';
-      void savePreferences().catch((error) => { status.textContent = displayError(error); });
+      void savePreferences().then(() => { status.textContent = 'Preferência salva.'; })
+        .catch((error) => { status.textContent = displayError(error); });
     });
   }
   at('open-appearance').addEventListener('click', () => {
@@ -591,11 +581,12 @@
     at('setting-provider').value = saved.ai;
     if (automatic) {
       displayModels(models);
-      at('setup-ai-status').textContent = models.length ? 'Ollama configurado automaticamente.' : 'Nenhum modelo do Ollama detectado.';
+      at('ai-status').textContent = models.length ? 'Ollama configurado automaticamente.' : '';
     }
     renderAiControls();
     applyTheme();
-  }).catch(() => { at('settings-status').textContent = 'Não foi possível preparar as preferências iniciais.'; });
+  }).catch(() => { at('settings-status').textContent = 'Não foi possível carregar as preferências.'; })
+    .finally(() => { for (const id of preferenceFields) at(id).disabled = false; });
   void window.tandem.info().then(({ version }) => { at('about-version').textContent = 'Versão ' + version; });
   on('detect-settings', async () => {
     const network = await api.routes(true);
@@ -612,25 +603,10 @@
       at('setting-mode').value = modes[0];
       await savePreferences();
     }
-    at('setup-status').textContent = modes.length === 1 ? modeNames[modes[0]] + ' configurado no Tandem.'
+    at('settings-network-status').textContent = modes.length === 1 ? modeNames[modes[0]] + ' configurado como rede preferida.'
       : modes.length ? 'ZeroTier e Tailscale detectados. Selecione qual rede usar.'
         : zeroTierMessages[network.zeroTierIssue] ?? 'Nenhum adaptador de VPN com IPv4 foi encontrado. Use os guias abaixo.';
-  }, 'setup-status');
-
-  function showCategory() {
-    const query = at('settings-search').value.trim().toLowerCase();
-    for (const item of categories) {
-      const section = at('setting-' + item.dataset.setting);
-      section.hidden = query ? !section.textContent.toLowerCase().includes(query) : item.dataset.setting !== currentCategory;
-      item.setAttribute('aria-pressed', String(!query && !section.hidden));
-    }
-  }
-  at('settings-search').addEventListener('input', showCategory);
-  for (const item of [...categories, ...document.querySelectorAll('[data-open-setting]')]) item.addEventListener('click', () => {
-    currentCategory = item.dataset.setting ?? item.dataset.openSetting;
-    at('settings-search').value = '';
-    showCategory();
-  });
+  }, 'settings-network-status');
   function showScreen(screen) {
     for (const tab of screens) {
       const active = tab.dataset.screen === screen;
