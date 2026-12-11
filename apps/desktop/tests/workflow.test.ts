@@ -3,10 +3,10 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:
 import { tmpdir, type NetworkInterfaceInfo } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { Installer, stagedPackage, trustedManifest } from '../src/installer/transaction.js';
+import { GameBuildMismatch, Installer, stagedPackage, trustedManifest } from '../src/installer/transaction.js';
 import { sanitizeDiagnostic } from '../src/online/diagnostics.js';
 import { createRouteFinder, detectRoutes, validPeer } from '../src/online/routes.js';
-import { assertSaveProfile, enrollSaveProfile } from '../src/online/save-profile.js';
+import { hasGameSave } from '../src/online/save-profile.js';
 
 const hash = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 let root: string;
@@ -109,6 +109,26 @@ it('checks reviewed state, source hashes, build and prohibited save paths', asyn
   await expect(installer.plan(target, source, pkg)).rejects.toThrow('build');
 });
 
+it('reports changed and missing build files without touching the selected game', async () => {
+  const pkg = fixture();
+  pkg.buildCandidate.files.push({ path: 'data/game-data.fixture', sha256: hash('expected data') });
+  await writeFile(join(target, 'game.fixture'), 'different build');
+  const installer = new Installer(journal);
+  const plan = installer.plan(target, source, pkg);
+  await expect(plan).rejects.toBeInstanceOf(GameBuildMismatch);
+  await expect(plan).rejects.toThrow([
+    'game.fixture · SHA-256 diferente',
+    'Esperado: ' + hash('build'),
+    'Encontrado: ' + hash('different build'),
+    '',
+    'data/game-data.fixture · arquivo ausente',
+    'Esperado: ' + hash('expected data'),
+  ].join('\n'));
+  expect(await installer.status(target)).toBeNull();
+  expect(await readFile(join(target, 'save.sav'), 'utf8')).toBe('keep');
+  expect(await readFile(join(target, 'loader.fixture'), 'utf8')).toBe('original');
+});
+
 it('refuses unpinned manifests', () => {
   const data = Buffer.from(JSON.stringify(fixture()));
   expect(trustedManifest(data, { 'test-game': hash(data) }).slug).toBe('test-game');
@@ -181,31 +201,23 @@ it('installs and rolls back an AI-generated variant without changing the pinned 
   expect(await readFile(join(target, 'save.sav'), 'utf8')).toBe('keep');
 });
 
-it('requires a separate empty profile and keeps the original progress byte-for-byte', async () => {
-  const original = join(root, 'original-home');
-  const disposable = join(root, 'disposable-home');
-  const save = 'AppData/LocalLow/Fictional/Game';
-  const record = join(root, 'save-profile.json');
-  await mkdir(join(original, save), { recursive: true });
-  await mkdir(disposable);
-  await writeFile(join(original, save, 'progress'), 'original wallet');
-  await expect(assertSaveProfile(disposable, save, record)).rejects.toThrow('Cadastre');
-  await expect(enrollSaveProfile(original, save, record)).rejects.toThrow('Já existem');
-  await enrollSaveProfile(disposable, save, record);
-  await expect(assertSaveProfile(original, save, record)).rejects.toThrow('cadastrado');
-  await mkdir(join(disposable, save), { recursive: true });
-  await writeFile(join(disposable, save, 'progress'), 'test wallet');
-  await assertSaveProfile(disposable, save, record);
-  expect(await readFile(join(original, save, 'progress'), 'utf8')).toBe('original wallet');
+it('detects actual game progress while ignoring logs and settings in the same Windows profile', async () => {
+  const home = join(root, 'current-home');
+  const directory = 'AppData/LocalLow/Fictional/Game';
+  await mkdir(join(home, directory), { recursive: true });
+  await writeFile(join(home, directory, 'Player.log'), 'game log');
+  await writeFile(join(home, directory, 'settings.sav'), 'settings');
+  expect(await hasGameSave(home, directory, 'save.sav')).toBe(false);
+  await writeFile(join(home, directory, 'save.sav'), 'original wallet');
+  expect(await hasGameSave(home, directory, 'save.sav')).toBe(true);
+  expect(await readFile(join(home, directory, 'save.sav'), 'utf8')).toBe('original wallet');
 });
 
-it('refuses a redirected disposable save directory', async () => {
-  const disposable = join(root, 'disposable-home');
-  const record = join(root, 'save-profile.json');
-  await mkdir(disposable);
-  await enrollSaveProfile(disposable, 'AppData/LocalLow', record);
-  await symlink(target, join(disposable, 'AppData'), 'junction');
-  await expect(assertSaveProfile(disposable, 'AppData/LocalLow', record)).rejects.toThrow('link');
+it('refuses a redirected save directory', async () => {
+  const home = join(root, 'current-home');
+  await mkdir(home);
+  await symlink(target, join(home, 'AppData'), 'junction');
+  await expect(hasGameSave(home, 'AppData/LocalLow', 'save.sav')).rejects.toThrow('link');
 });
 
 it('revalidates unchanged package files and preserves a configuration rewritten by the runtime', async () => {

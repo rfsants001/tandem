@@ -8,6 +8,13 @@
   const modeNames = { lan: 'Rede local', zerotier: 'ZeroTier', tailscale: 'Tailscale' };
   let currentCategory = 'setup';
   let saved;
+  let game;
+  let gameRevision = 0;
+  let packagePhase;
+  let packageRequest = 0;
+  let reviewRevision;
+  let sessionContext;
+  let activeState = 'idle';
 
   function displayError(error) {
     const message = error instanceof Error ? error.message : '';
@@ -86,7 +93,7 @@
       renderAiControls();
     }
     at('setup-ai-status').textContent = result.models.length
-      ? 'Ollama configurado. Escolha o modelo em Inteligência artificial.'
+      ? 'Ollama configurado. Escolha o modelo em Autoria assistida.'
       : 'Nenhum modelo local disponível. Confira o Ollama ou configure outro provedor.';
   }, 'setup-ai-status');
 
@@ -112,13 +119,46 @@
     }
   }, 'draft-status');
   function packageTarget() {
-    const id = document.documentElement.dataset.selectedGame;
-    if (!id) throw new Error('Selecione o jogo na Biblioteca.');
-    return id;
+    if (!game) throw new Error('Selecione o jogo na Biblioteca.');
+    return game.id;
+  }
+
+  function clearReview() {
+    reviewRevision = undefined;
+    at('review-package').hidden = true;
+  }
+
+  async function refreshPackageState() {
+    const entry = game;
+    const request = ++packageRequest;
+    const supported = Boolean(entry?.profile);
+    packagePhase = undefined;
+    at('plan-package').hidden = true;
+    at('restore-package').hidden = true;
+    at('open-session').hidden = true;
+    at('game-diagnostic').hidden = !entry;
+    at('variant-tools').hidden = true;
+    at('package-state').textContent = entry && entry.status !== 'unavailable' ? 'Consultando instalação…' : '';
+    if (!entry || entry.status === 'unavailable') return;
+    try {
+      const phase = await api.packageStatus(entry.id);
+      if (request !== packageRequest) return;
+      packagePhase = phase;
+      at('plan-package').hidden = !supported || phase !== null;
+      at('restore-package').hidden = phase === null;
+      at('open-session').hidden = phase !== 'installed';
+      at('variant-tools').hidden = !supported || phase !== null;
+      at('package-state').textContent = phase === 'installed' ? 'Instalação gerenciada pelo Tandem.'
+        : phase ? 'Instalação incompleta. Restaure os arquivos para continuar.'
+          : supported ? 'Revise o pacote antes de instalar o mod.' : '';
+    } catch (error) {
+      if (request === packageRequest) at('package-state').textContent = displayError(error);
+    }
   }
 
   function showInstallPlan(plan) {
-    at('review-title').textContent = plan.slug + ' · ' + plan.version;
+    reviewRevision = gameRevision;
+    at('review-title').textContent = 'Revisar pacote · ' + plan.version;
     at('review-files').replaceChildren(...plan.changes.map((change) => {
       const item = document.createElement('li');
       item.textContent = change.path + (change.before ? ' · backup e substituição' : ' · novo arquivo');
@@ -126,25 +166,39 @@
     }));
     at('install-status').textContent = plan.changes.length + ' arquivos a alterar.';
     at('review-package').hidden = false;
+    at('review-title').focus();
   }
 
   on('plan-package', async () => {
-    at('review-package').hidden = true;
-    const plan = await api.plan(packageTarget());
-    if (plan) showInstallPlan(plan);
+    clearReview();
+    const revision = gameRevision;
+    try {
+      const plan = await api.plan(packageTarget());
+      if (plan && revision === gameRevision) showInstallPlan(plan);
+    } catch (error) {
+      if (revision === gameRevision) throw error;
+    }
+  });
+  on('cancel-package', () => {
+    clearReview();
+    at('install-status').textContent = 'Revisão cancelada.';
+    at('plan-package').focus();
   });
   api.onVariantProgress((stage) => { at('draft-status').textContent = stage + '…'; });
   on('create-variant', async () => {
-    const id = document.documentElement.dataset.selectedGame;
+    const id = packageTarget();
+    const revision = gameRevision;
     const prompt = at('variant-request').value.trim();
     if (!id || !prompt) throw new Error('Selecione o jogo e descreva as regras da variante.');
     const model = at('local-ai-model').value || (await detectAi()).models[0];
     if (!model) throw new Error('Configure um modelo no Ollama.');
-    at('review-package').hidden = true;
+    if (revision !== gameRevision) return;
+    clearReview();
     at('draft-result').hidden = true;
     at('draft-progress').hidden = false;
     try {
       const variant = await api.createVariant(id, model, prompt);
+      if (revision !== gameRevision) return;
       at('draft-result').textContent = variant.preview;
       at('draft-result').hidden = false;
       at('draft-status').textContent = 'Variante pronta. Revise os arquivos antes de aplicar.';
@@ -154,15 +208,29 @@
     }
   }, 'draft-status');
   on('apply-package', async () => {
+    if (reviewRevision !== gameRevision) return;
+    const revision = gameRevision;
     if (!await api.apply()) return;
-    at('review-package').hidden = true;
+    if (revision !== gameRevision) return;
+    clearReview();
     at('install-status').textContent = 'Pacote aplicado.';
+    await refreshPackageState();
+    if (revision === gameRevision) at('open-session').focus();
   });
   on('restore-package', async () => {
-    at('review-package').hidden = true;
-    const result = await api.restore(packageTarget());
-    if (result) at('install-status').textContent = result.conflicts.length
-      ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ') : 'Arquivos gerenciados restaurados.';
+    const revision = gameRevision;
+    clearReview();
+    try {
+      const result = await api.restore(packageTarget());
+      if (result && revision === gameRevision) at('install-status').textContent = result.conflicts.length
+        ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ') : 'Arquivos gerenciados restaurados.';
+    } finally {
+      if (revision === gameRevision) {
+        if (!sessionContext) at('screen-play').hidden = true;
+        invalidateSessionPlan();
+        await refreshPackageState();
+      }
+    }
   });
 
   const zeroTierMessages = {
@@ -176,6 +244,48 @@
   let preparing = false;
   let checkingRoute = false;
   let currentNetwork;
+  let sessionRevision = 0;
+  let preparedSession;
+
+  function invalidateSessionPlan() {
+    sessionRevision++;
+    preparedSession = undefined;
+    at('session-result').hidden = true;
+    at('session-status').textContent = '';
+  }
+
+  document.addEventListener('tandem:game-selected', ({ detail }) => {
+    const changed = game?.id !== detail?.id;
+    game = detail;
+    if (changed) {
+      gameRevision++;
+      clearReview();
+      invalidateSessionPlan();
+      at('install-status').textContent = '';
+      at('draft-status').textContent = '';
+      at('draft-result').hidden = true;
+      at('session-peer').value = '';
+      if (!sessionContext) at('screen-play').hidden = true;
+    }
+    void refreshPackageState();
+  });
+
+  async function openSession() {
+    if (!sessionContext && packagePhase !== 'installed') return;
+    if (at('screen-library').hidden) showScreen('library');
+    at('screen-play').hidden = false;
+    at('session-game').textContent = sessionContext?.name ?? game.name;
+    at('session-title').focus();
+    if (!sessionContext) await loadRoutes();
+  }
+
+  on('open-session', openSession, 'session-status');
+  on('session-shortcut', openSession, 'session-feedback');
+  on('close-session', () => {
+    invalidateSessionPlan();
+    at('screen-play').hidden = true;
+    at('open-session').focus();
+  });
 
   function renderRouteStatus() {
     if (!currentNetwork) return;
@@ -185,7 +295,7 @@
       ? 'Selecione uma interface com IPv4 ativo.' : 'Nenhuma interface tem um IPv4 disponível.';
     at('route-status').textContent = [status, zeroTierMessages[currentNetwork.zeroTierIssue]].filter(Boolean).join(' ');
     field.disabled = currentNetwork.available.length === 0;
-    at('prepare-session').disabled = preparing || !field.value;
+    at('prepare-session').disabled = preparing || !field.value || packagePhase !== 'installed';
   }
 
   async function loadRoutes(refresh = false) {
@@ -210,7 +320,7 @@
         const preferred = available.find((route) => route.mode === network.mode);
         field.value = stillAvailable ? chosen : !chosen && preferred ? routeValue(preferred) : '';
         if (chosen && !stillAvailable) {
-          at('session-result').hidden = true;
+          invalidateSessionPlan();
           at('session-status').textContent = 'A interface selecionada foi perdida. Escolha uma interface para preparar a conexão.';
         }
       }
@@ -222,55 +332,67 @@
 
   on('refresh-routes', () => loadRoutes(true), 'session-status');
   setInterval(() => {
-    if (at('screen-play').hidden || preparing) return;
+    if (at('screen-library').hidden || at('screen-play').hidden || sessionContext || preparing) return;
     void loadRoutes().catch(() => { at('route-status').textContent = 'Não foi possível verificar as interfaces.'; });
   }, 5000);
   at('session-role').addEventListener('change', () => {
     at('peer-field').hidden = at('session-role').value === 'host';
-    at('session-result').hidden = true;
+    at('session-peer').required = !at('peer-field').hidden;
+    invalidateSessionPlan();
   });
+  at('session-peer').addEventListener('input', invalidateSessionPlan);
   at('session-route').addEventListener('change', () => {
-    at('session-result').hidden = true;
-    at('session-status').textContent = '';
+    invalidateSessionPlan();
     renderRouteStatus();
   });
   at('session-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const selected = at('session-route').value;
-    if (!selected || preparing) return;
+    if (!selected || preparing || sessionContext || packagePhase !== 'installed') return;
     const [mode, local] = selected.split('|');
     const role = at('session-role').value === 'host' ? 'host' : 'client';
-    at('session-result').hidden = true;
+    const [remote, port, extra] = at('session-peer').value.trim().split(':');
+    invalidateSessionPlan();
+    if (role === 'client' && (extra !== undefined || (port !== undefined && (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)))) {
+      at('session-status').textContent = 'Informe o IPv4 do anfitrião, com a porta opcional.';
+      at('session-peer').focus();
+      return;
+    }
+    const revision = sessionRevision;
+    const target = game;
     preparing = true;
     renderRouteStatus();
     try {
       const result = await api.sessionPlan({
         role, local, mode,
-        remote: at('session-peer').value.trim(),
-        gameId: packageTarget(),
+        ...(role === 'client' ? { remote, ...(port === undefined ? {} : { remotePort: Number(port) }) } : {}),
+        gameId: target.id,
       });
-      if (!result || at('session-route').value !== selected || at('session-role').value !== (role === 'host' ? 'host' : 'join')) return;
+      if (!result || revision !== sessionRevision) return;
+      preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role };
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
-        ? 'Compartilhe o IPv4 apenas na rede escolhida. Em TCP direto, o mod pode escutar em outras interfaces; confira o firewall e use um save descartável.'
-        : 'Abra o jogo pelo Tandem para entrar pelo IPv4 do anfitrião.';
+        ? 'Compartilhe o IPv4 apenas na rede escolhida. O jogo usa o progresso do anfitrião.'
+        : 'Abra pelo Tandem e aguarde a conexão no menu principal do jogo.';
       at('session-status').textContent = 'Parâmetros preparados. A conexão ainda precisa ser confirmada pelo mod.';
+      at('copy-prepared-address').hidden = role !== 'host';
       at('session-result').hidden = false;
+      at('launch-session').focus();
     } catch (error) {
-      at('session-status').textContent = displayError(error);
+      if (revision === sessionRevision) at('session-status').textContent = displayError(error);
     } finally {
       preparing = false;
       renderRouteStatus();
     }
   });
 
-  on('enroll-profile', async () => {
-    if (await api.enrollSaveProfile()) at('session-status').textContent = 'Perfil descartável cadastrado.';
-  }, 'session-status');
   async function showSession() {
     const status = await api.sessionStatus();
+    activeState = status.state;
     at('active-session').hidden = status.state === 'idle';
+    at('session-form').hidden = status.state !== 'idle';
+    at('session-shortcut').hidden = status.state === 'idle' || status.state === 'closed';
     const messages = {
       idle: '', waiting: 'Aguardando confirmação do mod.',
       stale: 'O mod parou de atualizar. Confira o jogo.',
@@ -280,6 +402,8 @@
     };
     at('runtime-session-status').textContent = messages[status.state];
     at('leave-session').hidden = status.state === 'closed';
+    at('dismiss-session').hidden = status.state !== 'closed';
+    at('copy-active-address').hidden = sessionContext?.role !== 'host' || !['hosting', 'connected'].includes(status.state);
     const players = status.players || [];
     at('session-players').hidden = players.length === 0;
     at('session-players').replaceChildren(...players.map(({ name, slot }) => {
@@ -290,7 +414,7 @@
   }
   let checkingSession = false;
   setInterval(async () => {
-    if (checkingSession || at('screen-play').hidden) return;
+    if (checkingSession || !sessionContext || activeState === 'closed') return;
     checkingSession = true;
     try { await showSession(); }
     catch { at('runtime-session-status').textContent = 'Não foi possível consultar a sessão.'; }
@@ -298,23 +422,72 @@
   }, 2500);
 
   on('launch-session', async () => {
+    const context = preparedSession;
+    if (!context) return;
     if (!await api.launchSession()) return;
-    at('session-result').hidden = true;
-    at('session-status').textContent = '';
+    sessionContext = context;
+    invalidateSessionPlan();
+    at('screen-play').hidden = false;
+    at('session-game').textContent = context.name;
+    at('active-route').textContent = context.route;
+    at('active-address').textContent = context.address;
+    at('session-feedback').textContent = '';
     await showSession();
+    at('active-session-title').focus();
   }, 'session-status');
   on('leave-session', async () => {
     if (await api.leaveSession()) at('runtime-session-status').textContent = 'Aguardando o jogo fechar.';
   }, 'runtime-session-status');
+  on('dismiss-session', () => {
+    sessionContext = undefined;
+    at('active-session').hidden = true;
+    at('session-form').hidden = false;
+    at('screen-play').hidden = true;
+    (at('open-session').hidden ? at('library-title') : at('open-session')).focus();
+  });
+  on('copy-prepared-address', async () => {
+    if (!preparedSession) return;
+    await api.copySessionAddress();
+    at('session-status').textContent = 'Endereço copiado.';
+  }, 'session-status');
+  on('copy-active-address', async () => {
+    await api.copySessionAddress();
+    at('session-feedback').textContent = 'Endereço copiado.';
+  }, 'session-feedback');
 
   async function showDiagnostic() {
     at('diagnostic-text').textContent = await api.diagnostic() || 'Nenhum evento registrado.';
   }
   on('refresh-diagnostic', showDiagnostic, 'diagnostic-status');
-  on('runtime-diagnostic', async () => {
-    const summary = await api.runtimeDiagnostic(packageTarget());
-    if (summary) at('diagnostic-text').textContent = summary;
-  }, 'diagnostic-status');
+  let diagnosticGame;
+  function setDiagnosticTarget(target) {
+    diagnosticGame = target;
+    at('diagnostic-game').textContent = target ? 'Jogo em análise · ' + target.name : 'Selecione um jogo na Biblioteca para ver o runtime.';
+    at('runtime-diagnostic').disabled = !target;
+  }
+  function openDiagnostic(target) {
+    showScreen('diagnostics');
+    setDiagnosticTarget(target);
+  }
+  on('game-diagnostic', () => openDiagnostic(game), 'diagnostic-status');
+  on('session-diagnostic', () => openDiagnostic(sessionContext), 'diagnostic-status');
+  at('runtime-diagnostic').addEventListener('click', async () => {
+    const target = diagnosticGame;
+    if (!target) return;
+    at('runtime-diagnostic').disabled = true;
+    at('diagnostic-status').textContent = 'Consultando o runtime…';
+    try {
+      const summary = await api.runtimeDiagnostic(target.id);
+      if (diagnosticGame === target && summary) {
+        at('diagnostic-text').textContent = summary;
+        at('diagnostic-status').textContent = '';
+      }
+    } catch (error) {
+      if (diagnosticGame === target) at('diagnostic-status').textContent = displayError(error);
+    } finally {
+      if (diagnosticGame === target) at('runtime-diagnostic').disabled = false;
+    }
+  });
   on('copy-diagnostic', async () => {
     await api.copyDiagnostic();
     at('diagnostic-status').textContent = 'Diagnóstico copiado.';
@@ -333,9 +506,15 @@
   }
   for (const id of ['setting-mode', 'setting-theme', 'setting-provider']) {
     at(id).addEventListener('change', () => {
-      void savePreferences().catch((error) => { at('settings-status').textContent = displayError(error); });
+      const status = at(id === 'setting-theme' ? 'appearance-status' : 'settings-status');
+      status.textContent = '';
+      void savePreferences().catch((error) => { status.textContent = displayError(error); });
     });
   }
+  at('open-appearance').addEventListener('click', () => {
+    at('appearance-dialog').showModal();
+    at('setting-theme').focus();
+  });
   void api.initialSetup().then(({ preferences, automatic, models }) => {
     saved = preferences;
     at('setting-mode').value = saved.mode;
@@ -383,12 +562,20 @@
     at('settings-search').value = '';
     showCategory();
   });
-  for (const item of screens) item.addEventListener('click', () => {
+  function showScreen(screen) {
     for (const tab of screens) {
-      at('screen-' + tab.dataset.screen).hidden = tab !== item;
-      tab.setAttribute('aria-pressed', String(tab === item));
+      const active = tab.dataset.screen === screen;
+      at('screen-' + tab.dataset.screen).hidden = !active;
+      if (active) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
     }
-    if (item.dataset.screen === 'play') void loadRoutes().catch(() => { at('route-status').textContent = 'Não foi possível detectar a rede.'; });
-    if (item.dataset.screen === 'diagnostics') void showDiagnostic().catch(() => {});
-  });
+    at('screen-' + screen).querySelector('h1').focus();
+    if (screen === 'diagnostics') {
+      setDiagnosticTarget(game);
+      at('diagnostic-status').textContent = '';
+      void showDiagnostic().catch((error) => { at('diagnostic-status').textContent = displayError(error); });
+    }
+  }
+  for (const item of screens) item.addEventListener('click', () => showScreen(item.dataset.screen));
+  at('skip-content').addEventListener('click', () => document.querySelector('main:not([hidden]) h1').focus());
 })();

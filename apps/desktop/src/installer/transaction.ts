@@ -14,6 +14,19 @@ export const stagedPackage = z.object({
   files: z.array(entry).min(1).max(1024),
 });
 type Package = z.infer<typeof stagedPackage>;
+type BuildFile = Package['buildCandidate']['files'][number];
+type BuildDifference = BuildFile & { actual: string | null };
+
+export class GameBuildMismatch extends Error {
+  constructor(differences: BuildDifference[]) {
+    const description = differences.map(({ path, sha256, actual }) => [
+      path + (actual ? ' · SHA-256 diferente' : ' · arquivo ausente'),
+      'Esperado: ' + sha256,
+      ...(actual ? ['Encontrado: ' + actual] : []),
+    ].join('\n'));
+    super(['O build do jogo selecionado não corresponde ao pacote do mod.', ...description].join('\n\n'));
+  }
+}
 const change = z.object({ path: z.string(), after: digest, before: digest.nullable() });
 const journalSchema = z.object({
   target: z.string(),
@@ -92,9 +105,7 @@ export class Installer {
     const root = await realpath(target);
     const sourceRoot = await realpath(payload);
     const protectedPaths = new Set(pkg.buildCandidate.files.map(({ path }) => path.toLowerCase()));
-    for (const item of pkg.buildCandidate.files) {
-      if (await checksum(await guarded(root, item.path)) !== item.sha256) throw new Error('O build da cópia de teste não corresponde ao pacote.');
-    }
+    await this.verifyBuild(root, pkg.buildCandidate.files);
     const seen = new Set<string>();
     const changes: InstallPlan['changes'] = [];
     for (const file of pkg.files) {
@@ -174,11 +185,14 @@ export class Installer {
     }
   }
 
-  async verifyBuild(target: string, files: { path: string; sha256: string }[]) {
+  async verifyBuild(target: string, files: BuildFile[]) {
     const root = await realpath(target);
+    const differences: BuildDifference[] = [];
     for (const item of files) {
-      if (await checksum(await guarded(root, item.path)) !== item.sha256) throw new Error('O build da cópia de teste não corresponde ao pacote.');
+      const actual = await checksum(await guarded(root, item.path));
+      if (actual !== item.sha256) differences.push({ ...item, actual });
     }
+    if (differences.length) throw new GameBuildMismatch(differences);
   }
 
   async installedSlug(target: string) {

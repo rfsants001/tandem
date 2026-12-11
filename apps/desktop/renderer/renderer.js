@@ -56,8 +56,10 @@ const coverObserver = new IntersectionObserver((items) => {
 
 function renderList() {
   const query = elements.search.value.trim().toLocaleLowerCase('pt-BR');
-  const visible = entries.filter((entry) => [entry.name, entry.engine, statusLabels[entry.status]]
-    .some((text) => text.toLocaleLowerCase('pt-BR').includes(query)));
+  const filter = elements['game-filter'].value;
+  const visible = entries.filter((entry) => (filter === 'all' || entry.status === filter)
+    && [entry.name, entry.engine, statusLabels[entry.status]]
+      .some((text) => text.toLocaleLowerCase('pt-BR').includes(query)));
   coverObserver.disconnect();
   const previousFocus = document.activeElement?.dataset.id;
   const selected = [];
@@ -91,8 +93,8 @@ function renderList() {
   for (const button of selected) coverObserver.observe(button);
   if (previousFocus) selected.find((button) => button.dataset.id === previousFocus)?.focus();
   elements['game-count'].textContent = visible.length === 1 ? '1 jogo' : `${visible.length} jogos`;
-  if (query && visible.length === 0) {
-    const empty = node('li', 'Nenhum jogo corresponde à busca.');
+  if ((query || filter !== 'all') && visible.length === 0) {
+    const empty = node('li', 'Nenhum jogo corresponde aos filtros.');
     elements.games.append(empty);
   }
 }
@@ -101,6 +103,7 @@ function renderDetails() {
   const version = ++detailVersion;
   const entry = entries.find(({ id }) => id === selectedId);
   document.documentElement.dataset.selectedGame = entry?.id ?? '';
+  document.dispatchEvent(new CustomEvent('tandem:game-selected', { detail: entry }));
   elements.selected.hidden = !entry;
   elements['empty-detail'].hidden = !!entry;
   elements['art-feedback'].textContent = '';
@@ -169,6 +172,7 @@ elements.remove.addEventListener('click', () => {
   if (selectedId) void updateLibrary(() => window.tandem.library.remove(selectedId), 'Removendo da Biblioteca…');
 });
 elements.search.addEventListener('input', renderList);
+elements['game-filter'].addEventListener('change', renderList);
 elements.artwork.addEventListener('click', async (event) => {
   const button = event.target.closest('button[data-art]');
   if (!button || !selectedId || button.disabled) return;

@@ -1,5 +1,7 @@
 {
   "saveDirectory": "AppData/LocalLow/LuisDev/Can 'Em All",
+  "progressFile": "save.sav",
+  "guestPreservesSave": true,
   "executable": "Can 'Em All.exe",
   "observation": {
     "flag": "--coop-statelog=2",

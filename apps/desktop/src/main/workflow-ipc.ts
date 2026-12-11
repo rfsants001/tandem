@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
-import { enrollSaveProfile, assertSaveProfile } from '../online/save-profile.js';
+import { hasGameSave, ProgressFile } from '../online/save-profile.js';
 import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
@@ -10,7 +10,7 @@ import { AccountProvider, ApiProvider, listProviderModels, testAccount } from '.
 import { localModels, draftPilot, generateOptions } from '../authoring/ollama.js';
 import { compileRecipe, recipeSchema, suggestedSettings } from '../authoring/recipe.js';
 import { LibraryIdSchema } from '../shared/library.js';
-import { Installer, trustedManifest, type InstallPlan } from '../installer/transaction.js';
+import { GameBuildMismatch, Installer, trustedManifest, type InstallPlan } from '../installer/transaction.js';
 import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
 import { Observation, observeSession, type SessionStatus } from '../online/session-log.js';
@@ -50,6 +50,7 @@ const request = z.strictObject({
   mode: Mode.optional(),
   local: z.string(),
   remote: z.string().optional(),
+  remotePort: z.int().min(1).max(65535).optional(),
   gameId: LibraryIdSchema.optional(),
 });
 
@@ -67,9 +68,9 @@ export function registerWorkflow(
   const log = new DiagnosticLog();
   const findRoutes = createRouteFinder();
   let prepared: { target: string; payload: string; pkg: ReturnType<typeof trustedManifest>; plan: InstallPlan; gameId?: string; generated?: ReadonlyMap<string, Buffer> } | undefined;
-  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client' } | undefined;
+  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string } | undefined;
   let active: {
-    child: ChildProcess; program: string; root: string; mode: Mode; address: string;
+    child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string;
     observe: Awaited<ReturnType<typeof observeSession>>;
   } | undefined;
   let lastStatus: SessionStatus['state'] = 'idle';
@@ -93,7 +94,7 @@ export function registerWorkflow(
         try {
           return await handler(...args);
         } catch (failure) {
-          log.add('Falha em ' + channel + '.');
+          log.add(failure instanceof GameBuildMismatch ? failure.message : 'Falha em ' + channel + '.');
           throw failure;
         }
       });
@@ -242,6 +243,12 @@ export function registerWorkflow(
     return { plan, preview: compiled.preview };
   });
 
+  register('packageStatus', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const directory = getGameDirectory(id);
+    if (!directory) throw new Error('Selecione o jogo na Biblioteca.');
+    return installer.status(await realpath(directory));
+  });
   register('plan', async (...args) => {
     const [gameId] = z.tuple([LibraryIdSchema.optional()]).parse(args);
     prepared = undefined;
@@ -271,11 +278,12 @@ export function registerWorkflow(
     if (!prepared) throw new Error('Revise o plano antes de aplicar.');
     const { target, payload, pkg, plan, gameId, generated } = prepared;
     prepared = undefined;
+    if (active?.root === target) throw new Error('Feche o jogo antes de aplicar o pacote.');
     if (gameId) {
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Aplicar no jogo'], defaultId: 0, cancelId: 0,
         message: 'Aplicar o pacote na pasta do jogo selecionado?',
-        detail: 'Feche o jogo antes de continuar. Use um perfil Windows descartável ao jogar para isolar o progresso.',
+        detail: 'Feche o jogo antes de continuar. Você poderá decidir se quer usar o progresso atual antes de abrir a partida.',
       });
       if (answer.response !== 1) return false;
     }
@@ -335,39 +343,20 @@ export function registerWorkflow(
 
   async function lifecycle(slug: string) {
     const path = join(catalog, slug, 'lifecycle.json');
-    return z.strictObject({ saveDirectory: RelativePathSchema, executable: RelativePathSchema, observation: Observation })
+    return z.strictObject({
+      saveDirectory: RelativePathSchema, progressFile: ProgressFile,
+      guestPreservesSave: z.boolean().default(false), executable: RelativePathSchema, observation: Observation,
+    })
       .parse(JSON.parse(await readFile(path, 'utf8')));
   }
-
-  function saveProfileRecord(slug: string) {
-    return join(userData, 'test-profile-' + slug + '.json');
-  }
-
-  register('enrollSaveProfile', async (...args) => {
-    z.tuple([]).parse(args);
-    if (platform !== 'win32') throw new Error('O perfil de save é configurado no Windows.');
-    if (!nextLaunch) throw new Error('Prepare a conexão antes de cadastrar o perfil.');
-    const { slug } = nextLaunch;
-    const { saveDirectory } = await lifecycle(slug);
-    const answer = await dialog.showMessageBox(window, {
-      type: 'warning', buttons: ['Cancelar', 'Confirmar perfil descartável'], cancelId: 0, defaultId: 0,
-      message: 'Este é um usuário Windows separado e exclusivo para o teste?',
-      detail: 'Desligue o Steam Cloud para este jogo nesse perfil antes de abrir. O Tandem recusa o cadastro se já houver arquivos de save.',
-    });
-    if (answer.response !== 1) return false;
-    await mkdir(userData, { recursive: true });
-    await enrollSaveProfile(home, saveDirectory, saveProfileRecord(slug));
-    return true;
-  });
 
   register('launchSession', async (...args) => {
     z.tuple([]).parse(args);
     if (platform !== 'win32') throw new Error('A sessão do jogo é iniciada pelo Tandem para Windows.');
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
     if (active) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
-    const { root, slug, argument, mode, address, role } = nextLaunch;
-    const { executable, saveDirectory, observation } = await lifecycle(slug);
-    await assertSaveProfile(home, saveDirectory, saveProfileRecord(slug));
+    const { root, slug, argument, mode, address, role, endpoint } = nextLaunch;
+    const { executable, saveDirectory, progressFile, guestPreservesSave, observation } = await lifecycle(slug);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
     if (await installer.installedSlug(root) !== slug) throw new Error('O pacote instalado mudou.');
     const { buildCandidate, acceptance } = await sessionMetadata(slug);
@@ -376,13 +365,22 @@ export function registerWorkflow(
     const program = await realpath(join(root, executable));
     const location = relative(root, program);
     if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) throw new Error('Executável fora da pasta do jogo.');
+    if ((role === 'host' || !guestPreservesSave) && await hasGameSave(home, saveDirectory, progressFile)) {
+      const answer = await dialog.showMessageBox(window, {
+        type: 'warning', buttons: ['Cancelar', 'Usar save atual'], cancelId: 0, defaultId: 0,
+        message: 'Abrir a sessão com o progresso atual do jogo?',
+        detail: 'O jogo pode atualizar este save durante a sessão. Faça uma cópia do progresso antes de confirmar se quiser preservá-lo.',
+      });
+      if (answer.response !== 1) return false;
+      if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
+    }
     const observe = await observeSession(root, acceptance.logPath, observation, role);
     const child = spawn(program, [argument, observation.flag], { cwd: root, shell: false, detached: true, stdio: 'ignore' });
     await new Promise<void>((resolve, reject) => {
       child.once('error', () => reject(new Error('Não foi possível abrir o jogo.')));
       child.once('spawn', resolve);
     });
-    active = { child, program, root, mode, address, observe };
+    active = { child, program, root, mode, address, observe, ...(role === 'host' ? { hostEndpoint: endpoint } : {}) };
     lastStatus = 'waiting';
     child.once('exit', () => {
       if (active?.child === child) {
@@ -393,7 +391,7 @@ export function registerWorkflow(
     });
     child.unref();
     nextLaunch = undefined;
-    log.add('Jogo iniciado no perfil Windows descartável cadastrado.');
+    log.add(role === 'host' ? 'Jogo iniciado como anfitrião.' : 'Jogo iniciado como convidado.');
     return true;
   });
 
@@ -436,13 +434,22 @@ export function registerWorkflow(
     if (!await routeExists(mode, route.address)) throw new Error('A rota mudou durante a seleção da cópia.');
     await installer.verifyBuild(target, buildCandidate.files);
     if (choice.role === 'client' && (!choice.remote || !validPeer(mode, route, choice.remote))) {
-      throw new Error('Informe um IPv4 alcançável pela rota selecionada.');
+      throw new Error('Informe um IPv4 válido para a rede selecionada.');
+    }
+    if (choice.role === 'client' && choice.remotePort !== undefined && choice.remotePort !== session.defaultPort) {
+      throw new Error('A porta do convite não corresponde à porta deste mod.');
     }
     const address = (choice.role === 'host' ? route.address : choice.remote) + ':' + session.defaultPort;
     const argument = choice.role === 'host' ? session.hostFlag + '=' + session.defaultPort : session.joinFlag + '=' + address;
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
-    nextLaunch = { root: target, slug: installedPackage, argument, mode, address: route.address, role: choice.role };
+    nextLaunch = { root: target, slug: installedPackage, argument, mode, address: route.address, role: choice.role, endpoint: address };
     return { address, argument, participants: null };
+  });
+  register('copySessionAddress', (...args) => {
+    z.tuple([]).parse(args);
+    const endpoint = active ? active.hostEndpoint : nextLaunch?.role === 'host' ? nextLaunch.endpoint : undefined;
+    if (!endpoint) throw new Error('Prepare a sessão como anfitrião antes de copiar o endereço.');
+    clipboard.writeText(endpoint);
   });
   register('runtimeDiagnostic', async (...args) => {
     const [gameId] = z.tuple([LibraryIdSchema.optional()]).parse(args);
