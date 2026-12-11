@@ -103,12 +103,12 @@
     <form id="session-form" class="workflow-panel">
       <div class="workflow-controls">
         <label>Modo<select id="session-role"><option value="join">Entrar</option><option value="host">Hospedar</option></select></label>
-        <label>Interface de rede<select id="session-route"></select></label>
+        <label>Interface de rede<select id="session-route" disabled><option value="">Verificando interfaces…</option></select></label>
         <button type="button" class="button" id="refresh-routes">Atualizar rede</button>
       </div>
       <p id="route-status" role="status"></p>
       <label id="peer-field">IPv4 do anfitrião<input id="session-peer" placeholder="100.64.10.12" autocomplete="off"></label>
-      <button type="submit" class="button accent" id="prepare-session">Preparar conexão</button>
+      <button type="submit" class="button accent" id="prepare-session" disabled>Preparar conexão</button>
       <p id="session-status" role="status"></p>
       <div id="session-result" hidden>
         <div class="workflow-controls">
@@ -174,7 +174,7 @@
           <button type="button" class="button" id="detect-ai">Detectar Ollama</button>
           <p id="ai-status" role="status"></p>
           <p>A criação de variantes usa um modelo local do Ollama.</p>
-          <label>Modelo local<select id="local-ai-model"></select></label>
+          <label>Modelo local<select id="local-ai-model" disabled><option value="">Nenhum modelo detectado</option></select></label>
           <label>Preferência de provedor<select id="setting-provider"><option value="off">Desativado</option><option value="ollama">Ollama local</option><option value="codex-api">Codex API</option><option value="codex-account">Codex assinatura</option><option value="claude-api">Claude API</option><option value="claude-account">Claude assinatura</option></select></label>
           <section id="provider-credentials" hidden>
             <label id="provider-key-field">Chave da API<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>

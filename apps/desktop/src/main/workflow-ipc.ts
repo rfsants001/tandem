@@ -11,7 +11,7 @@ import { localModels, draftPilot, generateOptions } from '../authoring/ollama.js
 import { compileRecipe, recipeSchema, suggestedSettings } from '../authoring/recipe.js';
 import { LibraryIdSchema } from '../shared/library.js';
 import { Installer, trustedManifest, type InstallPlan } from '../installer/transaction.js';
-import { detectRoutes, Mode, validPeer } from '../online/routes.js';
+import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
 import { Observation, observeSession, type SessionStatus } from '../online/session-log.js';
 
@@ -47,6 +47,7 @@ const sessionSchema = z.object({
 });
 const request = z.strictObject({
   role: z.enum(['host', 'client']),
+  mode: Mode.optional(),
   local: z.string(),
   remote: z.string().optional(),
   gameId: LibraryIdSchema.optional(),
@@ -64,6 +65,7 @@ export function registerWorkflow(
   const catalog = app.isPackaged ? join(process.resourcesPath, 'catalog') : join(app.getAppPath(), '../../games');
   const installer = new Installer(join(userData, 'install-journals'));
   const log = new DiagnosticLog();
+  const findRoutes = createRouteFinder();
   let prepared: { target: string; payload: string; pkg: ReturnType<typeof trustedManifest>; plan: InstallPlan; gameId?: string; generated?: ReadonlyMap<string, Buffer> } | undefined;
   let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client' } | undefined;
   let active: {
@@ -292,10 +294,6 @@ export function registerWorkflow(
     log.add(result.conflicts.length ? 'Restauração parcial: arquivos modificados foram preservados.' : 'Cópia restaurada.');
     return result;
   });
-  function availableVpn() {
-    return (['zerotier', 'tailscale'] as const).flatMap((mode) => detectRoutes(mode).map(({ address }) => ({ mode, address })));
-  }
-
   register('initialSetup', async (...args) => {
     z.tuple([]).parse(args);
     try {
@@ -304,8 +302,8 @@ export function registerWorkflow(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    const models = await localModels().catch(() => []);
-    const modes = [...new Set(availableVpn().map(({ mode }) => mode))];
+    const [models, network] = await Promise.all([localModels().catch(() => []), findRoutes()]);
+    const modes = [...new Set(network.available.flatMap(({ mode }) => mode === 'lan' ? [] : [mode]))];
     const value = settings.parse({
       ...defaults,
       ai: models.length ? 'ollama' : 'off',
@@ -327,15 +325,14 @@ export function registerWorkflow(
     await rename(preferencesFile + '.tmp', preferencesFile);
     return value;
   });
-  register('vpnOptions', (...args) => {
-    z.tuple([]).parse(args);
-    return availableVpn();
-  });
   register('routes', async (...args) => {
-    z.tuple([]).parse(args);
-    const { mode } = await preferences();
-    return { mode, routes: detectRoutes(mode) };
+    const [refresh] = z.tuple([z.boolean().optional()]).parse(args);
+    const [{ mode }, network] = await Promise.all([preferences(), findRoutes(refresh)]);
+    return { mode, ...network };
   });
+  const routeExists = async (mode: Mode, address: string) =>
+    (await findRoutes()).available.some((route) => route.mode === mode && route.address === address);
+
   async function lifecycle(slug: string) {
     const path = join(catalog, slug, 'lifecycle.json');
     return z.strictObject({ saveDirectory: RelativePathSchema, executable: RelativePathSchema, observation: Observation })
@@ -371,7 +368,7 @@ export function registerWorkflow(
     const { root, slug, argument, mode, address, role } = nextLaunch;
     const { executable, saveDirectory, observation } = await lifecycle(slug);
     await assertSaveProfile(home, saveDirectory, saveProfileRecord(slug));
-    if (!detectRoutes(mode).some((route) => route.address === address)) throw new Error('A rota selecionada foi perdida.');
+    if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
     if (await installer.installedSlug(root) !== slug) throw new Error('O pacote instalado mudou.');
     const { buildCandidate, acceptance } = await sessionMetadata(slug);
     if (!buildCandidate.files.some((file) => file.path === executable)) throw new Error('Executável fora do manifesto.');
@@ -404,7 +401,7 @@ export function registerWorkflow(
     z.tuple([]).parse(args);
     const current = active;
     if (!current) return { state: lastStatus === 'closed' ? 'closed' : 'idle' };
-    const status = detectRoutes(current.mode).some(({ address }) => address === current.address)
+    const status = await routeExists(current.mode, current.address)
       ? await current.observe() : { state: 'route-lost' } as const;
     if (active !== current) return { state: 'closed' };
     if (lastStatus !== status.state) {
@@ -428,15 +425,15 @@ export function registerWorkflow(
   register('sessionPlan', async (...args) => {
     nextLaunch = undefined;
     const [choice] = z.tuple([request]).parse(args);
-    const { mode } = await preferences();
-    const route = detectRoutes(mode).find((candidate) => candidate.address === choice.local);
+    const mode = choice.mode ?? (await preferences()).mode;
+    const route = (await findRoutes()).available.find((candidate) => candidate.mode === mode && candidate.address === choice.local);
     if (!route) throw new Error('A rota de rede foi perdida. Verifique a conexão selecionada.');
     const target = choice.gameId ? await selectedTarget(choice.gameId) : await pickCopy();
     if (!target) return null;
     if (await installer.status(target) !== 'installed') throw new Error('Aplique o pacote no jogo primeiro.');
     const installedPackage = await installer.installedSlug(target);
     const { session, buildCandidate } = await sessionMetadata(installedPackage);
-    if (!detectRoutes(mode).some(({ address }) => address === route.address)) throw new Error('A rota mudou durante a seleção da cópia.');
+    if (!await routeExists(mode, route.address)) throw new Error('A rota mudou durante a seleção da cópia.');
     await installer.verifyBuild(target, buildCandidate.files);
     if (choice.role === 'client' && (!choice.remote || !validPeer(mode, route, choice.remote))) {
       throw new Error('Informe um IPv4 alcançável pela rota selecionada.');

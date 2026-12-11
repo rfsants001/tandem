@@ -8,7 +8,7 @@ Tandem is an open-source Windows app for bringing online co-op to games that wer
 
 [Install](#install-on-windows) · [Play together](#play-the-can-em-all-pilot) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
 
-**Project status.** Tandem 0.0.3 includes one experimental pilot, [Can ’Em All with CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3). The desktop app ran on Windows with a synthetic Steam library. Automated tests exercised installation, restoration, session status, and a shared-wallet simulation. Playing the real game across two Windows PCs and two networks is a pending compatibility test.
+**Project status.** Tandem 0.0.4 includes one experimental pilot, [Can ’Em All with CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3). The desktop app ran on Windows with a synthetic Steam library. Automated tests exercised installation, restoration, session status, and a shared-wallet simulation. Playing the real game across two Windows PCs and two networks is a pending compatibility test.
 
 ## What you can do
 
@@ -21,7 +21,7 @@ Tandem is an open-source Windows app for bringing online co-op to games that wer
 
 ## Screenshots
 
-These screenshots show Tandem 0.0.3 running in Electron with fictional games, synthetic artwork, and a simulated Tailscale interface. The interface shown is in Brazilian Portuguese.
+These screenshots show Tandem 0.0.4 running in Electron with fictional games, synthetic artwork, and a simulated Tailscale interface. The interface shown is in Brazilian Portuguese.
 
 ### Library
 
@@ -31,7 +31,7 @@ The library shows which builds match a mod profile and which still need an adapt
 
 ### Play together
 
-Choose a role and network interface. Tandem prepares the host address and checks for the registered Windows test profile before opening the game.
+Choose a role and select the LAN, ZeroTier, or Tailscale interface in the list. Tandem prepares the host address and checks for the registered Windows test profile before opening the game.
 
 [![Tandem Play together screen with a prepared host connection on the simulated Tailscale interface](assets/screenshots/play-together.webp)](assets/screenshots/play-together.webp)
 
@@ -51,7 +51,7 @@ Choose a role and network interface. Tandem prepares the host address and checks
 
 ## Install on Windows
 
-Tandem targets Windows x64. Run the **Tandem Setup 0.0.3.exe** test installer if you received one, then open **Tandem** from the Start menu. Check [GitHub Releases](https://github.com/rfsants001/tandem/releases) for published installers. You can [build the same installer from source](#build-from-source) while public downloads are unavailable.
+Tandem targets Windows x64. Run the **Tandem Setup 0.0.4.exe** test installer if you received one, then open **Tandem** from the Start menu. Check [GitHub Releases](https://github.com/rfsants001/tandem/releases) for published installers. You can [build the same installer from source](#build-from-source) while public downloads are unavailable.
 
 For the Can ’Em All pilot, each player needs a legitimate copy of the game, a build that matches the pinned fingerprints, and the same Tandem and mod versions. If the PCs are on different networks, set up Tailscale or ZeroTier on both. Ollama and cloud AI accounts are optional for installation and play.
 
@@ -66,7 +66,7 @@ For the Can ’Em All pilot, each player needs a legitimate copy of the game, a 
 ### Connect the players
 
 1. Connect the PCs to the same virtual network with [Tailscale](https://tailscale.com/download) or [ZeroTier](https://www.zerotier.com/download/). Give the two devices permission to reach each other. Follow the [Tailscale quickstart](https://tailscale.com/docs/how-to/quickstart) or the [ZeroTier network setup guide](https://docs.zerotier.com/start/).
-2. In **Settings → Network and VPN** (`Configurações → Rede e VPN`), select that provider and verify the connection. On a shared local network, choose **LAN** (`Rede local`).
+2. In **Settings → Network and VPN** (`Configurações → Rede e VPN`), select that provider and verify the connection. A running ZeroTier service needs a joined network and an active Windows IPv4 before its interface appears. On a shared local network, choose **LAN** (`Rede local`).
 3. In **Play together** (`Jogar junto`), the host selects **Host** (`Hospedar`), chooses the network interface, and prepares the connection. The guest selects **Join** (`Entrar`), enters the host's IPv4 address from that network, and prepares the connection. The pilot uses TCP port `27555`. Share the address inside the trusted network and keep the port closed to the public internet.
 4. On both PCs, register the disposable Windows profile and open the game from Tandem. Start a test run as the host. Check the participant count in Tandem or the mod's `F7` panel, then sell one can and compare the wallet on both screens.
 
@@ -106,7 +106,7 @@ python3 tools/prepare_external_package.py \
 pnpm pack:win
 ```
 
-Open `apps/desktop/release/Tandem Setup 0.0.3.exe` on Windows. The build also creates an unpacked app in `apps/desktop/release/win-unpacked/`.
+Open `apps/desktop/release/Tandem Setup 0.0.4.exe` on Windows. The build also creates an unpacked app in `apps/desktop/release/win-unpacked/`.
 
 ## Compatibility and contributions
 

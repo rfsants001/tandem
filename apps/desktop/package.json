@@ -1,6 +1,6 @@
 {
   "name": "@tandem/desktop",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "description": "Tandem desktop app (Electron main + preload + renderer)",
   "license": "MIT",

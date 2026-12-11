@@ -28,9 +28,17 @@
     });
   }
 
+  function displayModels(models) {
+    const field = at('local-ai-model');
+    const chosen = field.value;
+    field.replaceChildren(...(models.length ? models.map((name) => new Option(name, name)) : [new Option('Nenhum modelo detectado', '')]));
+    if (models.includes(chosen)) field.value = chosen;
+    field.disabled = models.length === 0;
+  }
+
   async function detectAi() {
     const result = await api.detectAi();
-    at('local-ai-model').replaceChildren(...result.models.map((name) => new Option(name, name)));
+    displayModels(result.models);
     at('ai-status').textContent = !result.available ? 'Ollama local indisponível.'
       : result.models.length ? 'Ollama conectado.' : 'Ollama conectado. Instale um modelo para continuar.';
     return result;
@@ -157,53 +165,91 @@
       ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ') : 'Arquivos gerenciados restaurados.';
   });
 
-  async function loadRoutes() {
-    const { mode, routes } = await api.routes();
-    const chosen = at('session-route').value;
-    at('session-route').replaceChildren(...routes.map((route) => new Option(route.name + ' · ' + route.address, route.address)));
-    if (routes.some((route) => route.address === chosen)) at('session-route').value = chosen;
-    at('route-status').textContent = modeNames[mode] + (routes.length ? ' disponível.' : ' sem IPv4 disponível. Confira as Configurações.');
-    at('prepare-session').disabled = !routes.length;
-    if (!routes.some((route) => route.address === chosen)) at('session-result').hidden = true;
-    return routes;
+  const zeroTierMessages = {
+    'not-joined': 'ZeroTier está em execução. Ingresse em uma rede pelo cliente ZeroTier.',
+    'access-denied': 'Autorize este dispositivo na rede ZeroTier e atualize a lista.',
+    'port-error': 'O ZeroTier informou uma falha no adaptador virtual. Confira o cliente e o guia em Rede e VPN.',
+    'no-ipv4': 'ZeroTier está em execução, mas o Windows ainda não tem um IPv4 ativo nessa rede.',
+  };
+  const routeValue = (route) => route.mode + '|' + route.address;
+  let routeOptions = '';
+  let preparing = false;
+  let checkingRoute = false;
+  let currentNetwork;
+
+  function renderRouteStatus() {
+    if (!currentNetwork) return;
+    const field = at('session-route');
+    const mode = field.value.split('|')[0];
+    const status = mode ? modeNames[mode] + ' disponível.' : currentNetwork.available.length
+      ? 'Selecione uma interface com IPv4 ativo.' : 'Nenhuma interface tem um IPv4 disponível.';
+    at('route-status').textContent = [status, zeroTierMessages[currentNetwork.zeroTierIssue]].filter(Boolean).join(' ');
+    field.disabled = currentNetwork.available.length === 0;
+    at('prepare-session').disabled = preparing || !field.value;
   }
 
-  on('refresh-routes', loadRoutes, 'session-status');
-  let checkingRoute = false;
-  setInterval(async () => {
-    if (checkingRoute || at('screen-play').hidden || at('session-result').hidden) return;
+  async function loadRoutes(refresh = false) {
+    if (checkingRoute) return;
     checkingRoute = true;
     try {
-      const selected = at('session-route').value;
-      const { routes } = await api.routes();
-      if (!routes.some((route) => route.address === selected)) {
-        await loadRoutes();
-        at('session-status').textContent = 'A rota selecionada foi perdida. Prepare a conexão novamente.';
+      const network = await api.routes(refresh);
+      const field = at('session-route');
+      if (field.matches(':open')) return;
+      currentNetwork = network;
+      const chosen = field.value;
+      const { available } = network;
+      const fingerprint = JSON.stringify(available);
+      if (routeOptions !== fingerprint) {
+        routeOptions = fingerprint;
+        const empty = new Option(available.length ? 'Selecione a interface' : 'Nenhuma interface com IPv4', '');
+        empty.disabled = true;
+        const options = available.map((route) =>
+          new Option(modeNames[route.mode] + ' · ' + route.name + ' · ' + route.address, routeValue(route)));
+        field.replaceChildren(empty, ...options);
+        const stillAvailable = available.some((route) => routeValue(route) === chosen);
+        const preferred = available.find((route) => route.mode === network.mode);
+        field.value = stillAvailable ? chosen : !chosen && preferred ? routeValue(preferred) : '';
+        if (chosen && !stillAvailable) {
+          at('session-result').hidden = true;
+          at('session-status').textContent = 'A interface selecionada foi perdida. Escolha uma interface para preparar a conexão.';
+        }
       }
-    } catch {
-      at('session-result').hidden = true;
-      at('session-status').textContent = 'Não foi possível verificar a rota selecionada.';
+      renderRouteStatus();
     } finally {
       checkingRoute = false;
     }
+  }
+
+  on('refresh-routes', () => loadRoutes(true), 'session-status');
+  setInterval(() => {
+    if (at('screen-play').hidden || preparing) return;
+    void loadRoutes().catch(() => { at('route-status').textContent = 'Não foi possível verificar as interfaces.'; });
   }, 5000);
   at('session-role').addEventListener('change', () => {
     at('peer-field').hidden = at('session-role').value === 'host';
     at('session-result').hidden = true;
   });
-  at('session-route').addEventListener('change', () => { at('session-result').hidden = true; });
+  at('session-route').addEventListener('change', () => {
+    at('session-result').hidden = true;
+    at('session-status').textContent = '';
+    renderRouteStatus();
+  });
   at('session-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    const selected = at('session-route').value;
+    if (!selected || preparing) return;
+    const [mode, local] = selected.split('|');
+    const role = at('session-role').value === 'host' ? 'host' : 'client';
     at('session-result').hidden = true;
-    at('prepare-session').disabled = true;
+    preparing = true;
+    renderRouteStatus();
     try {
       const result = await api.sessionPlan({
-        role: at('session-role').value === 'host' ? 'host' : 'client',
-        local: at('session-route').value,
+        role, local, mode,
         remote: at('session-peer').value.trim(),
         gameId: packageTarget(),
       });
-      if (!result) return;
+      if (!result || at('session-route').value !== selected || at('session-role').value !== (role === 'host' ? 'host' : 'join')) return;
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
@@ -214,7 +260,8 @@
     } catch (error) {
       at('session-status').textContent = displayError(error);
     } finally {
-      at('prepare-session').disabled = !at('session-route').options.length;
+      preparing = false;
+      renderRouteStatus();
     }
   });
 
@@ -295,7 +342,7 @@
     at('setting-theme').value = saved.theme;
     at('setting-provider').value = saved.ai;
     if (automatic) {
-      at('local-ai-model').replaceChildren(...models.map((name) => new Option(name, name)));
+      displayModels(models);
       at('setup-ai-status').textContent = models.length ? 'Ollama configurado automaticamente.' : 'Nenhum modelo do Ollama detectado.';
     }
     renderAiControls();
@@ -303,20 +350,23 @@
   }).catch(() => { at('settings-status').textContent = 'Não foi possível preparar as preferências iniciais.'; });
   void window.tandem.info().then(({ version }) => { at('about-version').textContent = 'Versão ' + version; });
   on('detect-settings', async () => {
-    const routes = await loadRoutes();
+    const network = await api.routes(true);
+    const routes = network.available.filter(({ mode }) => mode === network.mode);
     at('settings-network-status').textContent = routes.length
-      ? routes.map(({ name, address }) => name + ' · ' + address).join(', ') : 'Nenhum IPv4 encontrado para o modo selecionado.';
+      ? routes.map(({ name, address }) => name + ' · ' + address).join(', ')
+      : (network.mode === 'zerotier' && zeroTierMessages[network.zeroTierIssue])
+        || 'Nenhum IPv4 encontrado para a rede selecionada.';
   }, 'settings-network-status');
   on('auto-setup', async () => {
-    const routes = await api.vpnOptions();
-    const modes = [...new Set(routes.map(({ mode }) => mode))];
+    const network = await api.routes(true);
+    const modes = [...new Set(network.available.flatMap(({ mode }) => mode === 'lan' ? [] : [mode]))];
     if (modes.length === 1) {
       at('setting-mode').value = modes[0];
       await savePreferences();
     }
     at('setup-status').textContent = modes.length === 1 ? modeNames[modes[0]] + ' configurado no Tandem.'
       : modes.length ? 'ZeroTier e Tailscale detectados. Selecione qual rede usar.'
-        : 'Nenhum adaptador de VPN com IPv4 foi encontrado. Use o guia em Rede e VPN.';
+        : zeroTierMessages[network.zeroTierIssue] ?? 'Nenhum adaptador de VPN com IPv4 foi encontrado. Use os guias abaixo.';
   }, 'setup-status');
 
   function showCategory() {

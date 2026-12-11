@@ -106,3 +106,50 @@ summary { color: #dce4fc; cursor: pointer; }
 :root[data-theme="light"] .accent { background: #bde996; color: #202e21; }
 :root[data-theme="light"] summary { color: #2c3451; }
 @media (max-width: 610px) { .settings-grid { grid-template-columns: 1fr; } .settings-grid nav { display: flex; gap: 6px; } }
+
+select:disabled { cursor: default; opacity: .65; }
+@supports (appearance: base-select) {
+  select,
+  select::picker(select) { appearance: base-select; }
+  .workflow-panel select {
+    --select-menu: #1b2033;
+    --select-highlight: #2e3950;
+    --select-selected: #29382a;
+    --select-shadow: #08091199;
+    align-items: center;
+    gap: 12px;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding: 8px 11px;
+    cursor: pointer;
+  }
+  :root[data-theme="light"] .workflow-panel select {
+    --select-menu: #f5f6fc;
+    --select-highlight: #dce4f7;
+    --select-selected: #d5ebce;
+    --select-shadow: #383e552d;
+  }
+  .workflow-panel select:is(:hover, :open):not(:disabled) { border-color: var(--lime); }
+  select::picker-icon { color: var(--muted); }
+  select:open::picker-icon { rotate: 180deg; }
+  select::picker(select) {
+    margin-block: 5px;
+    max-block-size: min(340px, 65dvh);
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--select-menu);
+    color: inherit;
+    box-shadow: 0 12px 28px var(--select-shadow);
+  }
+  select option {
+    gap: 10px;
+    min-block-size: 34px;
+    padding: 7px 10px;
+    border-radius: 5px;
+  }
+  select option:checked { background: var(--select-selected); }
+  select option:is(:hover, :focus-visible):not(:disabled) { background: var(--select-highlight); }
+  select option::checkmark { color: var(--lime); }
+  select option:disabled { color: var(--muted); }
+}

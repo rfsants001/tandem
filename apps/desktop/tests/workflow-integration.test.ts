@@ -12,13 +12,14 @@ const harness = vi.hoisted(() => ({
   handlers: new Map<string, Handler>(),
   home: '',
   data: '',
+  windowsVpn: false,
   vpn: true,
   launch: vi.fn(),
   confirm: vi.fn(async () => ({ response: 1 })),
 }));
 
 vi.mock('electron', () => ({
-  app: { isPackaged: true, getPath: (name: string) => name === 'home' ? harness.home : harness.data, getVersion: () => '0.0.3' },
+  app: { isPackaged: true, getPath: (name: string) => name === 'home' ? harness.home : harness.data, getVersion: () => '0.0.4' },
   ipcMain: { handle: (channel: string, fn: Handler) => harness.handlers.set(channel, fn) },
   dialog: { showMessageBox: harness.confirm },
   BrowserWindow: {},
@@ -32,6 +33,18 @@ vi.mock('node:os', async (importOriginal) => ({
   networkInterfaces: () => harness.vpn ? {
     Tailscale: [{ address: '100.64.0.20', netmask: '255.255.255.255', family: 'IPv4', internal: false }],
   } : {},
+}));
+
+vi.mock('../src/online/windows-network.js', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/online/windows-network.js')>(),
+  readWindowsNetwork: async () => ({
+    interfaces: harness.windowsVpn ? [{
+      name: 'Ethernet 3', description: 'ZeroTier Virtual Port',
+      addresses: [{ address: '10.22.0.7', netmask: '255.255.255.0' }],
+    }] : [],
+    running: ['ZeroTierOneService'],
+    zeroTierNetworks: harness.windowsVpn ? [{ status: 'OK', assignedAddresses: ['10.22.0.7/24'] }] : [],
+  }),
 }));
 
 vi.mock('node:child_process', async (importOriginal) => ({
@@ -114,11 +127,17 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(await invoke('initialSetup')).toEqual({
     automatic: false, preferences: { ai: 'ollama', theme: 'light', mode: 'tailscale' },
   });
+  expect(await invoke('routes', true)).toMatchObject({ mode: 'tailscale', zeroTierIssue: 'not-joined' });
+  harness.windowsVpn = true;
+  expect(await invoke('routes', true)).toMatchObject({
+    mode: 'tailscale', available: expect.arrayContaining([{ mode: 'zerotier', name: 'Ethernet 3', address: '10.22.0.7', netmask: '255.255.255.0' }]),
+  });
   expect(await invoke('detectAi')).toEqual({ available: true, models: ['fixture-model'] });
   expect(await invoke('createVariant', gameId, 'fixture-model', 'Use 12 seconds')).toMatchObject({ preview: '[Rules]\nReadyTimeout = 12\n' });
   expect(webContents.send).toHaveBeenCalledTimes(3);
   expect(await invoke('apply')).toBe(true);
-  expect(await invoke('sessionPlan', { role: 'host', local: '100.64.0.20', gameId })).toMatchObject({ address: '100.64.0.20:27555' });
+  await expect(invoke('sessionPlan', { role: 'host', mode: 'lan', local: '10.22.0.7', gameId })).rejects.toThrow('rota');
+  expect(await invoke('sessionPlan', { role: 'host', mode: 'zerotier', local: '10.22.0.7', gameId })).toMatchObject({ address: '10.22.0.7:27555' });
   await expect(invoke('launchSession')).rejects.toThrow('Cadastre');
   expect(await invoke('enrollSaveProfile')).toBe(true);
   expect(await invoke('launchSession')).toBe(true);
@@ -128,7 +147,8 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(await invoke('sessionStatus')).toMatchObject({ state: 'connected', count: 2 });
   expect(await invoke('runtimeDiagnostic', gameId)).toContain('carregamento identificado');
   await expect(invoke('restore', gameId)).rejects.toThrow('Feche o jogo');
-  harness.vpn = false;
+  harness.windowsVpn = false;
+  await invoke('routes', true);
   expect(await invoke('sessionStatus')).toEqual({ state: 'route-lost' });
   child.emit('exit', 0, null);
   expect(await invoke('sessionStatus')).toEqual({ state: 'closed' });

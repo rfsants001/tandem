@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { Installer, stagedPackage, trustedManifest } from '../src/installer/transaction.js';
 import { sanitizeDiagnostic } from '../src/online/diagnostics.js';
-import { detectRoutes, validPeer } from '../src/online/routes.js';
+import { createRouteFinder, detectRoutes, validPeer } from '../src/online/routes.js';
 import { assertSaveProfile, enrollSaveProfile } from '../src/online/save-profile.js';
 
 const hash = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
@@ -130,6 +130,27 @@ it('detects both providers and refuses LAN fallback or an unreachable address af
   expect(validPeer('zerotier', zerotier!, '10.99.0.12')).toBe(false);
   expect(detectRoutes('tailscale', { Ethernet: interfaces.Ethernet })).toEqual([]);
   expect(detectRoutes('lan', interfaces).map(({ name }) => name)).toEqual(['Ethernet']);
+});
+
+it('uses the Windows adapter description or a locally assigned ZeroTier address, never the service alone', async () => {
+  const interfaces = {
+    'Ethernet 3': [network('10.42.0.47', '255.255.255.0')],
+    'Ethernet 4': [network('10.43.0.47', '255.255.255.0')],
+    'Ethernet 5': [network('169.254.10.8', '255.255.0.0')],
+  };
+  const snapshot = {
+    interfaces: [
+      { name: 'ETHERNET 3', description: 'ZeroTier Virtual Port', addresses: [] },
+      { name: 'Ethernet 5', description: 'ZeroTier Virtual Port', addresses: [] },
+    ],
+    running: ['ZeroTierOneService'],
+    zeroTierNetworks: [{ status: 'OK', assignedAddresses: ['10.43.0.47/24', '10.44.0.7/24'] }],
+  };
+  const zeroTier = detectRoutes('zerotier', interfaces, snapshot);
+  expect(zeroTier.map(({ address }) => address)).toEqual(['10.42.0.47', '10.43.0.47']);
+  expect(detectRoutes('lan', interfaces, snapshot)).toEqual([]);
+  const getRoutes = createRouteFinder(async () => ({ ...snapshot, zeroTierNetworks: [], interfaces: [] }), () => ({}));
+  expect(await getRoutes(true)).toEqual({ available: [], zeroTierIssue: 'not-joined' });
 });
 
 it('sanitizes credentials, paths and addresses before export', () => {
