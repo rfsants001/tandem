@@ -41,6 +41,7 @@ def main():
         run("git", "apply", "--check", str(patch), cwd=checkout)
         run("git", "apply", str(patch), cwd=checkout)
         project = checkout / "mod/CanEmAllCoop"
+        shutil.copyfile(ROOT / "adapters/shared/SessionHud.cs", project / "UI/TandemSessionHud.cs")
         run(args.dotnet, "build", str(project), "-c", "Release", f"-p:GameDir={game}", "-p:Deploy=false")
         artifact = project / "bin/Release/net6.0/CanEmAllCoop.dll"
         output.parent.mkdir(parents=True, exist_ok=True)
