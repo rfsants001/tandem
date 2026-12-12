@@ -253,6 +253,7 @@
     packagePhase = undefined;
     at('plan-package').hidden = true;
     at('export-installed-mod').hidden = true;
+    at('change-game-avatar').hidden = true;
     at('import-package').hidden = true;
     at('restore-package').hidden = true;
     at('restore-save').hidden = true;
@@ -278,9 +279,12 @@
       at('package-state').textContent = phase === 'installed' ? 'Instalação gerenciada pelo Tandem.'
         : phase ? 'Instalação incompleta. Restaure os arquivos para continuar.'
           : supported ? 'Revise o pacote antes de instalar o mod.' : '';
-      if (phase === 'installed' && api.canExportMod) {
-        const shareable = await api.canExportMod(entry.id);
-        if (request === packageRequest) at('export-installed-mod').hidden = !shareable;
+      if (phase === 'installed') {
+        const [shareable, avatar] = await Promise.all([api.canExportMod?.(entry.id), api.gameAvatar?.(entry.id)]);
+        if (request === packageRequest) {
+          at('export-installed-mod').hidden = !shareable;
+          at('change-game-avatar').hidden = !avatar;
+        }
       }
     } catch (error) {
       if (request === packageRequest) at('package-state').textContent = displayError(error);
@@ -437,6 +441,7 @@
   let currentNetwork;
   let sessionRevision = 0;
   let preparedSession;
+  let avatarSettingsGame;
 
   function invalidateSessionPlan() {
     sessionRevision++;
@@ -565,7 +570,7 @@
       if (!result || revision !== sessionRevision) return;
       preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role,
         avatarSelection: result.avatarSelection === true, avatarModeSelection: result.avatarModeSelection === true,
-        archaeologistAvatar: result.archaeologistAvatar === true };
+        archaeologistAvatar: result.archaeologistAvatar === true, choice: result.choice };
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
@@ -644,31 +649,53 @@
     await showSession();
     at('active-session-title').focus();
   }
-  on('launch-session', async () => {
-    if (preparedSession?.avatarSelection) {
-      at('avatar-status').textContent = '';
-      at('avatar-mode-field').hidden = !preparedSession.avatarModeSelection;
-      const archaeology = at('archaeologist-option');
-      const radio = archaeology.querySelector('input');
-      archaeology.hidden = radio.disabled = !preparedSession.archaeologistAvatar;
-      if (radio.disabled && radio.checked) at('avatar-form').querySelector('[value="scout"]').checked = true;
-      at('avatar-explanation').textContent = preparedSession.avatarModeSelection
-        ? 'Escolha como você aparece para o outro jogador.'
+  function openAvatarDialog(config, gameId) {
+    avatarSettingsGame = gameId;
+    at('avatar-title').textContent = gameId ? 'Trocar personagem' : 'Escolher avatar';
+    at('confirm-avatar').textContent = gameId ? 'Salvar personagem' : 'Abrir jogo';
+    at('avatar-status').textContent = '';
+    at('avatar-mode-field').hidden = !config.avatarModeSelection;
+    const archaeology = at('archaeologist-option');
+    archaeology.hidden = archaeology.querySelector('input').disabled = !config.archaeologistAvatar;
+    const radios = [...at('avatar-form').querySelectorAll('input[name="avatar"]')];
+    const radio = radios.find((option) => option.value === config.choice?.avatar && !option.disabled) ?? radios[0];
+    radio.checked = true;
+    at('avatar-mode').value = config.choice?.mode ?? 'auto';
+    at('avatar-explanation').textContent = gameId
+      ? 'A escolha fica neste PC e vale na próxima vez que você abrir o jogo pelo Tandem.'
+      : config.avatarModeSelection ? 'Escolha como você aparece para o outro jogador.'
         : 'Escolha o avatar de reserva para quando o visual do jogo não estiver disponível.';
-      at('avatar-dialog').showModal();
-      (preparedSession.avatarModeSelection ? at('avatar-mode') : at('avatar-form').querySelector('input:checked')).focus();
-    } else await launchPreparedSession();
+    at('avatar-dialog').showModal();
+    (config.avatarModeSelection ? at('avatar-mode') : radio).focus();
+  }
+  on('change-game-avatar', async () => {
+    const id = packageTarget();
+    const config = await api.gameAvatar(id);
+    if (config && game?.id === id) openAvatarDialog(config, id);
+  }, 'package-state');
+  on('launch-session', async () => {
+    if (preparedSession?.avatarSelection) openAvatarDialog(preparedSession);
+    else await launchPreparedSession();
   }, 'session-status');
   at('cancel-avatar').addEventListener('click', () => at('avatar-dialog').close());
   at('avatar-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const confirm = at('confirm-avatar');
-    if (confirm.disabled || !preparedSession?.avatarSelection) return;
+    const gameId = avatarSettingsGame;
+    if (confirm.disabled || (!gameId && !preparedSession?.avatarSelection)) return;
     const form = new FormData(event.currentTarget);
     const avatar = form.get('avatar');
-    const mode = preparedSession.avatarModeSelection ? form.get('avatarMode') : undefined;
+    const mode = at('avatar-mode-field').hidden ? 'auto' : form.get('avatarMode');
     confirm.disabled = true;
-    try { await launchPreparedSession(avatar, mode); }
+    try {
+      if (gameId) {
+        const result = await api.gameAvatar(gameId, { avatar, mode });
+        if (!result) throw new Error('O pacote deste jogo mudou. Selecione o personagem novamente.');
+        if (preparedSession?.id === gameId) preparedSession.choice = result.choice;
+        if (game?.id === gameId) at('package-state').textContent = 'Personagem salvo para a próxima sessão neste PC.';
+        at('avatar-dialog').close();
+      } else await launchPreparedSession(avatar, at('avatar-mode-field').hidden ? undefined : mode);
+    }
     catch (error) { at('avatar-status').textContent = displayError(error); }
     finally { confirm.disabled = false; }
   });

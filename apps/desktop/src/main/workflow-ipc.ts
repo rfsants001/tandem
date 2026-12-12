@@ -58,6 +58,7 @@ const sessionSchema = z.object({
 });
 const avatarChoice = z.enum(['scout', 'robot', 'orb', 'archaeologist']);
 const avatarMode = z.enum(['auto', 'forced']);
+const avatarPreference = z.strictObject({ avatar: avatarChoice, mode: avatarMode });
 const request = z.strictObject({
   role: z.enum(['host', 'client']),
   mode: Mode.optional(),
@@ -194,6 +195,43 @@ export function registerWorkflow(
       loadMarker: z.string().min(1),
     }) }).parse(descriptor);
   }
+
+  const avatarDirectory = join(userData, 'avatar-preferences');
+  function avatarPath(id: string) { return join(avatarDirectory, id + '.json'); }
+  function supportedAvatar(choice: z.infer<typeof avatarPreference> | undefined, session: z.infer<typeof sessionSchema>) {
+    return {
+      avatar: choice?.avatar === 'archaeologist' && !session.archaeologistAvatar ? 'scout' : choice?.avatar ?? 'scout',
+      mode: session.avatarModeSelection ? choice?.mode ?? 'auto' : 'auto',
+    };
+  }
+  async function savedAvatar(id: string, session: z.infer<typeof sessionSchema>) {
+    const choice = await readFile(avatarPath(id), 'utf8')
+      .then((raw) => avatarPreference.safeParse(JSON.parse(raw)).data).catch(() => undefined);
+    return supportedAvatar(choice, session);
+  }
+  register('gameAvatar', async (...args) => {
+    const [id, choice] = z.tuple([LibraryIdSchema, avatarPreference.optional()]).parse(args);
+    const target = await selectedTarget(id);
+    if (await installer.status(target) !== 'installed') return null;
+    const { slug, version } = await installer.installedPackage(target);
+    const { session } = await sessionMetadata(slug, version);
+    if (!session.avatarSelection) return null;
+    if (choice) {
+      const accepted = supportedAvatar(choice, session);
+      if (choice.avatar !== accepted.avatar || choice.mode !== accepted.mode) {
+        throw new Error('Esse pacote não oferece a aparência selecionada.');
+      }
+      await mkdir(avatarDirectory, { recursive: true });
+      const path = avatarPath(id);
+      const pending = path + '.tmp';
+      try {
+        await writeFile(pending, JSON.stringify(choice), { mode: 0o600 });
+        await rename(pending, path);
+      } finally { await rm(pending, { force: true }); }
+    }
+    return { avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar,
+      choice: choice ?? await savedAvatar(id, session) };
+  });
 
   register('openCopies', async (...args) => {
     z.tuple([]).parse(args);
@@ -737,7 +775,8 @@ export function registerWorkflow(
       archaeologistAvatar: session.archaeologistAvatar };
     return { address, argument, participants: null, ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
-      ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}) };
+      ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),
+      ...(choice.gameId && session.avatarSelection ? { choice: await savedAvatar(choice.gameId, session) } : {}) };
   });
   register('copySessionAddress', (...args) => {
     z.tuple([]).parse(args);
