@@ -140,7 +140,7 @@ export class MonoAuthoring {
         throw new Error('Não foi possível compilar o adaptador Mono.' + (details ? '\n' + details : ' Confira o SDK .NET 8.'));
       }
       const pkg: Package = {
-        schema: 'tandem.external-package/1', slug, release: { version: '1.1.0', sha256: pinned.archive },
+        schema: 'tandem.external-package/1', slug, release: { version: '1.2.0', sha256: pinned.archive },
         buildCandidate: { files: analysis.files },
         files: [...pinned.files, { path, sha256: sha(await readFile(output)) }].map((item) => ({ ...item, bucket: 'payload' })),
         hud: {

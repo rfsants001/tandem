@@ -8,7 +8,7 @@ using UnityEngine.SceneManagement;
 
 namespace Tandem.MonoAdapter
 {
-    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.1.0")]
+    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.2.0")]
     public sealed class TandemPose : BaseUnityPlugin
     {
         PoseLink link;
@@ -17,6 +17,7 @@ namespace Tandem.MonoAdapter
         bool reusable;
         bool playerTagAvailable = true;
         AvatarKind fallback;
+        bool forceAvatar;
         SceneState sceneMatch;
         Scene activeScene;
         bool sceneKnown;
@@ -37,6 +38,7 @@ namespace Tandem.MonoAdapter
             {
                 if (argument == "--tandem-avatar=robot") fallback = AvatarKind.Robot;
                 if (argument == "--tandem-avatar=orb") fallback = AvatarKind.Orb;
+                if (argument == "--tandem-avatar-mode=forced") forceAvatar = true;
             }
             foreach (var argument in args)
             {
@@ -104,7 +106,7 @@ namespace Tandem.MonoAdapter
                 float yaw = point.eulerAngles.y;
                 if (Pose.Valid(p.x) && Pose.Valid(p.y) && Pose.Valid(p.z) && Pose.Valid(yaw))
                     local = new Pose { Available = true, X = p.x, Y = p.y, Z = p.z, Yaw = yaw, Scene = sceneId,
-                        Avatar = fallback, UsesGameModel = modelAvailable };
+                        Avatar = fallback, UsesGameModel = modelAvailable && !forceAvatar };
             }
             link.Publish(local);
             bool movement;

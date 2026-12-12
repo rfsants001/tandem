@@ -496,7 +496,7 @@
       });
       if (!result || revision !== sessionRevision) return;
       preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role,
-        avatarSelection: result.avatarSelection === true };
+        avatarSelection: result.avatarSelection === true, avatarModeSelection: result.avatarModeSelection === true };
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
@@ -561,10 +561,10 @@
     finally { checkingSession = false; }
   }, 2500);
 
-  async function launchPreparedSession(avatar) {
+  async function launchPreparedSession(avatar, avatarMode) {
     const context = preparedSession;
     if (!context) return;
-    if (!await api.launchSession(avatar)) return;
+    if (!await api.launchSession(avatar, avatarMode)) return;
     sessionContext = context;
     invalidateSessionPlan();
     at('screen-play').hidden = false;
@@ -578,8 +578,12 @@
   on('launch-session', async () => {
     if (preparedSession?.avatarSelection) {
       at('avatar-status').textContent = '';
+      at('avatar-mode-field').hidden = !preparedSession.avatarModeSelection;
+      at('avatar-explanation').textContent = preparedSession.avatarModeSelection
+        ? 'Escolha como você aparece para o outro jogador.'
+        : 'Escolha o avatar de reserva para quando o visual do jogo não estiver disponível.';
       at('avatar-dialog').showModal();
-      at('avatar-form').querySelector('input:checked').focus();
+      (preparedSession.avatarModeSelection ? at('avatar-mode') : at('avatar-form').querySelector('input:checked')).focus();
     } else await launchPreparedSession();
   }, 'session-status');
   at('cancel-avatar').addEventListener('click', () => at('avatar-dialog').close());
@@ -587,9 +591,11 @@
     event.preventDefault();
     const confirm = at('confirm-avatar');
     if (confirm.disabled || !preparedSession?.avatarSelection) return;
-    const avatar = new FormData(event.currentTarget).get('avatar');
+    const form = new FormData(event.currentTarget);
+    const avatar = form.get('avatar');
+    const mode = preparedSession.avatarModeSelection ? form.get('avatarMode') : undefined;
     confirm.disabled = true;
-    try { await launchPreparedSession(avatar); }
+    try { await launchPreparedSession(avatar, mode); }
     catch (error) { at('avatar-status').textContent = displayError(error); }
     finally { confirm.disabled = false; }
   });

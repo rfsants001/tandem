@@ -283,7 +283,15 @@
   <dialog class="avatar-dialog" id="avatar-dialog" aria-labelledby="avatar-title" aria-describedby="avatar-explanation">
     <form id="avatar-form" class="stack">
       <h2 id="avatar-title">Escolher avatar</h2>
-      <p id="avatar-explanation">O mod usa o visual do jogo quando consegue reaproveitá-lo. Escolha como você aparece para o outro jogador nos demais casos.</p>
+      <p id="avatar-explanation">Escolha como você aparece para o outro jogador.</p>
+      <div class="stack" id="avatar-mode-field" hidden>
+        <label for="avatar-mode">Modo de exibição</label>
+        <select id="avatar-mode" name="avatarMode" aria-describedby="avatar-mode-help">
+          <option value="auto">Automático · preferir o visual do jogo</option>
+          <option value="forced">Forçar o avatar escolhido</option>
+        </select>
+        <p id="avatar-mode-help">No modo automático, o avatar escolhido aparece quando o visual do jogo não estiver disponível.</p>
+      </div>
       <fieldset class="avatar-options">
         <legend class="sr-only">Avatar padrão</legend>
         <label class="avatar-option"><input type="radio" name="avatar" value="scout" checked><span class="avatar-icon avatar-scout" aria-hidden="true"></span><span>Explorador</span></label>
