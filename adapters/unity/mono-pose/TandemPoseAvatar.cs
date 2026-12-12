@@ -87,13 +87,8 @@ namespace Tandem.MonoAdapter
                     }
                     BuildFallback(root.transform, current);
                 }
-                root.transform.SetPositionAndRotation(new Vector3(pose.X, pose.Y, pose.Z), Quaternion.Euler(0f, pose.Yaw, 0f));
             }
-            var target = new Vector3(pose.X, pose.Y, pose.Z);
-            if (!root.activeSelf || (root.transform.position - target).sqrMagnitude > 16f)
-                root.transform.position = target;
-            else root.transform.position = Vector3.Lerp(root.transform.position, target, Time.unscaledDeltaTime * 13f);
-            root.transform.rotation = Quaternion.Slerp(root.transform.rotation, Quaternion.Euler(0, pose.Yaw, 0), Time.unscaledDeltaTime * 13f);
+            root.transform.SetPositionAndRotation(new Vector3(pose.X, pose.Y, pose.Z), Quaternion.Euler(0f, pose.Yaw, 0f));
             if (!root.activeSelf) root.SetActive(true);
         }
 

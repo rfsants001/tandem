@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -24,6 +25,68 @@ namespace Tandem.MonoAdapter
         }
     }
 
+    internal sealed class PoseBuffer
+    {
+        readonly Pose[] poses = new Pose[16];
+        readonly double[] stamps = new double[16];
+        readonly double delay;
+        int start, count;
+
+        public PoseBuffer(double interval) { delay = interval * 2; }
+
+        public void Clear() { start = count = 0; }
+
+        public void Add(Pose pose, double now)
+        {
+            if (!pose.Available) { Clear(); return; }
+            if (count > 0)
+            {
+                int last = (start + count - 1) % poses.Length;
+                var previous = poses[last];
+                float x = pose.X - previous.X, y = pose.Y - previous.Y, z = pose.Z - previous.Z;
+                if (previous.Scene != pose.Scene || previous.Avatar != pose.Avatar
+                    || previous.UsesGameModel != pose.UsesGameModel
+                    || now - stamps[last] > 500 || x * x + y * y + z * z > 16f) Clear();
+            }
+            if (count == poses.Length)
+            {
+                start = (start + 1) % poses.Length;
+                count--;
+            }
+            int next = (start + count) % poses.Length;
+            poses[next] = pose;
+            stamps[next] = now;
+            count++;
+        }
+
+        public Pose Sample(double now)
+        {
+            if (count == 0) return default(Pose);
+            int last = (start + count - 1) % poses.Length;
+            if (now - stamps[last] > 500) return default(Pose);
+            double target = now - delay;
+            if (target <= stamps[start]) return poses[start];
+            for (int n = 1; n < count; n++)
+            {
+                int right = (start + n) % poses.Length;
+                if (stamps[right] < target) continue;
+                int left = (start + n - 1) % poses.Length;
+                float t = (float)((target - stamps[left]) / (stamps[right] - stamps[left]));
+                var a = poses[left];
+                var b = poses[right];
+                a.X += (b.X - a.X) * t;
+                a.Y += (b.Y - a.Y) * t;
+                a.Z += (b.Z - a.Z) * t;
+                float turn = (b.Yaw - a.Yaw) % 360f;
+                if (turn > 180f) turn -= 360f;
+                else if (turn < -180f) turn += 360f;
+                a.Yaw += turn * t;
+                return a;
+            }
+            return poses[last];
+        }
+    }
+
     internal sealed class PoseLink : IDisposable
     {
         const int Protocol = 0x54445032;
@@ -32,6 +95,8 @@ namespace Tandem.MonoAdapter
         readonly byte[] build;
         readonly bool host;
         readonly int interval;
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly PoseBuffer poses;
         volatile bool stopped;
         TcpListener listener;
         TcpClient connection;
@@ -45,6 +110,7 @@ namespace Tandem.MonoAdapter
             this.build = build;
             this.host = host;
             interval = 1000 / hz;
+            poses = new PoseBuffer(interval);
         }
 
         public void Start()
@@ -63,7 +129,7 @@ namespace Tandem.MonoAdapter
                 movement = scene == SceneState.Same && observedMovement;
                 tx = sent;
                 rx = received;
-                return scene == SceneState.Same ? remote : default(Pose);
+                return scene == SceneState.Same ? poses.Sample(clock.Elapsed.TotalMilliseconds) : default(Pose);
             }
         }
 
@@ -123,7 +189,7 @@ namespace Tandem.MonoAdapter
                     catch (ObjectDisposedException) { }
                     finally
                     {
-                        lock (gate) { connected = false; remote = default(Pose); connection = null; }
+                        lock (gate) { connected = false; remote = default(Pose); poses.Clear(); connection = null; }
                     }
                     if (!stopped) Thread.Sleep(400);
                 }
@@ -151,6 +217,7 @@ namespace Tandem.MonoAdapter
             Pose baseline = default(Pose);
             while (!stopped)
             {
+                long iteration = clock.ElapsedMilliseconds;
                 Pose sample;
                 lock (gate) sample = local;
                 bool archaeology = sample.Avatar == AvatarKind.Archaeologist;
@@ -175,6 +242,7 @@ namespace Tandem.MonoAdapter
                 lock (gate)
                 {
                     remote = value;
+                    poses.Add(value, clock.Elapsed.TotalMilliseconds);
                     if (sent < int.MaxValue) sent++;
                     if (received < int.MaxValue) received++;
                     if (MatchScene(local, value) != SceneState.Same)
@@ -193,7 +261,8 @@ namespace Tandem.MonoAdapter
                         if (x * x + y * y + z * z >= 0.0625f) observedMovement = true;
                     }
                 }
-                Thread.Sleep(interval);
+                int remaining = interval - (int)(clock.ElapsedMilliseconds - iteration);
+                if (remaining > 0) Thread.Sleep(remaining);
             }
         }
 

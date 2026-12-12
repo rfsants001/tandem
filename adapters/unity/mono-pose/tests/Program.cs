@@ -6,6 +6,17 @@ using Tandem.MonoAdapter;
 
 if (args.Length != 2 || !int.TryParse(args[1], out int port))
     throw new ArgumentException("Expected role and test port");
+var timeline = new PoseBuffer(50);
+timeline.Add(new Pose { Available = true, Scene = 1, X = 0, Yaw = 350 }, 0);
+timeline.Add(new Pose { Available = true, Scene = 1, X = 3, Yaw = 10 }, 80);
+var interpolated = timeline.Sample(140);
+if (interpolated.X != 1.5f || interpolated.Yaw != 360f)
+    throw new InvalidOperationException("Irregularly spaced poses did not interpolate across the shortest turn");
+if (timeline.Sample(600).Available) throw new InvalidOperationException("Stale avatar was still visible");
+timeline.Add(new Pose { Available = true, Scene = 2, X = 20 }, 610);
+if (timeline.Sample(610).X != 20) throw new InvalidOperationException("Scene changes must start a fresh timeline");
+timeline.Clear();
+if (timeline.Sample(610).Available) throw new InvalidOperationException("Disconnected avatar was still visible");
 bool host = args[0].StartsWith("host", StringComparison.Ordinal);
 bool sceneTest = args[0].EndsWith("-scene", StringComparison.Ordinal);
 bool wrongBuild = args[0] == "wrong-build";
