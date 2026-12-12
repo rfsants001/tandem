@@ -441,8 +441,7 @@
   on('restore-save', async () => {
     const revision = gameRevision;
     const restored = await api.restoreSave(packageTarget());
-    if (restored && revision === gameRevision) at('install-status').textContent = restored === 'opened'
-      ? 'Pasta de backups aberta.' : 'Backup do progresso restaurado.';
+    if (restored && revision === gameRevision) at('install-status').textContent = 'Backup do progresso restaurado.';
   });
 
   const zeroTierMessages = {

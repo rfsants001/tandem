@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, mkdtemp, readdir, realpath, rename, rm } from 'node:fs/promises';
+import { basename, dirname, join, relative } from 'node:path';
+import { z } from 'zod';
 import { checkedSavePath, saveBytes, writeVerified } from './save-profile.js';
 
 export async function snapshotSaveTree(home: string, directory: string, destination: string) {
@@ -45,5 +46,78 @@ export async function snapshotSaveTree(home: string, directory: string, destinat
     return true;
   } finally {
     await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+const snapshotName = /^\d{4}-[0-9TZ.-]+-[a-f0-9-]{36}$/;
+const snapshotManifest = z.strictObject({
+  schema: z.literal(1),
+  files: z.array(z.strictObject({
+    path: z.string().min(1).max(512),
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+  })).min(1).max(4096),
+});
+
+export async function restoreSaveTree(home: string, directory: string, destination: string, manifest: string) {
+  const backupRoot = await realpath(destination);
+  const selected = await realpath(manifest);
+  const snapshot = dirname(selected);
+  if (basename(selected) !== 'manifest.json' || !snapshotName.test(relative(backupRoot, snapshot))
+    || !(await lstat(manifest)).isFile()) {
+    throw new Error('Selecione o manifesto de um backup criado pelo Tandem para este jogo.');
+  }
+  const raw = await saveBytes(selected);
+  if (raw.length > 4 * 1024 * 1024) throw new Error('Manifesto de backup maior que 4 MiB.');
+  const { files } = snapshotManifest.parse(JSON.parse(raw.toString('utf8')));
+  const current = await checkedSavePath(home, directory);
+  const parent = dirname(current);
+  await mkdir(parent, { recursive: true });
+  const staging = await mkdtemp(join(parent, '.tandem-restore-'));
+  const replacement = join(staging, 'replacement');
+  const previous = join(staging, 'previous');
+  const seen = new Set<string>();
+  let bytes = 0;
+  let moved = false;
+  try {
+    for (const entry of files) {
+      const parts = entry.path.split('/');
+      if (parts.length > 8 || parts.some((part) => !part || /[\\:*?"<>|\x00-\x1f]/.test(part)
+        || /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)
+        || part.toLowerCase() === 'steam_autocloud.vdf') || seen.has(entry.path.toLowerCase())) {
+        throw new Error('O manifesto contém um caminho de save inválido ou duplicado.');
+      }
+      seen.add(entry.path.toLowerCase());
+      const filename = parts.pop()!;
+      const source = await checkedSavePath(snapshot, ['files', ...parts].join('/'));
+      const contents = await saveBytes(join(source, filename));
+      bytes += contents.length;
+      if (bytes > 128 * 1024 * 1024 || createHash('sha256').update(contents).digest('hex') !== entry.digest) {
+        throw new Error('O conteúdo do backup diverge do manifesto.');
+      }
+      const target = join(replacement, ...parts);
+      await mkdir(target, { recursive: true });
+      await writeVerified(join(target, filename), contents);
+    }
+    await snapshotSaveTree(home, directory, destination);
+    try {
+      await rename(current, previous);
+      moved = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    try {
+      await rename(replacement, current);
+    } catch (error) {
+      if (moved) {
+        await rename(previous, current).catch(() => {
+          throw new Error('A troca do save falhou. O progresso anterior está em ' + previous + '.');
+        });
+        moved = false;
+      }
+      throw error;
+    }
+    moved = false;
+  } finally {
+    if (!moved) await rm(staging, { recursive: true, force: true });
   }
 }

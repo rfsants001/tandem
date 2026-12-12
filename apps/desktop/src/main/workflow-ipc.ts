@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
-import { snapshotSaveTree } from '../online/save-tree.js';
+import { restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
 import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
@@ -647,7 +647,22 @@ export function registerWorkflow(
 
   const saveBackups = (slug: string) => join(userData, 'save-backups', slug);
 
-  register('restoreSave', async (...args) => {
+  let saveOperation = false;
+  let postSessionSnapshot: Promise<void> | undefined;
+  function registerSaveOperation(channel: string, handler: (...args: unknown[]) => Promise<unknown>) {
+    register(channel, async (...args) => {
+      if (saveOperation) throw new Error('Aguarde a operação de save em andamento.');
+      saveOperation = true;
+      try {
+        await postSessionSnapshot;
+        return await handler(...args);
+      } finally {
+        saveOperation = false;
+      }
+    });
+  }
+
+  registerSaveOperation('restoreSave', async (...args) => {
     const [id] = z.tuple([LibraryIdSchema]).parse(args);
     const root = await selectedTarget(id);
     const { slug, version } = await installer.installedPackage(root);
@@ -656,8 +671,21 @@ export function registerWorkflow(
     if (saveTree) {
       const directory = saveBackups(saveTree.key);
       await mkdir(directory, { recursive: true });
-      if (await shell.openPath(directory)) throw new Error('Não foi possível abrir os backups do save.');
-      return 'opened' as const;
+      const picked = await dialog.showOpenDialog(window, {
+        title: 'Selecione o manifest.json de um backup do Tandem',
+        defaultPath: directory, properties: ['openFile'],
+        filters: [{ name: 'Manifesto do backup', extensions: ['json'] }],
+      });
+      if (picked.canceled || !picked.filePaths[0]) return false;
+      const answer = await dialog.showMessageBox(window, {
+        type: 'warning', buttons: ['Cancelar', 'Restaurar save'], cancelId: 0, defaultId: 0,
+        message: 'Restaurar o progresso salvo neste backup?',
+        detail: 'Feche o jogo antes de continuar. A restauração troca os slots deste jogo pelos do backup e guarda uma cópia do estado atual.',
+      });
+      if (answer.response !== 1 || active) return false;
+      await restoreSaveTree(home, saveTree.directory, directory, picked.filePaths[0]);
+      log.add('Backup do progresso restaurado para ' + saveTree.key + '.');
+      return true;
     }
     if (!saveDirectory || !progressFile) throw new Error('Este adaptador de movimento não gerencia saves.');
     const destination = saveBackups(slug);
@@ -678,7 +706,7 @@ export function registerWorkflow(
     return true;
   });
 
-  register('launchSession', async (...args) => {
+  registerSaveOperation('launchSession', async (...args) => {
     const [avatar, preferredMode] = z.tuple([avatarChoice.optional(), avatarMode.optional()]).parse(args);
     if (platform !== 'win32') throw new Error('A sessão do jogo é iniciada pelo Tandem para Windows.');
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
@@ -736,7 +764,7 @@ export function registerWorkflow(
         lastStatus = 'closed';
         log.add('Jogo encerrado. Sessão finalizada.');
         if (role === 'host' && saveTree && code === 0 && signal === null) {
-          void snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key)).then((saved) => {
+          postSessionSnapshot = snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key)).then((saved) => {
             if (saved) log.add('Backup verificado após a sessão de ' + saveTree.key + '.');
           }).catch(() => log.add('Falha ao copiar o save após a sessão de ' + saveTree.key + '.'));
         }
