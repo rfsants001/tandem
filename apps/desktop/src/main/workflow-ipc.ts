@@ -55,6 +55,7 @@ const sessionSchema = z.object({
   avatarSelection: z.boolean().default(false),
   avatarModeSelection: z.boolean().default(false),
   archaeologistAvatar: z.boolean().default(false),
+  kaykitAvatars: z.boolean().default(false),
 });
 const avatarChoice = z.enum(['scout', 'robot', 'orb', 'archaeologist']);
 const avatarMode = z.enum(['auto', 'forced']);
@@ -179,9 +180,10 @@ export function registerWorkflow(
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
-          avatarSelection: ['1.1.0', '1.2.0', '1.3.0'].includes(release),
-          avatarModeSelection: ['1.2.0', '1.3.0'].includes(release),
-          archaeologistAvatar: release === '1.3.0',
+          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0'].includes(release),
+          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0'].includes(release),
+          archaeologistAvatar: ['1.3.0', '1.4.0'].includes(release),
+          kaykitAvatars: release === '1.4.0',
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -229,7 +231,7 @@ export function registerWorkflow(
         await rename(pending, path);
       } finally { await rm(pending, { force: true }); }
     }
-    return { avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar,
+    return { avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars,
       choice: choice ?? await savedAvatar(id, session) };
   });
 
@@ -776,6 +778,7 @@ export function registerWorkflow(
     return { address, argument, participants: null, ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
       ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),
+      ...(session.kaykitAvatars ? { kaykitAvatars: true } : {}),
       ...(choice.gameId && session.avatarSelection ? { choice: await savedAvatar(choice.gameId, session) } : {}) };
   });
   register('copySessionAddress', (...args) => {

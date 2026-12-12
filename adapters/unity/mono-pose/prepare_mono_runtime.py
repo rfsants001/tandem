@@ -43,8 +43,11 @@ def prepare(archive, target):
             'version': BEPINEX_VERSION, 'archive': ARCHIVE_SHA256,
             'files': [{'path': path, 'sha256': value} for path, value in sorted(files.items())],
         }, indent=2) + '\n', encoding='utf-8')
-        for name in ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs']:
+        for name in ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs',
+                     'TandemPoseKayKit.cs', 'TandemPoseDinoBones.cs']:
             shutil.copyfile(Path(__file__).resolve().with_name(name), ready / name)
+        for asset in Path(__file__).resolve().with_name('kaykit').glob('*.bin'):
+            shutil.copyfile(asset, ready / asset.name)
         shared = Path(__file__).resolve().parents[2] / 'shared' / 'SessionHud.cs'
         shutil.copyfile(shared, ready / 'TandemSessionHud.cs')
         ready.rename(target)

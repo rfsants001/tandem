@@ -13,12 +13,12 @@ const references = ['mscorlib.dll', 'netstandard.dll', 'System.dll', 'System.Cor
   'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.PhysicsModule.dll'];
 const requiredReferences = ['mscorlib.dll', 'System.dll', 'System.Core.dll', 'UnityEngine.dll'];
 const unityModules = references.filter((name) => name.startsWith('UnityEngine.') && name.endsWith('Module.dll'));
-const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs', 'TandemSessionHud.cs'];
+const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs', 'TandemPoseKayKit.cs', 'TandemSessionHud.cs'];
 const worldAdapters: ReadonlyMap<string, { source: string; factory: string }> = new Map([
   ['7549c3d6b806b5e0ab4411b4ffaa6023d9f0aafe2fb700e115f27a6d027d1130',
     { source: 'TandemPoseDinoBones.cs', factory: 'DinoBonesWorld.Open(host, report)' }],
 ]);
-const avatarResources = ['TandemScout.bin', 'TandemArchaeologist.bin'];
+const avatarResources = ['scout.bin', 'robot.bin', 'orb.bin', 'archaeologist.bin'];
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const file = z.strictObject({ path: z.string().regex(/^[\w .'-]+(?:\/[\w .'-]+)*$/), sha256: digest });
@@ -178,7 +178,7 @@ export class MonoAuthoring {
         throw new Error('Não foi possível compilar o adaptador Mono.' + (details ? '\n' + details : ' Confira o SDK .NET 8.'));
       }
       const pkg: Package = {
-        schema: 'tandem.external-package/1', slug, release: { version: '1.3.0', sha256: pinned.archive },
+        schema: 'tandem.external-package/1', slug, release: { version: '1.4.0', sha256: pinned.archive },
         buildCandidate: { files: analysis.files },
         files: [...pinned.files, { path, sha256: sha(await readFile(output)) }].map((item) => ({ ...item, bucket: 'payload' })),
         hud: {

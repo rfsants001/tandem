@@ -35,13 +35,16 @@ extraResources:
     filter:
       - "bepinex-mono.json"
       - "bepinex-mono/**"
-      - "TandemPose*.cs"
       - "TandemSessionHud.cs"
       - "compiler/**"
-  - from: ../../adapters/unity/mono-pose/TandemScout.bin
-    to: mono-authoring/TandemScout.bin
-  - from: ../../adapters/unity/mono-pose/TandemArchaeologist.bin
-    to: mono-authoring/TandemArchaeologist.bin
+  - from: ../../adapters/unity/mono-pose
+    to: mono-authoring
+    filter:
+      - "TandemPose*.cs"
+  - from: ../../adapters/unity/mono-pose/kaykit
+    to: mono-authoring
+    filter:
+      - "*.bin"
 asar: true
 npmRebuild: false
 win:

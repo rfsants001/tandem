@@ -448,12 +448,12 @@
     const input = label.querySelector('input');
     const image = label.querySelector('img');
     return { label, input, image, still: image.getAttribute('src'),
-      clip: 'avatars/' + input.value + '-motion.webp', failed: false };
+      name: label.querySelector('span'), clip: 'avatars/' + input.value + '-motion.webp', failed: false };
   });
   function refreshAvatarMotion() {
     for (const card of avatarCards) {
       const { label, input, image, still, clip, failed } = card;
-      const preview = avatarDialog.open && !input.disabled && !reducedAvatarMotion.matches && !failed
+      const preview = avatarDialog.open && !image.hidden && !input.disabled && !reducedAvatarMotion.matches && !failed
         && (input.checked || input.matches(':focus-visible') || label.matches(':hover'));
       const source = preview ? clip : still;
       if (image.getAttribute('src') !== source) image.src = source;
@@ -601,7 +601,7 @@
       if (!result || revision !== sessionRevision) return;
       preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role,
         avatarSelection: result.avatarSelection === true, avatarModeSelection: result.avatarModeSelection === true,
-        archaeologistAvatar: result.archaeologistAvatar === true, choice: result.choice };
+        archaeologistAvatar: result.archaeologistAvatar === true, kaykitAvatars: result.kaykitAvatars === true, choice: result.choice };
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
@@ -688,6 +688,11 @@
     at('avatar-mode-field').hidden = !config.avatarModeSelection;
     const archaeology = at('archaeologist-option');
     archaeology.hidden = archaeology.querySelector('input').disabled = !config.archaeologistAvatar;
+    const newNames = ['Cavaleiro', 'Bárbaro', 'Ladino', 'Mago'];
+    for (const [index, card] of avatarCards.entries()) {
+      card.name.textContent = config.kaykitAvatars ? newNames[index] : card.name.dataset.legacy;
+      card.image.hidden = !config.kaykitAvatars;
+    }
     const radios = [...at('avatar-form').querySelectorAll('input[name="avatar"]')];
     const radio = radios.find((option) => option.value === config.choice?.avatar && !option.disabled) ?? radios[0];
     radio.checked = true;
