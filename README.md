@@ -6,22 +6,24 @@
 
 Tandem is an open-source Windows app for bringing online co-op to games that were originally single-player. The goal is to make as many games as possible playable by two or more people, even across different engines. Tandem identifies the installed build, matches it to a compatible multiplayer mod, and helps players review, install, launch, and troubleshoot it. Each game needs a mod that understands its gameplay and knows which state to synchronize.
 
-[Install](#install-on-windows) · [Play together](#play-the-can-em-all-pilot) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
+[Install](#install-on-windows) · [Test DinoBones](#test-dinobones-on-two-pcs) · [Can ’Em All pilot](#play-the-can-em-all-pilot) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
 
-**Project status.** Tandem 0.0.4 includes one experimental pilot, [Can ’Em All with CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3). The desktop app ran on Windows with a synthetic Steam library. Automated tests exercised installation, restoration, session status, and a shared-wallet simulation. Playing the real game across two Windows PCs and two networks is a pending compatibility test.
+**Project status.** Tandem 0.0.6 includes the experimental [Can ’Em All pilot with CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3) and a reusable authoring flow for supported Windows x64 Unity Mono builds. The Tandem Pose 1.3.0 adapter shares player position, facing direction, scene and avatar choice. The DinoBones recipe compiled against the real game build on Windows. A local two-process test verified movement, avatar selection and scene visibility. Visual validation in a DinoBones session on two Windows PCs is pending.
 
 ## What you can do
 
 - **Browse installed games.** Discover games from your local Steam library or add a folder manually. Inspect detected engines, game builds, and compatibility. Use cached Steam artwork or choose your own cover and banner.
 - **Review a multiplayer mod.** See the files the package will change, validate the game build and the package hashes, and restore files managed by Tandem. The restore process preserves files that changed after installation and reports them for review.
-- **Host or join by IP.** Use your LAN on the same network or use Tailscale or ZeroTier across networks. The **Play together** screen checks the selected route and reports participants once the mod confirms the session.
-- **Configure the app.** Choose a theme, VPN, and AI provider in searchable settings. Tandem detects Ollama when it finds a local model and selects a VPN on first run when exactly one supported provider is available.
+- **Host or join by IP.** Open **Play together** from the selected game in the Library. Use your LAN on the same network or use Tailscale or ZeroTier across networks. Tandem checks the route and reports participants once the mod confirms the session.
+- **Configure the app.** Choose a theme, VPN, and AI provider. Tandem detects Ollama when it finds a local model and selects a VPN on first run when exactly one supported provider is available.
+- **Create an experimental multiplayer mod.** Analyze the installed Unity Mono x64 build, start from the default recipe or ask a local Ollama model to suggest supported options, then compile and review the resulting package. Games with detected anti-cheat are blocked in this flow.
+- **Customize avatars and HUD.** With Tandem Pose 1.3.0, choose the astronaut (*Explorador*), Robot, Orb or Archaeologist. Each player chooses their own avatar and display mode. The HUD position, palette, size and language are configured independently during package review.
 - **Build a mod variant.** With Ollama configured, describe a supported rule change and review the generated configuration before applying it. The pilot can change options such as the respawn delay and ready policy. The Codex and Claude settings verify API credentials or subscription logins through their official CLIs. Variant generation currently uses Ollama.
 - **Troubleshoot a session.** Inspect runtime startup and recent Tandem events. The export summarizes diagnostics and removes sensitive values.
 
 ## Screenshots
 
-These screenshots show Tandem 0.0.4 running in Electron with fictional games, synthetic artwork, and a simulated Tailscale interface. The interface shown is in Brazilian Portuguese.
+These screenshots show an earlier Tandem 0.0.4 build in Electron with fictional games, synthetic artwork, and a simulated Tailscale interface. The interface shown is in Brazilian Portuguese.
 
 ### Library
 
@@ -51,9 +53,26 @@ Choose a role and select the LAN, ZeroTier, or Tailscale interface in the list. 
 
 ## Install on Windows
 
-Tandem targets Windows x64. Run the **Tandem Setup 0.0.4.exe** test installer if you received one, then open **Tandem** from the Start menu. Check [GitHub Releases](https://github.com/rfsants001/tandem/releases) for published installers. You can [build the same installer from source](#build-from-source) while public downloads are unavailable.
+Tandem targets Windows x64. For the DinoBones avatar test, run **Tandem Setup 0.0.6 - Arqueologo.exe** on both PCs, then open **Tandem** from the Start menu. Check [GitHub Releases](https://github.com/rfsants001/tandem/releases) for published installers.
 
 For the Can ’Em All pilot, each player needs a legitimate copy of the game, a build that matches the pinned fingerprints, and the same Tandem and mod versions. If the PCs are on different networks, set up Tailscale or ZeroTier on both. Ollama and cloud AI accounts are optional for installation and play.
+
+## Test DinoBones on two PCs
+
+### Compile and install the same recipe
+
+1. Update Tandem on both PCs and make sure the installed DinoBones builds match. Close the game. If an older package is installed, select **Restore files** (`Restaurar arquivos`) from the game in the Library.
+2. On PC 1, select DinoBones in **Library** (`Biblioteca`) and open **Create multiplayer mod** (`Criar mod multiplayer`). Select **Analyze build** (`Analisar build`) and **Use starter recipe** (`Usar receita inicial`).
+3. Select **Compile and review package** (`Compilar e revisar pacote`). Review the files and **HUD on this PC** (`HUD neste PC`) settings, then select **Apply package** (`Aplicar pacote`). Use **Copy recipe** (`Copiar receita`) to share the recipe with PC 2.
+4. On PC 2, analyze its installed build, paste the same recipe, and compile, review and apply it. Each PC can use its own HUD settings. The starter recipe works without an AI account.
+
+### Connect and check both avatar modes
+
+1. In **Play together** (`Jogar junto`) under DinoBones in the Library, the host prepares a connection and shares the address. The guest enters that address and prepares the connection. Use LAN on a shared network or a supported VPN across networks. Tandem Pose uses TCP port `27887` on the selected private network.
+2. Select **Open game** (`Abrir jogo`). In the avatar dialog, select **Force selected avatar** (`Forçar o avatar escolhido`) and choose **Arqueólogo** on one PC and **Explorador** on the other. Open the game on both PCs, enter the same scene and check that each player sees the other PC's selection.
+3. To test **Automatic** (`Automático`), reopen the session with that mode selected. The adapter tries to reuse the game's player visual and uses the selected avatar when a reusable model is unavailable. The remote avatar should disappear when the players enter different scenes and return when they share a scene again.
+
+This test covers player presence and movement. Progression, inventory, and other game mechanics require synchronization specific to the game. Use **View game diagnostics** (`Ver diagnóstico do jogo`) in the Library when reporting an issue. Include the game build, adapter version, connection type and avatar mode.
 
 ## Play the Can ’Em All pilot
 
@@ -106,11 +125,11 @@ python3 tools/prepare_external_package.py \
 pnpm pack:win
 ```
 
-Open `apps/desktop/release/Tandem Setup 0.0.4.exe` on Windows. The build also creates an unpacked app in `apps/desktop/release/win-unpacked/`.
+Open `apps/desktop/release/Tandem Setup 0.0.6.exe` on Windows. The build also creates an unpacked app in `apps/desktop/release/win-unpacked/`. The commands above stage the Can ’Em All catalog package. An installer that can compile Unity Mono mods also needs the Tandem adapter sources, pinned BepInEx runtime and its integrity manifest staged in `local/mono-authoring/`, plus the bundled compiler or an installed .NET 8 x64 SDK on the test PC.
 
 ## Compatibility and contributions
 
-Tandem discovers more games than it can currently make playable. The supported interactions and number of players depend on the mod and the exact game build. The current pilot uses its mod's Direct TCP transport. Wider engine coverage, authoring new adapters, and validation with larger groups are ongoing work.
+Tandem discovers more games than it can currently make playable. The supported interactions and number of players depend on the mod and the exact game build. Can ’Em All and Tandem Pose use Direct TCP on a LAN or supported VPN. Wider engine coverage, authoring new adapters, and validation with larger groups are ongoing work.
 
 Game-specific profiles, build fingerprints, and adaptations belong in [`games/`](games/). Shared contracts and engine detection live in [`packages/`](packages/). The Electron app lives in [`apps/desktop/`](apps/desktop/). Use synthetic fixtures for automated tests and keep game binaries, game assets, saves, and credentials out of patches and issue attachments.
 
@@ -119,3 +138,5 @@ When filing an issue, include the steps to reproduce, expected behavior, build i
 ## License
 
 Tandem is licensed under the [MIT License](LICENSE). The pilot uses [CanEmAll-Coop](https://github.com/erencivril/CanEmAll-Coop) and its pinned BepInEx distribution. Third-party packages retain their respective licenses and notices. Engine detection draws on [Co-op Anything](https://github.com/cranebeaker/coop-anything). See [Third-party notices](THIRD_PARTY_NOTICES.md).
+
+Tandem Pose bundles two Mint models under CC0 1.0. Both are stored locally for offline use. [Orange Spacesuit Astronaut](https://mint.gg/free-3d-models/orange-spacesuit-astronaut) · [Archaeologist Character](https://mint.gg/free-3d-models/archaeologist-character)
