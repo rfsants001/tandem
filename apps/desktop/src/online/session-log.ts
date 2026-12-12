@@ -10,12 +10,13 @@ export const Observation = z.strictObject({
   transport: z.string().min(1),
   maxPlayers: z.number().int().min(2).max(32),
   startupTimeoutSeconds: z.number().int().min(15).max(600).default(300),
+  checksMovement: z.boolean().default(false),
 });
 type Observation = z.infer<typeof Observation>;
 export type NetworkSample = { backlog: number; stalls: number; sendFailures: number; rttMs?: number; framePeakMs?: number };
 export type SessionStatus =
   | { state: 'idle' | 'waiting' | 'startup-timeout' | 'stale' | 'route-lost' | 'closed' | 'left' }
-  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample };
+  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample; movementObserved?: boolean };
 
 function networkSample(suffix: string): NetworkSample | undefined {
   const sections = suffix.split(' | ');
@@ -121,10 +122,12 @@ export async function observeSession(root: string, logPath: string, config: Obse
                 }));
                 const validRoster = players.length === count && new Set(players.map(({ slot }) => slot)).size === count
                   && players.every(({ name, slot }) => name && slot < config.maxPlayers);
-                const network = networkSample(line.slice(parsed.index + parsed[0].length));
+                const suffix = line.slice(parsed.index + parsed[0].length);
+                const network = networkSample(suffix);
+                const proof = config.checksMovement ? { movementObserved: /^ \| proof: movementRx=1\s*$/.test(suffix) } : {};
                 last = {
                   observedAt: Math.min(now, info.mtimeMs),
-                  status: { state: count > 1 ? 'connected' : 'hosting', count, players: validRoster ? players : [], ...(network ? { network } : {}) },
+                  status: { state: count > 1 ? 'connected' : 'hosting', count, players: validRoster ? players : [], ...proof, ...(network ? { network } : {}) },
                 };
               }
             }

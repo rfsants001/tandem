@@ -157,7 +157,8 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const gameId = 'steam-1000';
   const secondId = 'steam-1001';
   const directories = new Map([[gameId, game],[secondId, secondGame]]);
-  registerWorkflow({ webContents } as unknown as BrowserWindow, (id) => directories.get(id), 'win32');
+  const scan = vi.fn(async () => {});
+  registerWorkflow({ webContents } as unknown as BrowserWindow, (id) => directories.get(id), 'win32', scan);
   const invoke = (name: string, ...args: unknown[]) =>
     harness.handlers.get('tandem:workflow.' + name)!({ sender: webContents, senderFrame: frame }, ...args);
   expect(await invoke('packageStatus', gameId)).toBeNull();
@@ -165,6 +166,11 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const otherHud = { corner: 'TopLeft', palette: 'Mono', size: 'Compact', language: 'English' };
   await expect(invoke('configureHud', gameId, otherHud)).rejects.toThrow('suporte a HUD');
   expect(await invoke('configureHud', secondId, otherHud)).toMatchObject({ hud: otherHud });
+  scan.mockRejectedValueOnce(new Error('Pacote bloqueado pelo antivírus.'));
+  await expect(invoke('apply')).rejects.toThrow('bloqueado pelo antivírus');
+  expect(await invoke('packageStatus', secondId)).toBeNull();
+  expect(await invoke('plan', secondId)).toMatchObject({ slug: 'second-game' });
+  await invoke('configureHud', secondId, otherHud);
   expect(await invoke('apply')).toBe(true);
   expect(await readFile(join(secondGame, configPath), 'utf8')).toContain('Palette = Mono');
   await writeFile(join(secondGame, configPath), '[Interface]\nCorner = TopLeft\nPalette = Mono\n# rewritten by runtime\n');

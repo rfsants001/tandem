@@ -13,6 +13,8 @@ import { compileRecipe, recipeSchema, suggestedSettings } from '../authoring/rec
 import { LibraryIdSchema } from '../shared/library.js';
 import { GameBuildMismatch, Installer, type InstallPlan, type Package } from '../installer/transaction.js';
 import { catalogPins, readPackage, selectPackage } from '../installer/package-catalog.js';
+import { scanModPayload } from '../installer/scan.js';
+import { analyzeMono, defaultMonoOptions, MonoAuthoring, MonoRecipe } from '../authoring/mono.js';
 import { compileHud, HudOptions, readHudOptions } from '../installer/hud-config.js';
 import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
@@ -47,6 +49,7 @@ const sessionSchema = z.object({
   defaultPort: z.number().int().min(1).max(65535),
   hostFlag: z.string().regex(/^--[a-z][a-z0-9-]+$/),
   joinFlag: z.string().regex(/^--[a-z][a-z0-9-]+$/),
+  bindAddress: z.boolean().default(false),
 });
 const request = z.strictObject({
   role: z.enum(['host', 'client']),
@@ -61,6 +64,7 @@ export function registerWorkflow(
   window: BrowserWindow,
   getGameDirectory: (id: string) => string | undefined,
   platform = process.platform,
+  scanPayload = scanModPayload,
 ) {
   const userData = app.getPath('userData');
   const home = app.getPath('home');
@@ -70,6 +74,8 @@ export function registerWorkflow(
   const packages = app.isPackaged ? [
     join(process.resourcesPath, 'packages'), join(process.resourcesPath, 'pilot-package'),
   ] : [join(app.getAppPath(), '../../local/packages')];
+  const authoring = new MonoAuthoring(join(userData, 'generated-mods'), app.isPackaged
+    ? join(process.resourcesPath, 'mono-authoring') : join(app.getAppPath(), '../../local/mono-authoring'));
   const installer = new Installer(join(userData, 'install-journals'));
   const log = new DiagnosticLog();
   const findRoutes = createRouteFinder();
@@ -149,6 +155,17 @@ export function registerWorkflow(
   }
 
   async function sessionMetadata(slug: string, version?: string) {
+    const generated = await authoring.find(slug);
+    if (generated) {
+      return {
+        session: sessionSchema.parse({
+          transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
+          hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
+        }),
+        buildCandidate: generated.pkg.buildCandidate,
+        acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
+      };
+    }
     const descriptor = await metadata(slug, 'external-package.json', version);
     return z.object({ session: sessionSchema, buildCandidate: z.object({
       files: z.array(z.object({ path: z.string(), sha256: z.string() })).min(1),
@@ -198,6 +215,34 @@ export function registerWorkflow(
     prepared = { draft, pkg, plan, ...(generated ? { generated } : {}) };
     return { ...plan, ...(options ? { hud: options } : {}) };
   }
+
+  register('analyzeNewMod', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const analysis = await analyzeMono(await selectedTarget(id));
+    const models = await localModels().catch(() => []);
+    return {
+      executable: analysis.executable, engine: analysis.engine, build: analysis.build, models,
+      recipe: { schema: 'tandem.mono-pose/1', build: analysis.build, options: defaultMonoOptions },
+    };
+  });
+  register('generateNewMod', async (...args) => {
+    const [id, model] = z.tuple([LibraryIdSchema, z.string().min(1).max(160)]).parse(args);
+    return authoring.propose(await analyzeMono(await selectedTarget(id)), model);
+  });
+  register('copyModRecipe', (...args) => {
+    const [recipe] = z.tuple([MonoRecipe]).parse(args);
+    clipboard.writeText(JSON.stringify(recipe, null, 2));
+  });
+  register('compileNewMod', async (...args) => {
+    const [gameId, raw] = z.tuple([LibraryIdSchema, z.string().max(4096)]).parse(args);
+    const result = z.safeParse(MonoRecipe, await Promise.resolve().then(() => JSON.parse(raw)).catch(() => null));
+    if (!result.success) throw new Error('A receita não está no formato de marcador Unity Mono do Tandem.');
+    const target = await selectedTarget(gameId);
+    if (await installer.status(target)) throw new Error('Restaure o pacote anterior antes de instalar outro.');
+    const { pkg, payload } = await authoring.build(target, result.data);
+    log.add('Adaptador de movimento compilado. O teste de partida ainda é necessário.');
+    return prepareReview({ target, pkg, payload, gameId });
+  });
 
   register('detectAi', async (...args) => {
     z.tuple([]).parse(args);
@@ -329,6 +374,7 @@ export function registerWorkflow(
     prepared = undefined;
     if ((gameId ? await selectedTarget(gameId) : await testCopy(target)) !== target) throw new Error('O destino mudou depois da revisão.');
     if (nextLaunch?.root === target) nextLaunch = undefined;
+    if (platform === 'win32') await scanPayload(payload);
     await installer.apply(target, payload, pkg, plan, generated);
     log.add('Pacote aplicado no destino revisado.');
     return true;
@@ -384,6 +430,16 @@ export function registerWorkflow(
     (await findRoutes()).available.some((route) => route.mode === mode && route.address === address);
 
   async function lifecycle(slug: string, version?: string) {
+    const generated = await authoring.find(slug);
+    if (generated) return {
+      executable: generated.executable, saveDirectory: undefined, progressFile: undefined, guestPreservesSave: true,
+      observation: Observation.parse({
+        flag: '--tandem-state=2', linePrefix: '[Info   :Tandem Pose] [STATE] ',
+        statePattern: '\\[STATE\\] role=(?<role>\\w+) transport=(?<transport>\\w+) players=(?<count>\\d+) peers=(?<roster>.{0,512}?) sent=\\d+ recv=\\d+',
+        roles: { host: 'Host', client: 'Client', offline: 'Offline' }, transport: 'Direct', maxPlayers: 2,
+        startupTimeoutSeconds: 120, checksMovement: true,
+      }),
+    };
     return z.strictObject({
       saveDirectory: RelativePathSchema, progressFile: ProgressFile,
       guestPreservesSave: z.boolean().default(false), executable: RelativePathSchema, observation: Observation,
@@ -399,6 +455,7 @@ export function registerWorkflow(
     const { slug, version } = await installer.installedPackage(root);
     if (active) throw new Error('Encerre a sessão antes de restaurar um save.');
     const { saveDirectory, progressFile } = await lifecycle(slug, version);
+    if (!saveDirectory || !progressFile) throw new Error('Este adaptador de movimento não gerencia saves.');
     const destination = saveBackups(slug);
     await mkdir(destination, { recursive: true });
     const picked = await dialog.showOpenDialog(window, {
@@ -434,7 +491,7 @@ export function registerWorkflow(
     const program = await realpath(join(root, executable));
     const location = relative(root, program);
     if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) throw new Error('Executável fora da pasta do jogo.');
-    if ((role === 'host' || !guestPreservesSave) && await hasGameSave(home, saveDirectory, progressFile)) {
+    if (saveDirectory && progressFile && (role === 'host' || !guestPreservesSave) && await hasGameSave(home, saveDirectory, progressFile)) {
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Fazer backup e abrir'], cancelId: 0, defaultId: 0,
         message: 'Abrir a sessão com o progresso atual do jogo?',
@@ -463,7 +520,7 @@ export function registerWorkflow(
         active = undefined;
         lastStatus = 'closed';
         log.add('Jogo encerrado. Sessão finalizada.');
-        if (role === 'host' && code === 0 && signal === null) {
+        if (role === 'host' && saveDirectory && progressFile && code === 0 && signal === null) {
           queue = queue.then(async () => {
             if (await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug))) {
               log.add('Cópia do progresso atual verificada após a sessão de ' + slug + '.');
@@ -525,7 +582,8 @@ export function registerWorkflow(
       throw new Error('A porta do convite não corresponde à porta deste mod.');
     }
     const address = (choice.role === 'host' ? route.address : choice.remote) + ':' + session.defaultPort;
-    const argument = choice.role === 'host' ? session.hostFlag + '=' + session.defaultPort : session.joinFlag + '=' + address;
+    const argument = choice.role === 'host' ? session.hostFlag + '=' + (session.bindAddress ? address : session.defaultPort)
+      : session.joinFlag + '=' + address;
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
     nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role, endpoint: address };
     return { address, argument, participants: null };

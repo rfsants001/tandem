@@ -29,6 +29,14 @@ extraResources:
       - "*/*/manifest.json"
       - "*/*/payload/**"
       - "*/*/notices/**"
+  - from: ../../local/mono-authoring
+    to: mono-authoring
+    filter:
+      - "bepinex-mono.json"
+      - "bepinex-mono/**"
+      - "TandemPose*.cs"
+      - "TandemSessionHud.cs"
+      - "compiler/**"
 asar: true
 npmRebuild: false
 win:
