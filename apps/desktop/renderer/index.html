@@ -280,6 +280,23 @@
       <div><button class="button accent" type="submit">Fechar</button></div>
     </form>
   </dialog>
+  <dialog class="avatar-dialog" id="avatar-dialog" aria-labelledby="avatar-title" aria-describedby="avatar-explanation">
+    <form id="avatar-form" class="stack">
+      <h2 id="avatar-title">Escolher avatar</h2>
+      <p id="avatar-explanation">O mod usa o visual do jogo quando consegue reaproveitá-lo. Escolha como você aparece para o outro jogador nos demais casos.</p>
+      <fieldset class="avatar-options">
+        <legend class="sr-only">Avatar padrão</legend>
+        <label class="avatar-option"><input type="radio" name="avatar" value="scout" checked><span class="avatar-icon avatar-scout" aria-hidden="true"></span><span>Explorador</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="robot"><span class="avatar-icon avatar-robot" aria-hidden="true"></span><span>Robô</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="orb"><span class="avatar-icon avatar-orb" aria-hidden="true"></span><span>Orbe</span></label>
+      </fieldset>
+      <p id="avatar-status" role="status"></p>
+      <div class="workflow-controls">
+        <button type="button" class="button" id="cancel-avatar">Cancelar</button>
+        <button type="submit" class="button accent" id="confirm-avatar">Abrir jogo</button>
+      </div>
+    </form>
+  </dialog>
   <script src="workflow.js"></script>
   <script src="renderer.js"></script>
 </body>

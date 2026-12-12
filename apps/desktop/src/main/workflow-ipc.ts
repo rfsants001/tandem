@@ -50,7 +50,9 @@ const sessionSchema = z.object({
   hostFlag: z.string().regex(/^--[a-z][a-z0-9-]+$/),
   joinFlag: z.string().regex(/^--[a-z][a-z0-9-]+$/),
   bindAddress: z.boolean().default(false),
+  avatarSelection: z.boolean().default(false),
 });
+const avatarChoice = z.enum(['scout', 'robot', 'orb']);
 const request = z.strictObject({
   role: z.enum(['host', 'client']),
   mode: Mode.optional(),
@@ -81,7 +83,7 @@ export function registerWorkflow(
   const findRoutes = createRouteFinder();
   type Draft = { target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer> };
   let prepared: { draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
-  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string } | undefined;
+  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; avatarSelection: boolean } | undefined;
   let active: {
     child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string;
     observe: Awaited<ReturnType<typeof observeSession>>;
@@ -161,6 +163,7 @@ export function registerWorkflow(
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
+          avatarSelection: generated.pkg.release.version === '1.1.0',
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -475,11 +478,11 @@ export function registerWorkflow(
   });
 
   register('launchSession', async (...args) => {
-    z.tuple([]).parse(args);
+    const [avatar] = z.tuple([avatarChoice.optional()]).parse(args);
     if (platform !== 'win32') throw new Error('A sessão do jogo é iniciada pelo Tandem para Windows.');
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
     if (active) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
-    const { root, slug, argument, mode, address, role, endpoint } = nextLaunch;
+    const { root, slug, argument, mode, address, role, endpoint, avatarSelection } = nextLaunch;
     const installation = await installer.installedPackage(root);
     const { executable, saveDirectory, progressFile, guestPreservesSave, observation } = await lifecycle(slug, installation.version);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
@@ -504,7 +507,9 @@ export function registerWorkflow(
       log.add('Backup verificado antes da sessão de ' + slug + '.');
     }
     const observe = await observeSession(root, acceptance.logPath, observation, role);
-    const child = spawn(program, [argument, observation.flag], { cwd: root, shell: false, detached: true, stdio: 'ignore' });
+    const launchArgs = [argument, observation.flag];
+    if (avatarSelection) launchArgs.push('--tandem-avatar=' + (avatar ?? 'scout'));
+    const child = spawn(program, launchArgs, { cwd: root, shell: false, detached: true, stdio: 'ignore' });
     await new Promise<void>((resolve, reject) => {
       child.once('error', () => reject(new Error('Não foi possível abrir o jogo.')));
       child.once('spawn', resolve);
@@ -585,8 +590,9 @@ export function registerWorkflow(
     const argument = choice.role === 'host' ? session.hostFlag + '=' + (session.bindAddress ? address : session.defaultPort)
       : session.joinFlag + '=' + address;
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
-    nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role, endpoint: address };
-    return { address, argument, participants: null };
+    nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
+      endpoint: address, avatarSelection: session.avatarSelection };
+    return { address, argument, participants: null, ...(session.avatarSelection ? { avatarSelection: true } : {}) };
   });
   register('copySessionAddress', (...args) => {
     z.tuple([]).parse(args);

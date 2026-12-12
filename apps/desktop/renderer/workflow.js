@@ -376,6 +376,7 @@
     preparedSession = undefined;
     at('session-result').hidden = true;
     at('session-status').textContent = '';
+    if (at('avatar-dialog').open) at('avatar-dialog').close();
   }
 
   document.addEventListener('tandem:game-selected', ({ detail }) => {
@@ -494,7 +495,8 @@
         gameId: target.id,
       });
       if (!result || revision !== sessionRevision) return;
-      preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role };
+      preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role,
+        avatarSelection: result.avatarSelection === true };
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
@@ -528,9 +530,11 @@
     };
     at('runtime-session-status').textContent = messages[status.state];
     at('movement-proof').hidden = status.movementObserved === undefined;
-    if (status.movementObserved !== undefined) at('movement-proof').textContent = status.movementObserved
-      ? 'Movimento do outro jogador recebido neste PC.'
-      : 'Teste o marcador: peça ao outro jogador para se mover.';
+    if (status.movementObserved !== undefined) at('movement-proof').textContent = status.scene === 'different'
+      ? 'Jogadores em cenas diferentes. O avatar remoto está oculto.'
+      : status.scene === 'unknown' ? 'Aguardando o jogo identificar a cena dos dois jogadores.'
+        : status.movementObserved ? 'Movimento do outro jogador recebido neste PC.'
+          : 'Peça ao outro jogador para se mover.';
     const network = status.network;
     at('session-network').hidden = !network;
     if (network) at('session-network').textContent = 'Fila de rede: ' + network.backlog
@@ -557,10 +561,10 @@
     finally { checkingSession = false; }
   }, 2500);
 
-  on('launch-session', async () => {
+  async function launchPreparedSession(avatar) {
     const context = preparedSession;
     if (!context) return;
-    if (!await api.launchSession()) return;
+    if (!await api.launchSession(avatar)) return;
     sessionContext = context;
     invalidateSessionPlan();
     at('screen-play').hidden = false;
@@ -570,7 +574,25 @@
     at('session-feedback').textContent = '';
     await showSession();
     at('active-session-title').focus();
+  }
+  on('launch-session', async () => {
+    if (preparedSession?.avatarSelection) {
+      at('avatar-status').textContent = '';
+      at('avatar-dialog').showModal();
+      at('avatar-form').querySelector('input:checked').focus();
+    } else await launchPreparedSession();
   }, 'session-status');
+  at('cancel-avatar').addEventListener('click', () => at('avatar-dialog').close());
+  at('avatar-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const confirm = at('confirm-avatar');
+    if (confirm.disabled || !preparedSession?.avatarSelection) return;
+    const avatar = new FormData(event.currentTarget).get('avatar');
+    confirm.disabled = true;
+    try { await launchPreparedSession(avatar); }
+    catch (error) { at('avatar-status').textContent = displayError(error); }
+    finally { confirm.disabled = false; }
+  });
   on('leave-session', async () => {
     if (await api.leaveSession()) at('runtime-session-status').textContent = 'Aguardando o jogo fechar.';
   }, 'runtime-session-status');

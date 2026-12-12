@@ -16,7 +16,7 @@ type Observation = z.infer<typeof Observation>;
 export type NetworkSample = { backlog: number; stalls: number; sendFailures: number; rttMs?: number; framePeakMs?: number };
 export type SessionStatus =
   | { state: 'idle' | 'waiting' | 'startup-timeout' | 'stale' | 'route-lost' | 'closed' | 'left' }
-  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample; movementObserved?: boolean };
+  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample; movementObserved?: boolean; scene?: 'same' | 'different' | 'unknown' };
 
 function networkSample(suffix: string): NetworkSample | undefined {
   const sections = suffix.split(' | ');
@@ -124,7 +124,11 @@ export async function observeSession(root: string, logPath: string, config: Obse
                   && players.every(({ name, slot }) => name && slot < config.maxPlayers);
                 const suffix = line.slice(parsed.index + parsed[0].length);
                 const network = networkSample(suffix);
-                const proof = config.checksMovement ? { movementObserved: /^ \| proof: movementRx=1\s*$/.test(suffix) } : {};
+                const observation = config.checksMovement ? suffix.match(/^ \| proof: movementRx=([01])(?: scene=(same|different|unknown))?\s*$/) : null;
+                const scene = observation?.[2] as 'same' | 'different' | 'unknown' | undefined;
+                const proof = config.checksMovement
+                  ? { movementObserved: observation?.[1] === '1' && (scene === undefined || scene === 'same'), ...(scene ? { scene } : {}) }
+                  : {};
                 last = {
                   observedAt: Math.min(now, info.mtimeMs),
                   status: { state: count > 1 ? 'connected' : 'hosting', count, players: validRoster ? players : [], ...proof, ...(network ? { network } : {}) },

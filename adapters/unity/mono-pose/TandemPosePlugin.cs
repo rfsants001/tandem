@@ -4,14 +4,24 @@ using BepInEx;
 using BepInEx.Configuration;
 using Tandem.Hud;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace Tandem.MonoAdapter
 {
-    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.0.0")]
+    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.1.0")]
     public sealed class TandemPose : BaseUnityPlugin
     {
         PoseLink link;
-        Pose remote;
+        readonly PoseAvatar avatar = new PoseAvatar();
+        Transform player;
+        bool reusable;
+        bool playerTagAvailable = true;
+        AvatarKind fallback;
+        SceneState sceneMatch;
+        Scene activeScene;
+        bool sceneKnown;
+        ulong sceneId;
+        float nextModelSearch;
         bool host;
         bool online;
         float nextLog;
@@ -22,7 +32,13 @@ namespace Tandem.MonoAdapter
 
         void Awake()
         {
-            foreach (var argument in Environment.GetCommandLineArgs())
+            var args = Environment.GetCommandLineArgs();
+            foreach (var argument in args)
+            {
+                if (argument == "--tandem-avatar=robot") fallback = AvatarKind.Robot;
+                if (argument == "--tandem-avatar=orb") fallback = AvatarKind.Orb;
+            }
+            foreach (var argument in args)
             {
                 const string hostFlag = "--tandem-pose-host=";
                 const string joinFlag = "--tandem-pose-join=";
@@ -47,50 +63,77 @@ namespace Tandem.MonoAdapter
         void Update()
         {
             if (link == null) return;
-            Camera camera = Camera.main;
-            if (camera != null)
+            var scene = SceneManager.GetActiveScene();
+            if (!sceneKnown || !scene.Equals(activeScene))
             {
-                Transform point = camera.transform;
-                if (Recipe.PlayerTag)
+                activeScene = scene;
+                sceneKnown = true;
+                sceneId = SceneId(scene);
+                player = null;
+                reusable = false;
+                nextModelSearch = 0;
+                avatar.Dispose();
+            }
+            var camera = Camera.main;
+            if (Time.realtimeSinceStartup >= nextModelSearch)
+            {
+                nextModelSearch = Time.realtimeSinceStartup + 1f;
+                if (player == null && playerTagAvailable)
                 {
                     try
                     {
-                        GameObject player = GameObject.FindWithTag("Player");
-                        if (player != null) point = player.transform;
+                        var found = GameObject.FindWithTag("Player");
+                        if (found != null) player = found.transform;
                     }
-                    catch (UnityException) { }
+                    catch (UnityException) { playerTagAvailable = false; }
                 }
-                Vector3 p = point.position;
-                link.Publish(new Pose { Available = Pose.Valid(p.x) && Pose.Valid(p.y) && Pose.Valid(p.z), X = p.x, Y = p.y, Z = p.z });
+                if (player == null && camera != null)
+                {
+                    var controller = camera.GetComponentInParent<CharacterController>();
+                    if (controller != null) player = controller.transform;
+                }
+                reusable = player != null && PoseAvatar.CanReuse(player);
             }
-            else link.Publish(default(Pose));
+            var modelAvailable = player != null && reusable;
+            var actor = player != null && (Recipe.PlayerTag || modelAvailable) ? player : null;
+            var local = default(Pose);
+            if (sceneId != 0 && (actor != null || camera != null))
+            {
+                var point = actor != null ? actor : camera.transform;
+                var p = point.position - (actor != null ? Vector3.zero : Vector3.up * 1.55f);
+                float yaw = point.eulerAngles.y;
+                if (Pose.Valid(p.x) && Pose.Valid(p.y) && Pose.Valid(p.z) && Pose.Valid(yaw))
+                    local = new Pose { Available = true, X = p.x, Y = p.y, Z = p.z, Yaw = yaw, Scene = sceneId,
+                        Avatar = fallback, UsesGameModel = modelAvailable };
+            }
+            link.Publish(local);
             bool movement;
             int sent, received;
-            remote = link.Read(out online, out movement, out sent, out received);
+            var remote = link.Read(out online, out movement, out sceneMatch, out sent, out received);
+            avatar.Show(remote, modelAvailable ? player : null);
             if (Time.realtimeSinceStartup < nextLog) return;
             nextLog = Time.realtimeSinceStartup + 2f;
             Logger.LogInfo("[STATE] role=" + (host ? "Host" : "Client") + " transport=Direct players=" + (online ? "2" : "1")
                 + " peers=" + (online ? "Anfitriao#0,Convidado#1" : host ? "Anfitriao#0" : "")
-                + " sent=" + sent + " recv=" + received + " | proof: movementRx=" + (movement ? "1" : "0"));
+                + " sent=" + sent + " recv=" + received + " | proof: movementRx=" + (movement ? "1" : "0")
+                + " scene=" + (sceneMatch == SceneState.Same ? "same" : sceneMatch == SceneState.Different ? "different" : "unknown"));
+        }
+
+        static ulong SceneId(Scene scene)
+        {
+            if (!scene.IsValid() || !scene.isLoaded) return 0;
+            var path = scene.path;
+            if (string.IsNullOrEmpty(path) && scene.buildIndex >= 0) path = scene.buildIndex + ":" + scene.name;
+            if (string.IsNullOrEmpty(path)) return 0;
+            ulong key = 14695981039346656037UL;
+            foreach (char character in path) key = unchecked((key ^ character) * 1099511628211UL);
+            return key == 0 ? 1UL : key;
         }
 
         void OnGUI()
         {
             if (link == null || Event.current.type != EventType.Repaint) return;
             DrawStatus();
-            if (!remote.Available) return;
-            var camera = Camera.main;
-            if (camera == null) return;
-            var point = camera.WorldToScreenPoint(new Vector3(remote.X, remote.Y + 0.18f, remote.Z));
-            if (point.z <= 0 || point.x < 54 || point.x > Screen.width - 54 || point.y < 18 || point.y > Screen.height - 18) return;
-            var color = GUI.contentColor;
-            try
-            {
-                GUI.contentColor = Recipe.Amber ? new Color(1f, .82f, .42f) : new Color(.46f, 1f, .87f);
-                GUI.Box(new Rect(point.x - 52, Screen.height - point.y - 11, 104, 22),
-                    language.Value == HudLanguage.English ? "Other player" : "Outra pessoa");
-            }
-            finally { GUI.contentColor = color; }
         }
 
         void DrawStatus()
@@ -118,13 +161,16 @@ namespace Tandem.MonoAdapter
                 GUI.contentColor = Rgb(status.Tone == HudTone.Waiting ? colors.Waiting : colors.Connected);
                 GUI.Label(new Rect(bounds.X + 10, bounds.Y + 4, bounds.Width - 20, 22), status.Title);
                 GUI.contentColor = Color.white;
-                GUI.Label(new Rect(bounds.X + 10, bounds.Y + 24, bounds.Width - 20, 22), status.Detail);
+                string detail = sceneMatch == SceneState.Different
+                    ? (language.Value == HudLanguage.English ? "Player in another scene" : "Jogador em outra cena")
+                    : status.Detail;
+                GUI.Label(new Rect(bounds.X + 10, bounds.Y + 24, bounds.Width - 20, 22), detail);
             }
             finally { GUI.matrix = savedMatrix; GUI.contentColor = savedColor; GUI.backgroundColor = savedBackground; }
         }
 
         static Color Rgb(uint value) => new Color(((value >> 16) & 255) / 255f, ((value >> 8) & 255) / 255f, (value & 255) / 255f);
 
-        void OnDestroy() { if (link != null) link.Dispose(); }
+        void OnDestroy() { if (link != null) link.Dispose(); avatar.Dispose(); }
     }
 }

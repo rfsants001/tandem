@@ -81,3 +81,16 @@ it('expires startup waiting and reads available network counters without inventi
   await appendFile(log, online.trimEnd() + counters + ' rttMs=41 | flow: state=Running | Debug: frameMs avg=16,3 max=79\n');
   expect(await observe()).toMatchObject({ state: 'connected', network: { rttMs: 41, framePeakMs: 79 } });
 });
+
+it('suppresses movement proof when scenes differ and supports earlier movement probes', async () => {
+  const log = join(root, logPath);
+  const observe = await observeSession(root, logPath, { ...config, checksMovement: true }, 'host');
+  const report = (proof: string) => online.trimEnd() + ' | proof: ' + proof + '\n';
+  await writeFile(log, report('movementRx=1 scene=different'));
+  expect(await observe()).toMatchObject({ state: 'connected', movementObserved: false, scene: 'different' });
+  await appendFile(log, report('movementRx=1 scene=same'));
+  expect(await observe()).toMatchObject({ movementObserved: true, scene: 'same' });
+  await appendFile(log, report('movementRx=1'));
+  expect(await observe()).toMatchObject({ movementObserved: true });
+  expect(await observe()).not.toHaveProperty('scene');
+});

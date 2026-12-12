@@ -6,10 +6,17 @@ using System.Threading;
 
 namespace Tandem.MonoAdapter
 {
+    internal enum AvatarKind : byte { Scout, Robot, Orb }
+    internal enum SceneState { Unknown, Same, Different }
+
     internal struct Pose
     {
         public bool Available;
         public float X, Y, Z;
+        public float Yaw;
+        public ulong Scene;
+        public AvatarKind Avatar;
+        public bool UsesGameModel;
 
         public static bool Valid(float value)
         {
@@ -19,7 +26,7 @@ namespace Tandem.MonoAdapter
 
     internal sealed class PoseLink : IDisposable
     {
-        const int Protocol = 0x54445031;
+        const int Protocol = 0x54445032;
         readonly object gate = new object();
         readonly IPEndPoint endpoint;
         readonly byte[] build;
@@ -47,16 +54,23 @@ namespace Tandem.MonoAdapter
 
         public void Publish(Pose value) { lock (gate) local = value; }
 
-        public Pose Read(out bool online, out bool movement, out int tx, out int rx)
+        public Pose Read(out bool online, out bool movement, out SceneState scene, out int tx, out int rx)
         {
             lock (gate)
             {
                 online = connected;
-                movement = observedMovement;
+                scene = MatchScene(local, remote);
+                movement = scene == SceneState.Same && observedMovement;
                 tx = sent;
                 rx = received;
-                return remote;
+                return scene == SceneState.Same ? remote : default(Pose);
             }
+        }
+
+        static SceneState MatchScene(Pose a, Pose b)
+        {
+            if (!a.Available || !b.Available || a.Scene == 0 || b.Scene == 0) return SceneState.Unknown;
+            return a.Scene == b.Scene ? SceneState.Same : SceneState.Different;
         }
 
         public static bool PrivateAddress(IPAddress address)
@@ -141,17 +155,35 @@ namespace Tandem.MonoAdapter
                 lock (gate) sample = local;
                 output.Write(sample.Available);
                 output.Write(sample.X); output.Write(sample.Y); output.Write(sample.Z);
+                output.Write(sample.Yaw);
+                output.Write(sample.Scene);
+                output.Write((byte)sample.Avatar);
+                output.Write(sample.UsesGameModel);
                 output.Flush();
-                var value = new Pose { Available = input.ReadBoolean(), X = input.ReadSingle(), Y = input.ReadSingle(), Z = input.ReadSingle() };
-                if (!Pose.Valid(value.X) || !Pose.Valid(value.Y) || !Pose.Valid(value.Z)) return;
+                var value = new Pose {
+                    Available = input.ReadBoolean(), X = input.ReadSingle(), Y = input.ReadSingle(), Z = input.ReadSingle(),
+                    Yaw = input.ReadSingle(), Scene = input.ReadUInt64(), Avatar = (AvatarKind)input.ReadByte(),
+                    UsesGameModel = input.ReadBoolean(),
+                };
+                if (!Pose.Valid(value.X) || !Pose.Valid(value.Y) || !Pose.Valid(value.Z) || !Pose.Valid(value.Yaw)
+                    || value.Avatar > AvatarKind.Orb) return;
                 lock (gate)
                 {
                     remote = value;
                     if (sent < int.MaxValue) sent++;
                     if (received < int.MaxValue) received++;
-                    if (value.Available)
+                    if (MatchScene(local, value) != SceneState.Same)
                     {
-                        if (!baseline.Available) baseline = value;
+                        baseline = default(Pose);
+                        observedMovement = false;
+                    }
+                    else
+                    {
+                        if (!baseline.Available || baseline.Scene != value.Scene)
+                        {
+                            baseline = value;
+                            observedMovement = false;
+                        }
                         var x = baseline.X - value.X; var y = baseline.Y - value.Y; var z = baseline.Z - value.Z;
                         if (x * x + y * y + z * z >= 0.0625f) observedMovement = true;
                     }

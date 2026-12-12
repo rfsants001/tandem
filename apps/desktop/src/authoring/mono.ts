@@ -10,8 +10,8 @@ import { trustedManifest, type Package } from '../installer/transaction.js';
 
 const exec = promisify(execFile);
 const references = ['mscorlib.dll', 'netstandard.dll', 'System.dll', 'System.Core.dll', 'UnityEngine.dll',
-  'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll'];
-const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemSessionHud.cs'];
+  'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.PhysicsModule.dll'];
+const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs', 'TandemSessionHud.cs'];
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const file = z.strictObject({ path: z.string().regex(/^[\w .'-]+(?:\/[\w .'-]+)*$/), sha256: digest });
@@ -63,7 +63,8 @@ export async function analyzeMono(directory: string) {
   const paths = [executable, 'UnityPlayer.dll', ...[...references, 'Assembly-CSharp.dll']
     .map((name) => managed + '/' + name)];
   const files = await Promise.all(paths.map(async (path) => ({ path, sha256: sha(await readFile(await safeFile(root, path))) })));
-  return { root, executable, managed, files, build: sha(JSON.stringify(files)), engine: detected.engine.name };
+  const identityFiles = files.filter(({ path }) => path !== managed + '/UnityEngine.PhysicsModule.dll');
+  return { root, executable, managed, files, build: sha(JSON.stringify(identityFiles)), engine: detected.engine.name };
 }
 
 async function compiler(root: string) {
@@ -139,7 +140,7 @@ export class MonoAuthoring {
         throw new Error('Não foi possível compilar o adaptador Mono.' + (details ? '\n' + details : ' Confira o SDK .NET 8.'));
       }
       const pkg: Package = {
-        schema: 'tandem.external-package/1', slug, release: { version: '1.0.0', sha256: pinned.archive },
+        schema: 'tandem.external-package/1', slug, release: { version: '1.1.0', sha256: pinned.archive },
         buildCandidate: { files: analysis.files },
         files: [...pinned.files, { path, sha256: sha(await readFile(output)) }].map((item) => ({ ...item, bucket: 'payload' })),
         hud: {
