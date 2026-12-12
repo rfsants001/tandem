@@ -68,7 +68,30 @@
             <button type="button" class="button" id="restore-package" hidden>Restaurar arquivos</button>
             <button type="button" class="button" id="restore-save" hidden>Restaurar backup do save</button>
             <button type="button" class="button" id="game-diagnostic" hidden>Ver diagnóstico do jogo</button>
+            <button type="button" class="button accent" id="create-mod" aria-controls="mod-authoring" aria-expanded="false" hidden>Criar mod multiplayer</button>
           </div>
+          <section class="workflow-panel" id="mod-authoring" aria-labelledby="mod-authoring-title" hidden>
+            <h3 id="mod-authoring-title" tabindex="-1">Criar mod multiplayer</h3>
+            <p>Experimento Unity Mono x64 para dois jogadores. O primeiro teste mostra um marcador na posição do outro jogador.</p>
+            <div class="workflow-controls"><button type="button" class="button" id="analyze-build">Analisar build</button></div>
+            <p id="authoring-build" hidden></p>
+            <div class="stack authoring-steps" id="authoring-steps" hidden>
+              <label for="authoring-model">Modelo do Ollama</label>
+              <select id="authoring-model"><option value="">Nenhum modelo local encontrado</option></select>
+              <div class="workflow-controls">
+                <button type="button" class="button" id="generate-mod-plan" disabled>Gerar receita com IA</button>
+                <button type="button" class="button" id="use-mod-template">Usar receita inicial</button>
+              </div>
+              <label for="mod-recipe">Receita do marcador</label>
+              <textarea id="mod-recipe" rows="7" maxlength="4096" spellcheck="false" aria-describedby="recipe-help"></textarea>
+              <p id="recipe-help">Cole a mesma receita no PC 2 após analisar o jogo. Os dois builds precisam ser iguais.</p>
+              <div class="workflow-controls">
+                <button type="button" class="button accent" id="compile-mod" disabled>Compilar e revisar pacote</button>
+                <button type="button" class="button" id="copy-mod-recipe" disabled>Copiar receita</button>
+              </div>
+            </div>
+            <p id="authoring-status" role="status"></p>
+          </section>
           <section class="workflow-panel" id="review-package" aria-labelledby="review-title" hidden>
             <h3 id="review-title" tabindex="-1"></h3>
             <fieldset id="hud-options" hidden>
@@ -158,6 +181,7 @@
     <section id="active-session" class="workflow-panel" aria-label="Sessão atual" hidden>
       <h3 id="active-session-title" tabindex="-1">Sessão atual</h3>
       <p id="runtime-session-status" role="status"></p>
+      <p id="movement-proof" role="status" hidden></p>
       <p id="session-network" hidden></p>
       <ul id="session-players" aria-label="Participantes" hidden></ul>
       <dl class="facts" id="active-session-facts"><div><dt>Interface de rede</dt><dd id="active-route"></dd></div><div><dt>Endereço</dt><dd id="active-address"></dd></div></dl>

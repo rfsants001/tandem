@@ -11,6 +11,7 @@
   let packagePhase;
   let packageRequest = 0;
   let reviewRevision;
+  let authoringAnalysis;
   let sessionContext;
   let activeState = 'idle';
 
@@ -118,6 +119,72 @@
     at('hud-status').textContent = '';
   }
 
+  function setRecipe(recipe) {
+    at('mod-recipe').value = recipe ? JSON.stringify(recipe, null, 2) : '';
+    const blank = !at('mod-recipe').value.trim();
+    at('compile-mod').disabled = blank;
+    at('copy-mod-recipe').disabled = blank;
+  }
+  function resetAuthoring() {
+    authoringAnalysis = undefined;
+    at('create-mod').setAttribute('aria-expanded', 'false');
+    for (const id of ['mod-authoring', 'authoring-build', 'authoring-steps']) at(id).hidden = true;
+    at('authoring-status').textContent = '';
+    setRecipe(null);
+  }
+  at('create-mod').addEventListener('click', () => {
+    const panel = at('mod-authoring');
+    panel.hidden = !panel.hidden;
+    at('create-mod').setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden) at('mod-authoring-title').focus();
+  });
+  on('analyze-build', async () => {
+    const revision = gameRevision;
+    at('authoring-steps').hidden = true;
+    at('authoring-status').textContent = 'Identificando o build e verificando os modelos locais…';
+    const result = await api.analyzeNewMod(packageTarget());
+    if (revision !== gameRevision) return;
+    authoringAnalysis = result;
+    at('authoring-build').textContent = result.engine + ' · ' + result.executable + ' · build ' + result.build.slice(0, 12);
+    at('authoring-model').replaceChildren(...(result.models.length
+      ? result.models.map((model) => new Option(model)) : [new Option('Nenhum modelo local encontrado', '')]));
+    at('generate-mod-plan').disabled = result.models.length === 0;
+    at('authoring-build').hidden = at('authoring-steps').hidden = false;
+    at('authoring-status').textContent = result.models.length ? 'Você pode gerar ou colar uma receita para este build.'
+      : 'Ollama indisponível. Você pode usar a receita inicial ou colar a do outro PC.';
+  }, 'authoring-status');
+  on('generate-mod-plan', async () => {
+    const revision = gameRevision;
+    at('authoring-status').textContent = 'Gerando parâmetros para o marcador…';
+    const recipe = await api.generateNewMod(packageTarget(), at('authoring-model').value);
+    if (revision !== gameRevision) return;
+    setRecipe(recipe);
+    at('authoring-status').textContent = 'Receita da IA pronta. Confira os parâmetros antes de compilar.';
+  }, 'authoring-status');
+  on('use-mod-template', () => {
+    if (!authoringAnalysis) return;
+    setRecipe(authoringAnalysis.recipe);
+    at('authoring-status').textContent = 'Receita inicial carregada para este build.';
+  }, 'authoring-status');
+  at('mod-recipe').addEventListener('input', () => {
+    const blank = !at('mod-recipe').value.trim();
+    at('compile-mod').disabled = blank;
+    at('copy-mod-recipe').disabled = blank;
+  });
+  on('copy-mod-recipe', async () => {
+    await api.copyModRecipe(JSON.parse(at('mod-recipe').value));
+    at('authoring-status').textContent = 'Receita copiada. Use-a no segundo PC.';
+  }, 'authoring-status');
+  on('compile-mod', async () => {
+    const revision = gameRevision;
+    clearReview();
+    at('authoring-status').textContent = 'Compilando o adaptador local…';
+    const plan = await api.compileNewMod(packageTarget(), at('mod-recipe').value.trim());
+    if (revision !== gameRevision) return;
+    showInstallPlan(plan);
+    at('authoring-status').textContent = 'Pacote experimental compilado. Revise, instale e teste o marcador em dois PCs.';
+  }, 'authoring-status');
+
   async function refreshPackageState() {
     const entry = game;
     const request = ++packageRequest;
@@ -130,6 +197,7 @@
     at('open-session').hidden = true;
     at('game-diagnostic').hidden = !entry;
     at('variant-tools').hidden = true;
+    at('create-mod').hidden = true;
     at('package-state').textContent = entry && entry.status !== 'unavailable' ? 'Consultando instalação…' : '';
     if (!entry || entry.status === 'unavailable') return;
     try {
@@ -143,6 +211,8 @@
       at('open-session').hidden = phase !== 'installed';
       at('restore-save').hidden = phase !== 'installed';
       at('variant-tools').hidden = !supported || phase !== null;
+      at('create-mod').hidden = phase !== null;
+      if (phase !== null) resetAuthoring();
       at('package-state').textContent = phase === 'installed' ? 'Instalação gerenciada pelo Tandem.'
         : phase ? 'Instalação incompleta. Restaure os arquivos para continuar.'
           : supported ? 'Revise o pacote antes de instalar o mod.' : '';
@@ -252,7 +322,11 @@
   on('apply-package', async () => {
     if (reviewRevision !== gameRevision) return;
     const revision = gameRevision;
-    if (!await api.apply()) return;
+    at('install-status').textContent = 'Confirme a instalação. O pacote será verificado pelo antivírus antes de copiar arquivos.';
+    if (!await api.apply()) {
+      if (revision === gameRevision) at('install-status').textContent = 'Instalação cancelada.';
+      return;
+    }
     if (revision !== gameRevision) return;
     clearReview();
     at('install-status').textContent = 'Pacote aplicado.';
@@ -310,6 +384,7 @@
     if (changed) {
       gameRevision++;
       clearReview();
+      resetAuthoring();
       invalidateSessionPlan();
       at('install-status').textContent = '';
       at('draft-status').textContent = '';
@@ -452,6 +527,10 @@
       connected: 'Sessão confirmada. ' + status.count + ' participantes.',
     };
     at('runtime-session-status').textContent = messages[status.state];
+    at('movement-proof').hidden = status.movementObserved === undefined;
+    if (status.movementObserved !== undefined) at('movement-proof').textContent = status.movementObserved
+      ? 'Movimento do outro jogador recebido neste PC.'
+      : 'Teste o marcador: peça ao outro jogador para se mover.';
     const network = status.network;
     at('session-network').hidden = !network;
     if (network) at('session-network').textContent = 'Fila de rede: ' + network.backlog

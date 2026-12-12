@@ -222,6 +222,10 @@ dd { margin: 3px 0 0; overflow-wrap: anywhere; font-weight: 650; }
 #feedback:empty, #art-feedback:empty, #install-status:empty, #package-state:empty, #session-feedback:empty, #session-status:empty, #route-status:empty, #appearance-status:empty { display: none; }
 #install-status, #draft-status, #session-status, #diagnostic-text, #draft-result { white-space: pre-wrap; overflow-wrap: anywhere; }
 #review-files { margin-block: 0; max-height: 180px; overflow: auto; overflow-wrap: anywhere; }
+.authoring-steps { width: 100%; min-width: 0; }
+#mod-recipe { width: 100%; resize: vertical; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; }
+#authoring-status:empty { display: none; }
+#authoring-build { overflow-wrap: anywhere; }
 #hud-options { width: 100%; min-width: 0; display: grid; gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
 #hud-options legend { padding-inline: 5px; color: var(--accent); font-weight: 700; }
 .hud-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); gap: 10px; }
