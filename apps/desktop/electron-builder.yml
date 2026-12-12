@@ -37,6 +37,8 @@ extraResources:
       - "TandemPose*.cs"
       - "TandemSessionHud.cs"
       - "compiler/**"
+  - from: ../../adapters/unity/mono-pose/TandemScout.bin
+    to: mono-authoring/TandemScout.bin
 asar: true
 npmRebuild: false
 win:

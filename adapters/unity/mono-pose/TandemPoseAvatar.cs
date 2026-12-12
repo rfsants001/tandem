@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEngine;
 
 namespace Tandem.MonoAdapter
@@ -12,6 +13,7 @@ namespace Tandem.MonoAdapter
         AvatarKind current;
         bool usingGameModel;
         Material fallbackMaterial;
+        Texture2D scoutTexture;
         readonly List<Mesh> snapshots = new List<Mesh>();
 
         public static bool CanReuse(Transform player)
@@ -124,11 +126,65 @@ namespace Tandem.MonoAdapter
         {
             var shader = Shader.Find("Universal Render Pipeline/Lit");
             if (shader == null || !shader.isSupported) shader = Shader.Find("Standard");
+            if (shader == null || !shader.isSupported) shader = Shader.Find("Unlit/Texture");
             if (shader == null || !shader.isSupported) shader = Shader.Find("Unlit/Color");
             if (shader != null && shader.isSupported) fallbackMaterial = new Material(shader);
             if (kind == AvatarKind.Orb) BuildOrb(root);
             else if (kind == AvatarKind.Robot) BuildRobot(root);
-            else BuildScout(root);
+            else if (!BuildTexturedScout(root)) BuildScout(root);
+        }
+
+        // Orange Spacesuit Astronaut by Mint, CC0 1.0, converted to Unity coordinates and RGB.
+        // https://mint.gg/free-3d-models/orange-spacesuit-astronaut
+        bool BuildTexturedScout(Transform root)
+        {
+            if (fallbackMaterial == null) return false;
+            string textureProperty = fallbackMaterial.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex";
+            if (!fallbackMaterial.HasProperty(textureProperty)) return false;
+            const int vertexCount = 14718;
+            const int indexCount = 57834;
+            const int textureSize = 512;
+            const int textureBytes = textureSize * textureSize * 3;
+            using (var resource = typeof(PoseAvatar).Assembly.GetManifestResourceStream("TandemScout.bin"))
+            {
+                if (resource == null || resource.Length != vertexCount * 32 + indexCount * 2 + textureBytes)
+                    return false;
+                using (var reader = new BinaryReader(resource))
+                {
+                    var vertices = ReadVectors(reader, vertexCount);
+                    var normals = ReadVectors(reader, vertexCount);
+                    var uv = new Vector2[vertexCount];
+                    var triangles = new int[indexCount];
+                    for (int i = 0; i < uv.Length; i++)
+                        uv[i] = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+                    for (int i = 0; i < triangles.Length; i++)
+                        triangles[i] = reader.ReadUInt16();
+
+                    var mesh = new Mesh();
+                    snapshots.Add(mesh);
+                    mesh.vertices = vertices;
+                    mesh.normals = normals;
+                    mesh.uv = uv;
+                    mesh.triangles = triangles;
+                    scoutTexture = new Texture2D(textureSize, textureSize, TextureFormat.RGB24, false);
+                    scoutTexture.LoadRawTextureData(reader.ReadBytes(textureBytes));
+                    scoutTexture.Apply(false, true);
+                    fallbackMaterial.SetTexture(textureProperty, scoutTexture);
+                    var body = new GameObject("Tandem Explorer");
+                    body.transform.SetParent(root, false);
+                    body.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    body.AddComponent<MeshRenderer>().sharedMaterial = fallbackMaterial;
+                }
+            }
+            return true;
+        }
+
+        static Vector3[] ReadVectors(BinaryReader reader, int count)
+        {
+            var vectors = new Vector3[count];
+            for (int i = 0; i < count; i++)
+                vectors[i] = new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            return vectors;
         }
 
         enum Form { Rounded, Sphere, Capsule, Ring }
@@ -312,6 +368,8 @@ namespace Tandem.MonoAdapter
             ReleaseSnapshots();
             if (fallbackMaterial != null) UnityEngine.Object.Destroy(fallbackMaterial);
             fallbackMaterial = null;
+            if (scoutTexture != null) UnityEngine.Object.Destroy(scoutTexture);
+            scoutTexture = null;
         }
     }
 }
