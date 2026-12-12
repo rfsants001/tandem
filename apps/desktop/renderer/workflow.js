@@ -442,6 +442,37 @@
   let sessionRevision = 0;
   let preparedSession;
   let avatarSettingsGame;
+  const reducedAvatarMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const avatarDialog = at('avatar-dialog');
+  const avatarCards = [...avatarDialog.querySelectorAll('.avatar-option')].map((label) => {
+    const input = label.querySelector('input');
+    const image = label.querySelector('img');
+    return { label, input, image, still: image.getAttribute('src'),
+      clip: 'avatars/' + input.value + '-motion.webp', failed: false };
+  });
+  function refreshAvatarMotion() {
+    for (const card of avatarCards) {
+      const { label, input, image, still, clip, failed } = card;
+      const preview = avatarDialog.open && !input.disabled && !reducedAvatarMotion.matches && !failed
+        && (input.checked || input.matches(':focus-visible') || label.matches(':hover'));
+      const source = preview ? clip : still;
+      if (image.getAttribute('src') !== source) image.src = source;
+    }
+  }
+  for (const card of avatarCards) {
+    card.label.addEventListener('mouseenter', refreshAvatarMotion);
+    card.label.addEventListener('mouseleave', refreshAvatarMotion);
+    card.image.addEventListener('error', () => {
+      if (card.image.getAttribute('src') === card.clip) {
+        card.failed = true;
+        refreshAvatarMotion();
+      }
+    });
+  }
+  for (const event of ['change', 'focusin', 'focusout', 'close']) {
+    avatarDialog.addEventListener(event, () => requestAnimationFrame(refreshAvatarMotion));
+  }
+  reducedAvatarMotion.addEventListener('change', refreshAvatarMotion);
 
   function invalidateSessionPlan() {
     sessionRevision++;
@@ -667,6 +698,7 @@
         : 'Escolha o avatar de reserva para quando o visual do jogo não estiver disponível.';
     at('avatar-dialog').showModal();
     (config.avatarModeSelection ? at('avatar-mode') : radio).focus();
+    refreshAvatarMotion();
   }
   on('change-game-avatar', async () => {
     const id = packageTarget();
