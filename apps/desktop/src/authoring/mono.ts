@@ -17,6 +17,7 @@ const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAva
 const worldAdapters = [{
   source: 'TandemPoseDinoBones.cs',
   factory: 'DinoBonesWorld.Open(host, report)',
+  save: { key: 'dinobones', directory: 'AppData/LocalLow/Indie Souls Studio/DinoBones/Saves' },
   files: [
     { name: 'DinoMuseum.dll', sha256: '8a3959acf4ea44f934b8d095471158539108350b5a75f4c2b81f14c85d617f6e' },
     { name: 'IndieSouls.Runtime.dll', sha256: 'a3188ea4830d1ffc37606bf14030bb38b0b1642de2e01ecba0c7672f0e045d76' },
@@ -47,7 +48,7 @@ type Recipe = z.infer<typeof MonoRecipe>;
 const pinSchema = z.strictObject({ manifest: digest, recipe: MonoRecipe, executable: z.string().regex(/^[\w .'-]+\.exe$/i) });
 const runtimePin = z.strictObject({ version: z.string(), archive: digest, files: z.array(file).min(5).max(128) });
 
-async function safeFile(root: string, name: string) {
+export async function safeFile(root: string, name: string) {
   const proposed = join(root, name);
   const canonical = await realpath(proposed);
   const within = relative(root, canonical);
@@ -222,6 +223,9 @@ export class MonoAuthoring {
     if (!record) return undefined;
     const pin = pinSchema.parse(JSON.parse(record));
     const pkg = trustedManifest(await readFile(join(root, 'manifest.json')), { [slug]: pin.manifest });
-    return { pkg, payload: join(root, 'payload'), executable: pin.executable, recipe: pin.recipe };
+    const save = worldAdapters.find((adapter) => adapter.files.every(({ name, sha256 }) =>
+      pkg.buildCandidate.files.some((file) => file.path === pin.executable.slice(0, -4) + '_Data/Managed/' + name
+        && file.sha256 === sha256)))?.save;
+    return { pkg, payload: join(root, 'payload'), executable: pin.executable, recipe: pin.recipe, save };
   }
 }

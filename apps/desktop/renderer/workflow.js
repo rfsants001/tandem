@@ -151,7 +151,7 @@
     ++modelRequest;
     authoringAnalysis = undefined;
     at('create-mod').setAttribute('aria-expanded', 'false');
-    for (const id of ['mod-authoring', 'authoring-build', 'authoring-steps']) at(id).hidden = true;
+    for (const id of ['mod-authoring', 'authoring-build', 'authoring-steps', 'review-analyzed-package']) at(id).hidden = true;
     at('authoring-status').textContent = '';
     setRecipe(null);
   }
@@ -187,12 +187,25 @@
   });
   on('analyze-build', async () => {
     const revision = gameRevision;
-    at('authoring-steps').hidden = true;
+    authoringAnalysis = undefined;
+    ++modelRequest;
+    at('authoring-steps').hidden = at('review-analyzed-package').hidden = at('authoring-build').hidden = true;
     at('authoring-status').textContent = 'Identificando o build…';
     const result = await api.analyzeNewMod(packageTarget());
     if (revision !== gameRevision) return;
-    authoringAnalysis = result;
     at('authoring-build').textContent = result.engine + ' · ' + result.executable + ' · build ' + result.build.slice(0, 12);
+    at('authoring-build').hidden = false;
+    if (result.runtime === 'bepinex-il2cpp') {
+      const status = {
+        matched: 'Encontramos um pacote do catálogo para este build.',
+        'build-mismatch': 'O catálogo tem um pacote para este jogo, mas os arquivos deste build são diferentes.',
+        unavailable: 'Este build ainda precisa de um adaptador IL2CPP aprovado.',
+      };
+      at('review-analyzed-package').hidden = result.packageStatus !== 'matched';
+      at('authoring-status').textContent = status[result.packageStatus];
+      return;
+    }
+    authoringAnalysis = result;
     const provider = at('authoring-provider');
     if (Array.from(provider.options).some(({ value }) => value === saved?.ai)) provider.value = saved.ai;
     at('authoring-build').hidden = at('authoring-steps').hidden = false;
@@ -201,6 +214,7 @@
       : 'Este build permite testar presença e avatares. Interação de mundo e save compartilhado exigem um adaptador validado.';
     await loadRecipeModels();
   }, 'authoring-status');
+  on('review-analyzed-package', () => reviewPackage(false), 'authoring-status');
   on('generate-mod-plan', async () => {
     const revision = gameRevision;
     at('authoring-status').textContent = 'Gerando parâmetros para o marcador…';
@@ -427,7 +441,8 @@
   on('restore-save', async () => {
     const revision = gameRevision;
     const restored = await api.restoreSave(packageTarget());
-    if (restored && revision === gameRevision) at('install-status').textContent = 'Backup do progresso restaurado.';
+    if (restored && revision === gameRevision) at('install-status').textContent = restored === 'opened'
+      ? 'Pasta de backups aberta.' : 'Backup do progresso restaurado.';
   });
 
   const zeroTierMessages = {

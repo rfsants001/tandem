@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
+import { snapshotSaveTree } from '../online/save-tree.js';
 import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
@@ -15,6 +16,7 @@ import { GameBuildMismatch, Installer, type InstallPlan, type Package } from '..
 import { catalogPins, readPackage, selectPackage } from '../installer/package-catalog.js';
 import { scanModPayload } from '../installer/scan.js';
 import { analyzeMono, defaultMonoOptions, MonoAuthoring, MonoRecipe, SharedMonoMod } from '../authoring/mono.js';
+import { analyzeIl2Cpp } from '../authoring/il2cpp.js';
 import { ChatGPTPlan } from '../authoring/chatgpt-plan.js';
 import { lookupGame, LookupTerm, searchGames, StoreAppId } from '../library/game-lookup.js';
 import { compileHud, HudOptions, readHudOptions } from '../installer/hud-config.js';
@@ -278,7 +280,20 @@ export function registerWorkflow(
 
   register('analyzeNewMod', async (...args) => {
     const [id] = z.tuple([LibraryIdSchema]).parse(args);
-    const analysis = await analyzeMono(await selectedTarget(id));
+    const target = await selectedTarget(id);
+    const detection = await detectEngine(target);
+    if (detection.signals.anticheat.length) throw new Error('Anticheat detectado. A criação de mod está bloqueada para este jogo.');
+    if (detection.suggestedRuntime === 'bepinex-il2cpp') {
+      const analysis = await analyzeIl2Cpp(target);
+      try {
+        const pkg = await selectPackage(target, installer, catalog, packages);
+        return { ...analysis, engine: detection.engine.name, packageStatus: pkg ? 'matched' : 'unavailable' };
+      } catch (error) {
+        if (!(error instanceof GameBuildMismatch)) throw error;
+        return { ...analysis, engine: detection.engine.name, packageStatus: 'build-mismatch' };
+      }
+    }
+    const analysis = await analyzeMono(target);
     const models = await localModels().catch(() => []);
     return {
       executable: analysis.executable, engine: analysis.engine, build: analysis.build, models,
@@ -611,10 +626,11 @@ export function registerWorkflow(
   const routeExists = async (mode: Mode, address: string) =>
     (await findRoutes()).available.some((route) => route.mode === mode && route.address === address);
 
-  async function lifecycle(slug: string, version?: string) {
+  async function lifecycle(slug: string, version?: string): Promise<{ executable: string; saveDirectory?: string; progressFile?: string; guestPreservesSave: boolean; observation: z.infer<typeof Observation>; saveTree?: { key: string; directory: string } }> {
     const generated = await authoring.find(slug);
     if (generated) return {
-      executable: generated.executable, saveDirectory: undefined, progressFile: undefined, guestPreservesSave: true,
+      executable: generated.executable, guestPreservesSave: Boolean(generated.save),
+      ...(generated.save ? { saveTree: generated.save } : {}),
       observation: Observation.parse({
         flag: '--tandem-state=2', linePrefix: '[Info   :Tandem Pose] [STATE] ',
         statePattern: '\\[STATE\\] role=(?<role>\\w+) transport=(?<transport>\\w+) players=(?<count>\\d+) peers=(?<roster>.{0,512}?) sent=\\d+ recv=\\d+',
@@ -636,7 +652,13 @@ export function registerWorkflow(
     const root = await selectedTarget(id);
     const { slug, version } = await installer.installedPackage(root);
     if (active) throw new Error('Encerre a sessão antes de restaurar um save.');
-    const { saveDirectory, progressFile } = await lifecycle(slug, version);
+    const { saveDirectory, progressFile, saveTree } = await lifecycle(slug, version);
+    if (saveTree) {
+      const directory = saveBackups(saveTree.key);
+      await mkdir(directory, { recursive: true });
+      if (await shell.openPath(directory)) throw new Error('Não foi possível abrir os backups do save.');
+      return 'opened' as const;
+    }
     if (!saveDirectory || !progressFile) throw new Error('Este adaptador de movimento não gerencia saves.');
     const destination = saveBackups(slug);
     await mkdir(destination, { recursive: true });
@@ -666,7 +688,7 @@ export function registerWorkflow(
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
     }
     const installation = await installer.installedPackage(root);
-    const { executable, saveDirectory, progressFile, guestPreservesSave, observation } = await lifecycle(slug, installation.version);
+    const { executable, saveDirectory, progressFile, guestPreservesSave, observation, saveTree } = await lifecycle(slug, installation.version);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
     if (installation.slug !== slug) throw new Error('O pacote instalado mudou.');
     const { buildCandidate, acceptance } = await sessionMetadata(slug, installation.version);
@@ -688,6 +710,11 @@ export function registerWorkflow(
       if (!backup) throw new Error('O save deixou de estar disponível. Confira o progresso antes de iniciar a sessão.');
       log.add('Backup verificado antes da sessão de ' + slug + '.');
     }
+    if (saveTree && role === 'host') {
+      if (await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key))) {
+        log.add('Backup verificado antes da sessão de ' + saveTree.key + '.');
+      }
+    }
     const observe = await observeSession(root, acceptance.logPath, observation, role);
     const launchArgs = [argument, observation.flag];
     if (avatarSelection) launchArgs.push('--tandem-avatar=' + (avatar ?? 'scout'));
@@ -708,6 +735,11 @@ export function registerWorkflow(
         active = undefined;
         lastStatus = 'closed';
         log.add('Jogo encerrado. Sessão finalizada.');
+        if (role === 'host' && saveTree && code === 0 && signal === null) {
+          void snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key)).then((saved) => {
+            if (saved) log.add('Backup verificado após a sessão de ' + saveTree.key + '.');
+          }).catch(() => log.add('Falha ao copiar o save após a sessão de ' + saveTree.key + '.'));
+        }
         if (role === 'host' && saveDirectory && progressFile && code === 0 && signal === null) {
           queue = queue.then(async () => {
             if (await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug))) {

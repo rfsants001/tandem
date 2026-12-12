@@ -5,7 +5,7 @@ import { RelativePathSchema } from '@tandem/contracts';
 
 export const ProgressFile = RelativePathSchema.refine((file) => !/[\\/]/.test(file));
 
-async function checkedSavePath(home: string, directory: string) {
+export async function checkedSavePath(home: string, directory: string) {
   const profile = await realpath(home);
   let current = profile;
   for (const part of RelativePathSchema.parse(directory).split(/[\\/]/)) {
@@ -40,13 +40,13 @@ export async function hasGameSave(home: string, directory: string, progressFile:
   return (await saveLocation(home, directory, progressFile)).exists;
 }
 
-async function saveBytes(path: string) {
+export async function saveBytes(path: string) {
   const info = await lstat(path);
   if (!info.isFile() || info.size > 64 * 1024 * 1024) throw new Error('Arquivo de save inválido ou maior que 64 MiB.');
   return readFile(path);
 }
 
-async function writeVerified(path: string, bytes: Buffer) {
+export async function writeVerified(path: string, bytes: Buffer) {
   const temporary = path + '.' + randomUUID() + '.tmp';
   try {
     await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
