@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; font-src 'self'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'">
   <title>Tandem</title>
   <link rel="stylesheet" href="library.css">
 </head>
@@ -294,9 +294,9 @@
       </div>
       <fieldset class="avatar-options">
         <legend class="sr-only">Avatar padrão</legend>
-        <label class="avatar-option"><input type="radio" name="avatar" value="scout" checked><span class="avatar-icon avatar-scout" aria-hidden="true"></span><span>Explorador</span></label>
-        <label class="avatar-option"><input type="radio" name="avatar" value="robot"><span class="avatar-icon avatar-robot" aria-hidden="true"></span><span>Robô</span></label>
-        <label class="avatar-option"><input type="radio" name="avatar" value="orb"><span class="avatar-icon avatar-orb" aria-hidden="true"></span><span>Orbe</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="scout" checked><img class="avatar-image" src="avatars/scout.png" alt="" width="112" height="106"><span>Explorador</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="robot"><img class="avatar-image" src="avatars/robot.png" alt="" width="112" height="106"><span>Robô</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="orb"><img class="avatar-image" src="avatars/orb.png" alt="" width="112" height="106"><span>Orbe</span></label>
       </fieldset>
       <p id="avatar-status" role="status"></p>
       <div class="workflow-controls">

@@ -126,36 +126,176 @@ namespace Tandem.MonoAdapter
             if (shader == null || !shader.isSupported) shader = Shader.Find("Standard");
             if (shader == null || !shader.isSupported) shader = Shader.Find("Unlit/Color");
             if (shader != null && shader.isSupported) fallbackMaterial = new Material(shader);
-            if (kind == AvatarKind.Orb)
-            {
-                Part(root, PrimitiveType.Sphere, 0f, .95f, 0f, new Vector3(.62f, .62f, .62f), new Color(.74f, .42f, .96f));
-                Part(root, PrimitiveType.Cube, 0f, .96f, .29f, new Vector3(.28f, .12f, .08f), Color.white);
-                return;
-            }
-            bool robot = kind == AvatarKind.Robot;
-            var color = robot ? new Color(.52f, .66f, .92f) : Recipe.Amber ? new Color(.86f, .54f, .19f) : new Color(.15f, .76f, .59f);
-            var dark = new Color(.19f, .23f, .31f);
-            Part(root, PrimitiveType.Cube, -.16f, .32f, 0f, new Vector3(.24f, .60f, .27f), dark);
-            Part(root, PrimitiveType.Cube, .16f, .32f, 0f, new Vector3(.24f, .60f, .27f), dark);
-            Part(root, robot ? PrimitiveType.Cube : PrimitiveType.Capsule, 0f, .96f, 0f, new Vector3(.57f, robot ? .66f : .38f, .35f), color);
-            Part(root, robot ? PrimitiveType.Cube : PrimitiveType.Sphere, 0f, 1.48f, 0f, new Vector3(.42f, .37f, .39f), color);
-            Part(root, PrimitiveType.Cube, 0f, 1.50f, .20f, new Vector3(.29f, .09f, .05f), robot ? new Color(.35f, 1f, .96f) : dark);
+            if (kind == AvatarKind.Orb) BuildOrb(root);
+            else if (kind == AvatarKind.Robot) BuildRobot(root);
+            else BuildScout(root);
         }
 
-        void Part(Transform root, PrimitiveType shape, float x, float y, float z, Vector3 scale, Color color)
+        enum Form { Rounded, Sphere, Capsule, Ring }
+
+        void BuildScout(Transform root)
         {
-            var part = GameObject.CreatePrimitive(shape);
-            var collider = part.GetComponent<Collider>();
-            if (collider != null) { collider.enabled = false; UnityEngine.Object.Destroy(collider); }
+            uint suit = Recipe.Amber ? 0xD18343u : 0x27AE9Bu;
+            Piece(root, Form.Rounded, 0, .98f, -.20f, .48f, .64f, .32f, 0, 0, 0, 0x345164);
+            Piece(root, Form.Capsule, -.15f, .95f, -.34f, .16f, .23f, .16f, 0, 0, 0, 0x91B5AC);
+            Piece(root, Form.Capsule, .15f, .95f, -.34f, .16f, .23f, .16f, 0, 0, 0, 0x91B5AC);
+            Piece(root, Form.Capsule, -.15f, .39f, 0, .23f, .32f, .23f, 0, 0, -4, 0x314957);
+            Piece(root, Form.Capsule, .15f, .39f, 0, .23f, .32f, .23f, 0, 0, 4, 0x314957);
+            Piece(root, Form.Rounded, -.16f, .11f, .055f, .25f, .21f, .36f, 0, 0, 0, 0x243744);
+            Piece(root, Form.Rounded, .16f, .11f, .055f, .25f, .21f, .36f, 0, 0, 0, 0x243744);
+            Piece(root, Form.Rounded, 0, .96f, 0, .57f, .63f, .36f, 0, 0, 0, suit);
+            Piece(root, Form.Rounded, 0, .76f, .075f, .51f, .12f, .30f, 0, 0, 0, 0x2B4A53);
+            Piece(root, Form.Rounded, -.35f, .98f, 0, .18f, .52f, .22f, 0, 0, -13, 0x5ABFA8);
+            Piece(root, Form.Rounded, .35f, .98f, 0, .18f, .52f, .22f, 0, 0, 13, 0x5ABFA8);
+            Piece(root, Form.Sphere, -.40f, .72f, .02f, .17f, .20f, .18f, 0, 0, 0, 0x324A56);
+            Piece(root, Form.Sphere, .40f, .72f, .02f, .17f, .20f, .18f, 0, 0, 0, 0x324A56);
+            Piece(root, Form.Rounded, 0, 1.07f, .176f, .31f, .14f, .07f, 0, 0, 0, 0xC8EFE1);
+            Piece(root, Form.Rounded, .078f, 1.07f, .216f, .09f, .034f, .025f, 0, 0, 0, 0xF8C963);
+            Piece(root, Form.Sphere, 0, 1.52f, 0, .53f, .48f, .50f, 0, 0, 0, 0xF0EEE0);
+            Piece(root, Form.Rounded, 0, 1.51f, .207f, .43f, .23f, .14f, 0, 0, 0, 0x21394E);
+            Piece(root, Form.Rounded, -.065f, 1.56f, .274f, .23f, .028f, .015f, 0, 0, 0, 0x8CE3EA);
+            Piece(root, Form.Sphere, -.25f, 1.52f, 0, .10f, .16f, .17f, 0, 0, 0, 0xF8C963);
+            Piece(root, Form.Sphere, .25f, 1.52f, 0, .10f, .16f, .17f, 0, 0, 0, 0xF8C963);
+        }
+
+        void BuildRobot(Transform root)
+        {
+            Piece(root, Form.Capsule, -.16f, .42f, 0, .16f, .29f, .17f, 0, 0, 6, 0x4B416C);
+            Piece(root, Form.Capsule, .16f, .42f, 0, .16f, .29f, .17f, 0, 0, -6, 0x4B416C);
+            Piece(root, Form.Rounded, -.17f, .115f, .064f, .26f, .22f, .35f, 0, 0, 0, 0x959CDD);
+            Piece(root, Form.Rounded, .17f, .115f, .064f, .26f, .22f, .35f, 0, 0, 0, 0x959CDD);
+            Piece(root, Form.Sphere, 0, .73f, 0, .38f, .28f, .32f, 0, 0, 0, 0x58477E);
+            Piece(root, Form.Rounded, 0, 1.02f, 0, .58f, .53f, .39f, 0, 0, 0, 0xE6E5F8);
+            Piece(root, Form.Rounded, 0, 1.02f, .182f, .34f, .25f, .095f, 0, 0, 0, 0x887FCA);
+            Piece(root, Form.Sphere, 0, 1.03f, .239f, .12f, .12f, .05f, 0, 0, 0, 0x85F2ED);
+            Piece(root, Form.Sphere, -.32f, 1.16f, 0, .22f, .22f, .25f, 0, 0, 0, 0x9985D2);
+            Piece(root, Form.Sphere, .32f, 1.16f, 0, .22f, .22f, .25f, 0, 0, 0, 0x9985D2);
+            Piece(root, Form.Capsule, -.37f, .96f, 0, .13f, .16f, .14f, 0, 0, -11, 0x514876);
+            Piece(root, Form.Capsule, .37f, .96f, 0, .13f, .16f, .14f, 0, 0, 11, 0x514876);
+            Piece(root, Form.Rounded, -.41f, .80f, .015f, .17f, .20f, .17f, 0, 0, -11, 0xAEABD6);
+            Piece(root, Form.Rounded, .41f, .80f, .015f, .17f, .20f, .17f, 0, 0, 11, 0xAEABD6);
+            Piece(root, Form.Rounded, 0, 1.48f, 0, .54f, .40f, .45f, 0, 0, 0, 0xEEEEFC);
+            Piece(root, Form.Rounded, 0, 1.48f, .205f, .43f, .25f, .115f, 0, 0, 0, 0x28213F);
+            Piece(root, Form.Rounded, -.089f, 1.51f, .267f, .080f, .092f, .034f, 0, 0, 0, 0x8EFFF2);
+            Piece(root, Form.Rounded, .089f, 1.51f, .267f, .080f, .092f, .034f, 0, 0, 0, 0x8EFFF2);
+            Piece(root, Form.Capsule, .13f, 1.72f, 0, .045f, .112f, .045f, 0, 0, 14, 0x625886);
+            Piece(root, Form.Sphere, .108f, 1.84f, 0, .092f, .092f, .092f, 0, 0, 0, 0xC08CFF);
+        }
+
+        void BuildOrb(Transform root)
+        {
+            Piece(root, Form.Sphere, 0, 1.02f, 0, .60f, .60f, .60f, 0, 0, 0, 0x7656CB);
+            Piece(root, Form.Ring, 0, 1.02f, 0, .89f, .80f, .89f, 47, -15, -25, 0xCBADFF);
+            Piece(root, Form.Ring, 0, 1.02f, 0, .96f, .55f, .96f, -32, 18, 27, 0x83DFC9);
+            Piece(root, Form.Sphere, 0, 1.02f, .253f, .36f, .34f, .16f, 0, 0, 0, 0x2C2158);
+            Piece(root, Form.Sphere, 0, 1.02f, .322f, .21f, .205f, .079f, 0, 0, 0, 0xB0F3EE);
+            Piece(root, Form.Sphere, 0, 1.02f, .361f, .105f, .105f, .035f, 0, 0, 0, 0xF0FFFA);
+            Piece(root, Form.Sphere, -.40f, 1.26f, .04f, .10f, .10f, .10f, 0, 0, 0, 0xE5C6FF);
+            Piece(root, Form.Sphere, .397f, .77f, .13f, .082f, .082f, .082f, 0, 0, 0, 0xC7FFF5);
+        }
+
+        void Piece(Transform root, Form form, float x, float y, float z, float width, float height, float depth,
+            float pitch, float yaw, float roll, uint paint)
+        {
+            var scale = new Vector3(width, height, depth);
+            GameObject part;
+            if (form == Form.Rounded || form == Form.Ring)
+            {
+                part = new GameObject(form.ToString());
+                var mesh = form == Form.Rounded ? RoundedMesh(scale) : RingMesh(scale);
+                snapshots.Add(mesh);
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                part.AddComponent<MeshRenderer>();
+            }
+            else
+            {
+                part = GameObject.CreatePrimitive(form == Form.Sphere ? PrimitiveType.Sphere : PrimitiveType.Capsule);
+                var collider = part.GetComponent<Collider>();
+                if (collider != null) { collider.enabled = false; UnityEngine.Object.Destroy(collider); }
+                part.transform.localScale = scale;
+            }
             part.transform.SetParent(root, false);
             part.transform.localPosition = new Vector3(x, y, z);
-            part.transform.localScale = scale;
+            part.transform.localRotation = Quaternion.Euler(pitch, yaw, roll);
+            var color = new Color(((paint >> 16) & 255) / 255f, ((paint >> 8) & 255) / 255f, (paint & 255) / 255f);
             var material = new MaterialPropertyBlock();
             material.SetColor("_Color", color);
             material.SetColor("_BaseColor", color);
+            material.SetFloat("_Smoothness", .61f);
+            material.SetFloat("_Glossiness", .61f);
             var renderer = part.GetComponent<Renderer>();
             if (fallbackMaterial != null) renderer.sharedMaterial = fallbackMaterial;
             renderer.SetPropertyBlock(material);
+        }
+
+        static Mesh RoundedMesh(Vector3 scale)
+        {
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var indices = new List<int>();
+            var half = scale * .5f;
+            float radius = Mathf.Min(half.x, Mathf.Min(half.y, half.z)) * .79f;
+            var inner = half - Vector3.one * radius;
+            var faces = new[] { Vector3.right, Vector3.left, Vector3.up, Vector3.down, Vector3.forward, Vector3.back };
+            const int steps = 9;
+            foreach (var face in faces)
+            {
+                var u = Mathf.Abs(face.y) > .5f ? Vector3.right : Vector3.up;
+                var v = Vector3.Cross(face, u);
+                var faceOrigin = Vector3.Scale(face, half);
+                int start = vertices.Count;
+                for (int row = 0; row < steps; row++)
+                for (int col = 0; col < steps; col++)
+                {
+                    var unrounded = faceOrigin + Vector3.Scale(u, half) * (2f * col / (steps - 1) - 1f)
+                        + Vector3.Scale(v, half) * (2f * row / (steps - 1) - 1f);
+                    var core = new Vector3(Mathf.Clamp(unrounded.x, -inner.x, inner.x),
+                        Mathf.Clamp(unrounded.y, -inner.y, inner.y), Mathf.Clamp(unrounded.z, -inner.z, inner.z));
+                    var normal = (unrounded - core).normalized;
+                    vertices.Add(core + normal * radius);
+                    normals.Add(normal);
+                    if (row < steps - 1 && col < steps - 1) Quad(indices, start + row * steps + col, steps);
+                }
+            }
+            return BuildMesh(vertices, normals, indices);
+        }
+
+        static Mesh RingMesh(Vector3 scale)
+        {
+            const int around = 48, tube = 12, stride = tube + 1;
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var indices = new List<int>();
+            for (int row = 0; row <= around; row++)
+            {
+                float angle = 2f * Mathf.PI * row / around;
+                var outward = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                for (int col = 0; col <= tube; col++)
+                {
+                    float spin = 2f * Mathf.PI * col / tube;
+                    var direction = outward * Mathf.Cos(spin) + Vector3.up * Mathf.Sin(spin);
+                    vertices.Add(Vector3.Scale(outward * .465f + direction * .035f, scale));
+                    normals.Add(new Vector3(direction.x / scale.x, direction.y / scale.y, direction.z / scale.z).normalized);
+                    if (row < around && col < tube) Quad(indices, row * stride + col, stride);
+                }
+            }
+            return BuildMesh(vertices, normals, indices);
+        }
+
+        static void Quad(List<int> indices, int i, int stride)
+        {
+            indices.Add(i); indices.Add(i + 1); indices.Add(i + stride);
+            indices.Add(i + 1); indices.Add(i + stride + 1); indices.Add(i + stride);
+        }
+
+        static Mesh BuildMesh(List<Vector3> vertices, List<Vector3> normals, List<int> indices)
+        {
+            var mesh = new Mesh();
+            mesh.SetVertices(vertices);
+            mesh.SetNormals(normals);
+            mesh.SetTriangles(indices, 0);
+            mesh.RecalculateBounds();
+            return mesh;
         }
 
         void ReleaseSnapshots()
