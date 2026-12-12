@@ -496,7 +496,8 @@
       });
       if (!result || revision !== sessionRevision) return;
       preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role,
-        avatarSelection: result.avatarSelection === true, avatarModeSelection: result.avatarModeSelection === true };
+        avatarSelection: result.avatarSelection === true, avatarModeSelection: result.avatarModeSelection === true,
+        archaeologistAvatar: result.archaeologistAvatar === true };
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
@@ -579,6 +580,10 @@
     if (preparedSession?.avatarSelection) {
       at('avatar-status').textContent = '';
       at('avatar-mode-field').hidden = !preparedSession.avatarModeSelection;
+      const archaeology = at('archaeologist-option');
+      const radio = archaeology.querySelector('input');
+      archaeology.hidden = radio.disabled = !preparedSession.archaeologistAvatar;
+      if (radio.disabled && radio.checked) at('avatar-form').querySelector('[value="scout"]').checked = true;
       at('avatar-explanation').textContent = preparedSession.avatarModeSelection
         ? 'Escolha como você aparece para o outro jogador.'
         : 'Escolha o avatar de reserva para quando o visual do jogo não estiver disponível.';

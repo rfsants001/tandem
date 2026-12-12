@@ -13,7 +13,7 @@ namespace Tandem.MonoAdapter
         AvatarKind current;
         bool usingGameModel;
         Material fallbackMaterial;
-        Texture2D scoutTexture;
+        Texture2D avatarTexture;
         readonly List<Mesh> snapshots = new List<Mesh>();
 
         public static bool CanReuse(Transform player)
@@ -131,21 +131,26 @@ namespace Tandem.MonoAdapter
             if (shader != null && shader.isSupported) fallbackMaterial = new Material(shader);
             if (kind == AvatarKind.Orb) BuildOrb(root);
             else if (kind == AvatarKind.Robot) BuildRobot(root);
-            else if (!BuildTexturedScout(root)) BuildScout(root);
+            else
+            {
+                // Mint models (CC0 1.0), converted to Unity coordinates and RGB:
+                // https://mint.gg/free-3d-models/archaeologist-character
+                // https://mint.gg/free-3d-models/orange-spacesuit-astronaut
+                bool archaeology = kind == AvatarKind.Archaeologist;
+                if (!BuildTexturedAvatar(root, archaeology ? "TandemArchaeologist.bin" : "TandemScout.bin",
+                    archaeology ? 15092 : 14718, archaeology ? 57330 : 57834))
+                    BuildScout(root);
+            }
         }
 
-        // Orange Spacesuit Astronaut by Mint, CC0 1.0, converted to Unity coordinates and RGB.
-        // https://mint.gg/free-3d-models/orange-spacesuit-astronaut
-        bool BuildTexturedScout(Transform root)
+        bool BuildTexturedAvatar(Transform root, string asset, int vertexCount, int indexCount)
         {
             if (fallbackMaterial == null) return false;
             string textureProperty = fallbackMaterial.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex";
             if (!fallbackMaterial.HasProperty(textureProperty)) return false;
-            const int vertexCount = 14718;
-            const int indexCount = 57834;
             const int textureSize = 512;
             const int textureBytes = textureSize * textureSize * 3;
-            using (var resource = typeof(PoseAvatar).Assembly.GetManifestResourceStream("TandemScout.bin"))
+            using (var resource = typeof(PoseAvatar).Assembly.GetManifestResourceStream(asset))
             {
                 if (resource == null || resource.Length != vertexCount * 32 + indexCount * 2 + textureBytes)
                     return false;
@@ -166,11 +171,11 @@ namespace Tandem.MonoAdapter
                     mesh.normals = normals;
                     mesh.uv = uv;
                     mesh.triangles = triangles;
-                    scoutTexture = new Texture2D(textureSize, textureSize, TextureFormat.RGB24, false);
-                    scoutTexture.LoadRawTextureData(reader.ReadBytes(textureBytes));
-                    scoutTexture.Apply(false, true);
-                    fallbackMaterial.SetTexture(textureProperty, scoutTexture);
-                    var body = new GameObject("Tandem Explorer");
+                    avatarTexture = new Texture2D(textureSize, textureSize, TextureFormat.RGB24, false);
+                    avatarTexture.LoadRawTextureData(reader.ReadBytes(textureBytes));
+                    avatarTexture.Apply(false, true);
+                    fallbackMaterial.SetTexture(textureProperty, avatarTexture);
+                    var body = new GameObject("Tandem Avatar Model");
                     body.transform.SetParent(root, false);
                     body.AddComponent<MeshFilter>().sharedMesh = mesh;
                     body.AddComponent<MeshRenderer>().sharedMaterial = fallbackMaterial;
@@ -368,8 +373,8 @@ namespace Tandem.MonoAdapter
             ReleaseSnapshots();
             if (fallbackMaterial != null) UnityEngine.Object.Destroy(fallbackMaterial);
             fallbackMaterial = null;
-            if (scoutTexture != null) UnityEngine.Object.Destroy(scoutTexture);
-            scoutTexture = null;
+            if (avatarTexture != null) UnityEngine.Object.Destroy(avatarTexture);
+            avatarTexture = null;
         }
     }
 }

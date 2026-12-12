@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 const references = ['mscorlib.dll', 'netstandard.dll', 'System.dll', 'System.Core.dll', 'UnityEngine.dll',
   'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.PhysicsModule.dll'];
 const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs', 'TandemSessionHud.cs'];
-const scoutResource = 'TandemScout.bin';
+const avatarResources = ['TandemScout.bin', 'TandemArchaeologist.bin'];
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const file = z.strictObject({ path: z.string().regex(/^[\w .'-]+(?:\/[\w .'-]+)*$/), sha256: digest });
@@ -103,7 +103,7 @@ export class MonoAuthoring {
       throw new Error('O runtime BepInEx Mono aprovado não está incluído nesta distribuição.');
     });
     const pinned = runtimePin.parse(JSON.parse(await readFile(join(assets, 'bepinex-mono.json'), 'utf8')));
-    const sources = await Promise.all([...adapterFiles, scoutResource].map(async (name) => ({
+    const sources = await Promise.all([...adapterFiles, ...avatarResources].map(async (name) => ({
       name, bytes: await readFile(await safeFile(assets, name)),
     })));
     const revision = sha(JSON.stringify([recipe.options, pinned.archive, sources.map(({ bytes }) => sha(bytes))])).slice(0, 12);
@@ -135,7 +135,7 @@ export class MonoAuthoring {
       try {
         await exec(dotnet, [csc, '-nologo', '-noconfig', '-nostdlib+', '-target:library', '-deterministic+',
           '-out:' + output, ...[...gameRefs, loader].map((name) => '-reference:' + name),
-          '-resource:' + join(pending, scoutResource) + ',' + scoutResource,
+          ...avatarResources.map((name) => '-resource:' + join(pending, name) + ',' + name),
           ...[...adapterFiles, 'Recipe.cs'].map((name) => join(pending, name))],
         { cwd: pending, timeout: 60_000, windowsHide: true, maxBuffer: 128 * 1024 });
       } catch (error) {
@@ -144,7 +144,7 @@ export class MonoAuthoring {
         throw new Error('Não foi possível compilar o adaptador Mono.' + (details ? '\n' + details : ' Confira o SDK .NET 8.'));
       }
       const pkg: Package = {
-        schema: 'tandem.external-package/1', slug, release: { version: '1.2.0', sha256: pinned.archive },
+        schema: 'tandem.external-package/1', slug, release: { version: '1.3.0', sha256: pinned.archive },
         buildCandidate: { files: analysis.files },
         files: [...pinned.files, { path, sha256: sha(await readFile(output)) }].map((item) => ({ ...item, bucket: 'payload' })),
         hud: {
@@ -155,7 +155,7 @@ export class MonoAuthoring {
       const manifest = JSON.stringify(pkg);
       await writeFile(join(pending, 'manifest.json'), manifest);
       await writeFile(join(pending, 'draft.json'), JSON.stringify({ manifest: sha(manifest), recipe, executable: analysis.executable }));
-      for (const name of [...adapterFiles, scoutResource, 'Recipe.cs']) await rm(join(pending, name));
+      for (const name of [...adapterFiles, ...avatarResources, 'Recipe.cs']) await rm(join(pending, name));
       await rename(pending, join(this.store, slug)).catch(async (error: NodeJS.ErrnoException) => {
         if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(error.code ?? '') || !await this.find(slug)) throw error;
       });

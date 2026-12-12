@@ -39,6 +39,8 @@ extraResources:
       - "compiler/**"
   - from: ../../adapters/unity/mono-pose/TandemScout.bin
     to: mono-authoring/TandemScout.bin
+  - from: ../../adapters/unity/mono-pose/TandemArchaeologist.bin
+    to: mono-authoring/TandemArchaeologist.bin
 asar: true
 npmRebuild: false
 win:

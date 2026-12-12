@@ -20,7 +20,7 @@ bool mismatchObserved = false;
 while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
 {
     var scene = sceneTest && !host && clock.ElapsedMilliseconds < 1200 ? 2UL : 1UL;
-    link.Publish(new Pose { Available = true, Scene = scene, Avatar = host ? AvatarKind.Robot : AvatarKind.Orb,
+    link.Publish(new Pose { Available = true, Scene = scene, Avatar = host ? AvatarKind.Robot : AvatarKind.Archaeologist,
         UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (clock.ElapsedMilliseconds < 2500 ? 0 : 5) });
     var received = link.Read(out bool online, out bool moved, out SceneState comparison, out int sent, out int packets);
     if (comparison == SceneState.Different)
@@ -32,7 +32,7 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
     if (!wrongBuild && online && moved && received.Available && received.X == (host ? 205 : 105) && sent >= 2 && packets >= 2)
     {
         if (comparison != SceneState.Same || (sceneTest && !mismatchObserved)) throw new InvalidOperationException("Scene match was not verified");
-        if (received.Avatar != (host ? AvatarKind.Orb : AvatarKind.Robot) || received.UsesGameModel == host
+        if (received.Avatar != (host ? AvatarKind.Archaeologist : AvatarKind.Robot) || received.UsesGameModel == host
             || received.Yaw != (host ? 135f : 45f)) throw new InvalidOperationException("Remote avatar identity was not preserved");
         Thread.Sleep(800);
         Console.WriteLine((host ? "Host" : "Guest") + " received remote movement.");

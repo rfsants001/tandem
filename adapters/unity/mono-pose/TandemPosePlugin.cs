@@ -8,7 +8,7 @@ using UnityEngine.SceneManagement;
 
 namespace Tandem.MonoAdapter
 {
-    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.2.0")]
+    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.3.0")]
     public sealed class TandemPose : BaseUnityPlugin
     {
         PoseLink link;
@@ -38,6 +38,7 @@ namespace Tandem.MonoAdapter
             {
                 if (argument == "--tandem-avatar=robot") fallback = AvatarKind.Robot;
                 if (argument == "--tandem-avatar=orb") fallback = AvatarKind.Orb;
+                if (argument == "--tandem-avatar=archaeologist") fallback = AvatarKind.Archaeologist;
                 if (argument == "--tandem-avatar-mode=forced") forceAvatar = true;
             }
             foreach (var argument in args)

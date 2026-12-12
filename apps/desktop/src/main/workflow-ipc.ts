@@ -52,8 +52,9 @@ const sessionSchema = z.object({
   bindAddress: z.boolean().default(false),
   avatarSelection: z.boolean().default(false),
   avatarModeSelection: z.boolean().default(false),
+  archaeologistAvatar: z.boolean().default(false),
 });
-const avatarChoice = z.enum(['scout', 'robot', 'orb']);
+const avatarChoice = z.enum(['scout', 'robot', 'orb', 'archaeologist']);
 const avatarMode = z.enum(['auto', 'forced']);
 const request = z.strictObject({
   role: z.enum(['host', 'client']),
@@ -85,7 +86,7 @@ export function registerWorkflow(
   const findRoutes = createRouteFinder();
   type Draft = { target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer> };
   let prepared: { draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
-  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; avatarSelection: boolean; avatarModeSelection: boolean } | undefined;
+  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
   let active: {
     child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string;
     observe: Awaited<ReturnType<typeof observeSession>>;
@@ -161,12 +162,14 @@ export function registerWorkflow(
   async function sessionMetadata(slug: string, version?: string) {
     const generated = await authoring.find(slug);
     if (generated) {
+      const release = generated.pkg.release.version;
       return {
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
-          avatarSelection: ['1.1.0', '1.2.0'].includes(generated.pkg.release.version),
-          avatarModeSelection: generated.pkg.release.version === '1.2.0',
+          avatarSelection: ['1.1.0', '1.2.0', '1.3.0'].includes(release),
+          avatarModeSelection: ['1.2.0', '1.3.0'].includes(release),
+          archaeologistAvatar: release === '1.3.0',
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -486,6 +489,9 @@ export function registerWorkflow(
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
     if (active) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
     const { root, slug, argument, mode, address, role, endpoint, avatarSelection, avatarModeSelection } = nextLaunch;
+    if (avatar === 'archaeologist' && !nextLaunch.archaeologistAvatar) {
+      throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
+    }
     const installation = await installer.installedPackage(root);
     const { executable, saveDirectory, progressFile, guestPreservesSave, observation } = await lifecycle(slug, installation.version);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
@@ -595,9 +601,11 @@ export function registerWorkflow(
       : session.joinFlag + '=' + address;
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
     nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
-      endpoint: address, avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection };
+      endpoint: address, avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
+      archaeologistAvatar: session.archaeologistAvatar };
     return { address, argument, participants: null, ...(session.avatarSelection ? { avatarSelection: true } : {}),
-      ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}) };
+      ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
+      ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}) };
   });
   register('copySessionAddress', (...args) => {
     z.tuple([]).parse(args);

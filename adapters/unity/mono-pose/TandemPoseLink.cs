@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace Tandem.MonoAdapter
 {
-    internal enum AvatarKind : byte { Scout, Robot, Orb }
+    internal enum AvatarKind : byte { Scout, Robot, Orb, Archaeologist }
     internal enum SceneState { Unknown, Same, Different }
 
     internal struct Pose
@@ -153,20 +153,25 @@ namespace Tandem.MonoAdapter
             {
                 Pose sample;
                 lock (gate) sample = local;
-                output.Write(sample.Available);
+                bool archaeology = sample.Avatar == AvatarKind.Archaeologist;
+                // Older readers treat a nonzero byte as true and render Scout for this variant.
+                output.Write((byte)(sample.Available ? (archaeology ? 3 : 1) : 0));
                 output.Write(sample.X); output.Write(sample.Y); output.Write(sample.Z);
                 output.Write(sample.Yaw);
                 output.Write(sample.Scene);
-                output.Write((byte)sample.Avatar);
+                output.Write((byte)(archaeology ? AvatarKind.Scout : sample.Avatar));
                 output.Write(sample.UsesGameModel);
                 output.Flush();
+                var status = input.ReadByte();
                 var value = new Pose {
-                    Available = input.ReadBoolean(), X = input.ReadSingle(), Y = input.ReadSingle(), Z = input.ReadSingle(),
+                    Available = (status & 1) != 0, X = input.ReadSingle(), Y = input.ReadSingle(), Z = input.ReadSingle(),
                     Yaw = input.ReadSingle(), Scene = input.ReadUInt64(), Avatar = (AvatarKind)input.ReadByte(),
                     UsesGameModel = input.ReadBoolean(),
                 };
                 if (!Pose.Valid(value.X) || !Pose.Valid(value.Y) || !Pose.Valid(value.Z) || !Pose.Valid(value.Yaw)
-                    || value.Avatar > AvatarKind.Orb) return;
+                    || value.Avatar > AvatarKind.Orb || status > 3 || status == 2
+                    || (status == 3 && value.Avatar != AvatarKind.Scout)) return;
+                if (status == 3) value.Avatar = AvatarKind.Archaeologist;
                 lock (gate)
                 {
                     remote = value;
