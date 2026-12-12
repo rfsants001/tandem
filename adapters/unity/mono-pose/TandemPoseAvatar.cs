@@ -15,6 +15,9 @@ namespace Tandem.MonoAdapter
         Material fallbackMaterial;
         Texture2D avatarTexture;
         Transform[] gaitBones;
+        Transform[] robotLimbs;
+        Transform orbSpin;
+        float shoulderRest;
         Vector3 previousPosition;
         float gaitDistance, movementBlend;
         bool hasPreviousPosition;
@@ -95,7 +98,8 @@ namespace Tandem.MonoAdapter
             var position = new Vector3(pose.X, pose.Y, pose.Z);
             var rotation = Quaternion.Euler(0f, pose.Yaw, 0f);
             root.transform.SetPositionAndRotation(position, rotation);
-            if (gaitBones != null) AnimateGait(position, rotation, Time.unscaledDeltaTime);
+            if (gaitBones != null || robotLimbs != null) AnimateGait(position, rotation, Time.unscaledDeltaTime);
+            if (orbSpin != null) orbSpin.localRotation = Quaternion.Euler(3f, Time.unscaledTime * 32f, 0f);
             if (!root.activeSelf) root.SetActive(true);
         }
 
@@ -139,6 +143,7 @@ namespace Tandem.MonoAdapter
                 // https://mint.gg/free-3d-models/archaeologist-character
                 // https://mint.gg/free-3d-models/orange-spacesuit-astronaut
                 bool archaeology = kind == AvatarKind.Archaeologist;
+                shoulderRest = archaeology ? 33f : 13f;
                 if (!BuildTexturedAvatar(root, archaeology ? "TandemArchaeologist.bin" : "TandemScout.bin",
                     archaeology ? 15092 : 14718, archaeology ? 57330 : 57834))
                     BuildScout(root);
@@ -259,13 +264,22 @@ namespace Tandem.MonoAdapter
             gaitDistance = (gaitDistance + Mathf.Min(movement.magnitude, .2f) * 6.5f * direction) % (2f * Mathf.PI);
             float stride = Mathf.Sin(gaitDistance);
             float lift = Mathf.Cos(gaitDistance);
+            if (robotLimbs != null)
+            {
+                float swing = stride * movementBlend;
+                robotLimbs[0].localRotation = Quaternion.Euler(26f * swing, 0, 0);
+                robotLimbs[1].localRotation = Quaternion.Euler(-26f * swing, 0, 0);
+                robotLimbs[2].localRotation = Quaternion.Euler(-17f * swing, 0, 0);
+                robotLimbs[3].localRotation = Quaternion.Euler(17f * swing, 0, 0);
+                return;
+            }
             gaitBones[1].localRotation = Quaternion.Euler(3f * movementBlend, 4f * stride * movementBlend, 0);
             gaitBones[2].localRotation = Quaternion.Euler(31f * stride * movementBlend, 0, 0);
             gaitBones[3].localRotation = Quaternion.Euler(-31f * stride * movementBlend, 0, 0);
             gaitBones[4].localRotation = Quaternion.Euler(24f * Mathf.Max(0, lift) * movementBlend, 0, 0);
             gaitBones[5].localRotation = Quaternion.Euler(24f * Mathf.Max(0, -lift) * movementBlend, 0, 0);
-            gaitBones[6].localRotation = Quaternion.Euler(-18f * stride * movementBlend, 0, 0);
-            gaitBones[7].localRotation = Quaternion.Euler(18f * stride * movementBlend, 0, 0);
+            gaitBones[6].localRotation = Quaternion.Euler(-18f * stride * movementBlend, 0, shoulderRest);
+            gaitBones[7].localRotation = Quaternion.Euler(18f * stride * movementBlend, 0, -shoulderRest);
         }
 
         static Vector3[] ReadVectors(BinaryReader reader, int count)
@@ -305,20 +319,25 @@ namespace Tandem.MonoAdapter
 
         void BuildRobot(Transform root)
         {
-            Piece(root, Form.Capsule, -.16f, .42f, 0, .16f, .29f, .17f, 0, 0, 6, 0x4B416C);
-            Piece(root, Form.Capsule, .16f, .42f, 0, .16f, .29f, .17f, 0, 0, -6, 0x4B416C);
-            Piece(root, Form.Rounded, -.17f, .115f, .064f, .26f, .22f, .35f, 0, 0, 0, 0x959CDD);
-            Piece(root, Form.Rounded, .17f, .115f, .064f, .26f, .22f, .35f, 0, 0, 0, 0x959CDD);
+            var leftLeg = Bone("Left leg", root, new Vector3(-.16f, .67f, 0));
+            var rightLeg = Bone("Right leg", root, new Vector3(.16f, .67f, 0));
+            var leftArm = Bone("Left arm", root, new Vector3(-.32f, 1.16f, 0));
+            var rightArm = Bone("Right arm", root, new Vector3(.32f, 1.16f, 0));
+            robotLimbs = new[] { leftLeg, rightLeg, leftArm, rightArm };
+            Piece(leftLeg, Form.Capsule, 0, -.25f, 0, .16f, .29f, .17f, 0, 0, 6, 0x4B416C);
+            Piece(rightLeg, Form.Capsule, 0, -.25f, 0, .16f, .29f, .17f, 0, 0, -6, 0x4B416C);
+            Piece(leftLeg, Form.Rounded, -.01f, -.555f, .064f, .26f, .22f, .35f, 0, 0, 0, 0x959CDD);
+            Piece(rightLeg, Form.Rounded, .01f, -.555f, .064f, .26f, .22f, .35f, 0, 0, 0, 0x959CDD);
             Piece(root, Form.Sphere, 0, .73f, 0, .38f, .28f, .32f, 0, 0, 0, 0x58477E);
             Piece(root, Form.Rounded, 0, 1.02f, 0, .58f, .53f, .39f, 0, 0, 0, 0xE6E5F8);
             Piece(root, Form.Rounded, 0, 1.02f, .182f, .34f, .25f, .095f, 0, 0, 0, 0x887FCA);
             Piece(root, Form.Sphere, 0, 1.03f, .239f, .12f, .12f, .05f, 0, 0, 0, 0x85F2ED);
             Piece(root, Form.Sphere, -.32f, 1.16f, 0, .22f, .22f, .25f, 0, 0, 0, 0x9985D2);
             Piece(root, Form.Sphere, .32f, 1.16f, 0, .22f, .22f, .25f, 0, 0, 0, 0x9985D2);
-            Piece(root, Form.Capsule, -.37f, .96f, 0, .13f, .16f, .14f, 0, 0, -11, 0x514876);
-            Piece(root, Form.Capsule, .37f, .96f, 0, .13f, .16f, .14f, 0, 0, 11, 0x514876);
-            Piece(root, Form.Rounded, -.41f, .80f, .015f, .17f, .20f, .17f, 0, 0, -11, 0xAEABD6);
-            Piece(root, Form.Rounded, .41f, .80f, .015f, .17f, .20f, .17f, 0, 0, 11, 0xAEABD6);
+            Piece(leftArm, Form.Capsule, -.05f, -.20f, 0, .13f, .16f, .14f, 0, 0, -11, 0x514876);
+            Piece(rightArm, Form.Capsule, .05f, -.20f, 0, .13f, .16f, .14f, 0, 0, 11, 0x514876);
+            Piece(leftArm, Form.Rounded, -.09f, -.36f, .015f, .17f, .20f, .17f, 0, 0, -11, 0xAEABD6);
+            Piece(rightArm, Form.Rounded, .09f, -.36f, .015f, .17f, .20f, .17f, 0, 0, 11, 0xAEABD6);
             Piece(root, Form.Rounded, 0, 1.48f, 0, .54f, .40f, .45f, 0, 0, 0, 0xEEEEFC);
             Piece(root, Form.Rounded, 0, 1.48f, .205f, .43f, .25f, .115f, 0, 0, 0, 0x28213F);
             Piece(root, Form.Rounded, -.089f, 1.51f, .267f, .080f, .092f, .034f, 0, 0, 0, 0x8EFFF2);
@@ -329,14 +348,15 @@ namespace Tandem.MonoAdapter
 
         void BuildOrb(Transform root)
         {
+            orbSpin = Bone("Rotating rings", root, new Vector3(0, 1.02f, 0));
             Piece(root, Form.Sphere, 0, 1.02f, 0, .60f, .60f, .60f, 0, 0, 0, 0x7656CB);
-            Piece(root, Form.Ring, 0, 1.02f, 0, .89f, .80f, .89f, 47, -15, -25, 0xCBADFF);
-            Piece(root, Form.Ring, 0, 1.02f, 0, .96f, .55f, .96f, -32, 18, 27, 0x83DFC9);
+            Piece(orbSpin, Form.Ring, 0, 0, 0, .89f, .80f, .89f, 47, -15, -25, 0xCBADFF);
+            Piece(orbSpin, Form.Ring, 0, 0, 0, .96f, .55f, .96f, -32, 18, 27, 0x83DFC9);
             Piece(root, Form.Sphere, 0, 1.02f, .253f, .36f, .34f, .16f, 0, 0, 0, 0x2C2158);
             Piece(root, Form.Sphere, 0, 1.02f, .322f, .21f, .205f, .079f, 0, 0, 0, 0xB0F3EE);
             Piece(root, Form.Sphere, 0, 1.02f, .361f, .105f, .105f, .035f, 0, 0, 0, 0xF0FFFA);
-            Piece(root, Form.Sphere, -.40f, 1.26f, .04f, .10f, .10f, .10f, 0, 0, 0, 0xE5C6FF);
-            Piece(root, Form.Sphere, .397f, .77f, .13f, .082f, .082f, .082f, 0, 0, 0, 0xC7FFF5);
+            Piece(orbSpin, Form.Sphere, -.40f, .24f, .04f, .10f, .10f, .10f, 0, 0, 0, 0xE5C6FF);
+            Piece(orbSpin, Form.Sphere, .397f, -.25f, .13f, .082f, .082f, .082f, 0, 0, 0, 0xC7FFF5);
         }
 
         void Piece(Transform root, Form form, float x, float y, float z, float width, float height, float depth,
@@ -460,6 +480,8 @@ namespace Tandem.MonoAdapter
             if (avatarTexture != null) UnityEngine.Object.Destroy(avatarTexture);
             avatarTexture = null;
             gaitBones = null;
+            robotLimbs = null;
+            orbSpin = null;
             hasPreviousPosition = false;
         }
     }

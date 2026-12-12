@@ -2,11 +2,16 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GameProfileSchema, type GameProfile } from '@tandem/contracts';
 import { parseDocument } from 'yaml';
-import { CatalogEvidenceSchema, type CatalogEvidence } from '../shared/library.js';
+import { CatalogEvidenceSchema, DiscoveryGameSchema, type CatalogEvidence } from '../shared/library.js';
 
 export interface CatalogProfile {
   profile: GameProfile;
   evidence?: CatalogEvidence;
+}
+
+export async function readDiscovery(directory: string) {
+  const file = await readFile(join(directory, 'discovery.json'), 'utf8');
+  return DiscoveryGameSchema.array().parse(JSON.parse(file));
 }
 
 export async function readCatalog(directory: string): Promise<CatalogProfile[]> {

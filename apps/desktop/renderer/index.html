@@ -13,6 +13,7 @@
     <span class="brand"><span class="brand-mark" aria-hidden="true"></span>Tandem</span>
     <nav aria-label="Navegação principal">
       <button type="button" data-screen="library" aria-current="page">Biblioteca</button>
+      <button type="button" data-screen="catalog">Catálogo</button>
       <button type="button" data-screen="diagnostics" >Diagnóstico</button>
       <button type="button" data-screen="settings" >Configurações</button>
     </nav>
@@ -200,6 +201,25 @@
     </section>
     </section>
     </div>
+  </main>
+  <main class="workflow-page catalog-page" id="screen-catalog" hidden>
+    <header><h1 tabindex="-1">Catálogo</h1><p>Veja o que funciona em cada jogo e encontre builds que você pode adaptar.</p></header>
+    <div class="catalog-filters">
+      <label><span id="catalog-search-label">Buscar jogo</span><input type="search" id="catalog-search" aria-labelledby="catalog-search-label" autocomplete="off"></label>
+      <label><span id="catalog-engine-label">Engine</span><select id="catalog-engine" aria-labelledby="catalog-engine-label"><option value="">Todas</option></select></label>
+      <label><span id="catalog-genre-label">Tipo de jogo</span><select id="catalog-genre" aria-labelledby="catalog-genre-label"><option value="">Todos</option></select></label>
+      <label><span id="catalog-status-label">Compatibilidade</span><select id="catalog-status" aria-labelledby="catalog-status-label"><option value="">Todas</option><option value="verified">Verificado</option><option value="experimental">Experimental</option><option value="candidate">Pode criar mod</option><option value="needs-adaptation">Em análise</option></select></label>
+    </div>
+    <p id="catalog-feedback" role="status"></p>
+    <ul id="catalog-games" class="catalog-grid" aria-label="Jogos do catálogo"></ul>
+    <details class="notice">
+      <summary>O que cada engine suporta</summary>
+      <ul>
+        <li><strong>Unity Mono x64</strong> · análise e criação de adaptador de presença. Mecânicas do mundo precisam de integração por jogo.</li>
+        <li><strong>Unity IL2CPP</strong> · revisão e instalação de pacotes catalogados. A geração genérica ainda está em análise.</li>
+        <li><strong>Unreal, Godot e outras engines</strong> · identificação na Biblioteca. A criação e a validação de mods dependem do runtime e do jogo.</li>
+      </ul>
+    </details>
   </main>
   <main class="workflow-page" id="screen-diagnostics" hidden>
     <header class="workflow-hero"><h1 tabindex="-1">Diagnóstico</h1><p>Eventos recentes do Tandem.</p></header>

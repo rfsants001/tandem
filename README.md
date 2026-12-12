@@ -6,20 +6,33 @@
 
 Tandem is an open-source Windows app for bringing online co-op to games that were originally single-player. The goal is to make as many games as possible playable by two or more people, even across different engines. Tandem identifies the installed build, matches it to a compatible multiplayer mod, and helps players review, install, launch, and troubleshoot it. Each game needs a mod that understands its gameplay and knows which state to synchronize.
 
-[Install](#install-on-windows) · [Test DinoBones](#test-dinobones-on-two-pcs) · [Can ’Em All pilot](#play-the-can-em-all-pilot) · [Screenshots](#screenshots) · [Build from source](#build-from-source)
+[Install](#install-on-windows) · [Compatibility catalog](#compatibility-catalog) · [Test DinoBones](#test-dinobones-on-two-pcs) · [Can ’Em All pilot](#play-the-can-em-all-pilot) · [Build from source](#build-from-source)
 
-**Project status.** Tandem 0.0.6 includes the experimental [Can ’Em All pilot with CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3) and a reusable authoring flow for supported Windows x64 Unity Mono builds. The Tandem Pose 1.3.0 adapter shares player position, facing direction, scene and avatar choice. The DinoBones recipe compiled against the real game build on Windows. A local two-process test verified movement, avatar selection and scene visibility. Visual validation in a DinoBones session on two Windows PCs is pending.
+**Project status.** Tandem 0.0.6 includes the experimental [Can ’Em All pilot with CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3) and a reusable authoring flow for Windows x64 Unity Mono builds. Tandem Pose shares player position, facing direction, scene and avatar choice. A DinoBones adapter adds book placement and isolates the guest's save for the matched build. The first live visual check of the current animation revision and persistence of book placement on two PCs is pending.
 
 ## What you can do
 
 - **Browse installed games.** Discover games from your local Steam library or add a folder manually. Inspect detected engines, game builds, and compatibility. Use cached Steam artwork or choose your own cover and banner.
+- **Explore the compatibility catalog.** View curated games without installing them. Filter by engine, game type and compatibility. Local Unity Mono candidates also appear, with a link back to their Library entry.
 - **Review a multiplayer mod.** See the files the package will change, validate the game build and the package hashes, and restore files managed by Tandem. The restore process preserves files that changed after installation and reports them for review.
 - **Host or join by IP.** Open **Play together** from the selected game in the Library. Use your LAN on the same network or use Tailscale or ZeroTier across networks. Tandem checks the route and reports participants once the mod confirms the session.
 - **Configure the app.** Choose a theme, VPN, and AI provider. Tandem detects Ollama when it finds a local model and selects a VPN on first run when exactly one supported provider is available.
 - **Create an experimental multiplayer mod.** Analyze the installed Unity Mono x64 build, start from the default recipe or ask a local Ollama model to suggest supported options, then compile and review the resulting package. Games with detected anti-cheat are blocked in this flow.
-- **Customize avatars and HUD.** With Tandem Pose 1.3.0, choose the astronaut (*Explorador*), Robot, Orb or Archaeologist. Each player chooses their own avatar and display mode. The HUD position, palette, size and language are configured independently during package review.
+- **Customize avatars and HUD.** Choose the astronaut (*Explorador*), Robot, Orb or Archaeologist. The built-in humanoids use procedural walking and ground anchoring. Robot limbs move and the Orb's rings rotate. Each PC chooses its avatar, display mode and HUD settings.
 - **Build a mod variant.** With Ollama configured, describe a supported rule change and review the generated configuration before applying it. The pilot can change options such as the respawn delay and ready policy. The Codex and Claude settings verify API credentials or subscription logins through their official CLIs. Variant generation currently uses Ollama.
 - **Troubleshoot a session.** Inspect runtime startup and recent Tandem events. The export summarizes diagnostics and removes sensitive values.
+
+## Compatibility catalog
+
+**Catálogo** shows DinoBones and Can ’Em All even when they are absent from the Library. Browse by name, engine, game type or compatibility and review each entry's available multiplayer mechanics. Verified status requires matching local build evidence. An authoring candidate qualifies for analysis and compilation.
+
+| Engine | What Tandem supports |
+| --- | --- |
+| Unity Mono x64 | Build analysis and generation of position, scene and avatar synchronization. The analyzer accepts both modular and monolithic assembly layouts. Individual legacy builds still need a live compatibility test. |
+| Unity IL2CPP | Cataloged packages such as CanEmAll-Coop. Generic authoring needs a separate interop runtime. |
+| Unreal, Godot and other engines | Engine detection in the Library. Authoring and gameplay support depend on a dedicated adapter. |
+
+World interaction and persistence belong to game adapters. The DinoBones book integration is compiled only for the matching build. Other Unity Mono builds receive the shared networking, avatar and HUD code.
 
 ## Screenshots
 
@@ -53,7 +66,7 @@ Choose a role and select the LAN, ZeroTier, or Tailscale interface in the list. 
 
 ## Install on Windows
 
-Tandem targets Windows x64. For the DinoBones avatar test, run **Tandem Setup 0.0.6 - Arqueologo.exe** on both PCs, then open **Tandem** from the Start menu. Check [GitHub Releases](https://github.com/rfsants001/tandem/releases) for published installers.
+Tandem targets Windows x64. Use the same current installer on both PCs, then open **Tandem** from the Start menu. Check [GitHub Releases](https://github.com/rfsants001/tandem/releases) for published installers.
 
 For the Can ’Em All pilot, each player needs a legitimate copy of the game, a build that matches the pinned fingerprints, and the same Tandem and mod versions. If the PCs are on different networks, set up Tailscale or ZeroTier on both. Ollama and cloud AI accounts are optional for installation and play.
 
@@ -64,7 +77,7 @@ For the Can ’Em All pilot, each player needs a legitimate copy of the game, a 
 1. Update Tandem on both PCs and make sure the installed DinoBones builds match. Close the game. If an older package is installed, select **Restore files** (`Restaurar arquivos`) from the game in the Library.
 2. On PC 1, select DinoBones in **Library** (`Biblioteca`) and open **Create multiplayer mod** (`Criar mod multiplayer`). Select **Analyze build** (`Analisar build`) and **Use starter recipe** (`Usar receita inicial`).
 3. Select **Compile and review package** (`Compilar e revisar pacote`). Review the files and **HUD on this PC** (`HUD neste PC`) settings, then select **Apply package** (`Aplicar pacote`). Use **Copy recipe** (`Copiar receita`) to share the recipe with PC 2.
-4. On PC 2, analyze its installed build, paste the same recipe, and compile, review and apply it. Each PC can use its own HUD settings. The starter recipe works without an AI account.
+4. Use **Exportar mod para outro PC** to save a `.tandemmod` file. On PC 2, choose **Importar mod de outro PC** for DinoBones. Tandem checks the build and adapter revision, then recompiles the same recipe locally. Each PC can use its own HUD settings. Importing and using the starter recipe work without an AI account.
 
 ### Connect and check both avatar modes
 
@@ -72,7 +85,7 @@ For the Can ’Em All pilot, each player needs a legitimate copy of the game, a 
 2. Select **Open game** (`Abrir jogo`). In the avatar dialog, select **Force selected avatar** (`Forçar o avatar escolhido`) and choose **Arqueólogo** on one PC and **Explorador** on the other. Open the game on both PCs, enter the same scene and check that each player sees the other PC's selection.
 3. To test **Automatic** (`Automático`), reopen the session with that mode selected. The adapter tries to reuse the game's player visual and uses the selected avatar when a reusable model is unavailable. The remote avatar should disappear when the players enter different scenes and return when they share a scene again.
 
-This test covers player presence and movement. Progression, inventory, and other game mechanics require synchronization specific to the game. Use **View game diagnostics** (`Ver diagnóstico do jogo`) in the Library when reporting an issue. Include the game build, adapter version, connection type and avatar mode.
+Verify book placement with both players in the same scene and an empty matching stand and book available on both PCs. The host applies the placement and saves through DinoBones. Reopen the host's save in single-player to verify the result. The guest uses an isolated session copy. Other progression, inventory and world interactions still need dedicated synchronization. Use **View game diagnostics** (`Ver diagnóstico do jogo`) in the Library when reporting an issue.
 
 ## Play the Can ’Em All pilot
 

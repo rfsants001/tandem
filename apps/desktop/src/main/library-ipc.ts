@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { GameLibrary } from '../library/library-service.js';
 import { findSteamRoot } from '../library/steam.js';
+import { readDiscovery } from '../library/catalog.js';
 import { ArtKindSchema, artworkSchema, LibraryEntrySchema, LibraryIdSchema, type ArtKind } from '../shared/library.js';
 
 const artRequest = z.tuple([LibraryIdSchema, ArtKindSchema]);
@@ -70,6 +71,11 @@ export function registerLibrary(window: BrowserWindow) {
     assertSender(event);
     z.tuple([]).parse(args);
     return entryList.parse(await library.list());
+  });
+  ipcMain.handle('tandem:library.catalog', async (event, ...args) => {
+    assertSender(event);
+    z.tuple([]).parse(args);
+    return readDiscovery(catalog);
   });
   ipcMain.handle('tandem:library.addFolder', async (event, ...args) => {
     assertSender(event);

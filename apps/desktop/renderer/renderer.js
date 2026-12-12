@@ -84,6 +84,7 @@ function renderList() {
       selectedId = entry.id;
       for (const row of elements.games.querySelectorAll('.game')) row.setAttribute('aria-pressed', String(row.dataset.id === selectedId));
       renderDetails();
+      if (discovered) renderCatalog();
     });
     item.append(button);
     selected.push(button);
@@ -98,6 +99,94 @@ function renderList() {
     elements.games.append(empty);
   }
 }
+
+const catalogLabels = { verified: 'Verificado', experimental: 'Experimental',
+  candidate: 'Pode criar mod', 'needs-adaptation': 'Em análise' };
+let discovered;
+let loadingCatalog = false;
+
+function normalizeCatalog(value) {
+  return value.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
+function renderCatalog() {
+  const used = new Set();
+  const records = discovered.map((game) => {
+    const matches = entries.filter((entry) => (game.steamId && entry.id === 'steam-' + game.steamId)
+      || entry.executable?.path.split(/[\\/]/).pop()?.toLowerCase() === game.executable.toLowerCase());
+    const installed = matches.find((entry) => entry.status === 'verified') ?? matches[0];
+    for (const match of matches) used.add(match.id);
+    return { ...game, status: installed?.status === 'verified' ? 'verified' : game.status, installed };
+  });
+  for (const game of entries) {
+    if (used.has(game.id) || game.status === 'unavailable') continue;
+    const candidate = game.status === 'needs-adaptation' && /^Unity \(Mono(?:, legacy)?\)$/.test(game.engine)
+      && game.executable?.machine === 'x64';
+    records.push({ name: game.name, engine: game.engine, genre: 'Sem classificação', installed: game,
+      capabilities: game.compatibility?.capabilities ?? [], details: game.reason,
+      status: candidate ? 'candidate' : game.status });
+  }
+  for (const [filter, field, defaultLabel] of [['catalog-engine', 'engine', 'Todas'], ['catalog-genre', 'genre', 'Todos']]) {
+    const control = elements[filter];
+    const previous = control.value;
+    const values = [...new Set(records.map((game) => game[field]))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    control.replaceChildren(new Option(defaultLabel, ''), ...values.map((value) => new Option(value)));
+    if (values.includes(previous)) control.value = previous;
+  }
+  const query = normalizeCatalog(elements['catalog-search'].value.trim());
+  const engine = elements['catalog-engine'].value;
+  const genre = elements['catalog-genre'].value;
+  const state = elements['catalog-status'].value;
+  const visible = records.filter((game) =>
+    (!engine || game.engine === engine) && (!genre || game.genre === genre) && (!state || state === game.status)
+    && [game.name, game.engine, game.genre, ...game.capabilities].some((text) => normalizeCatalog(text).includes(query)));
+  elements['catalog-feedback'].textContent = visible.length ? (visible.length === 1 ? '1 jogo' : visible.length + ' jogos')
+    : 'Nenhum jogo corresponde aos filtros.';
+  elements['catalog-games'].replaceChildren(...visible.map((game) => {
+    const item = node('li', '', 'catalog-card');
+    const badge = node('span', catalogLabels[game.status], 'status');
+    badge.dataset.state = game.status === 'candidate' ? 'needs-adaptation' : game.status;
+    item.append(badge, node('h2', game.name), node('p', game.engine + ' · ' + game.genre), node('p', game.details));
+    if (game.capabilities.length) {
+      const list = node('ul');
+      list.append(...game.capabilities.map((text) => node('li', text)));
+      item.append(list);
+    }
+    if (game.installed) {
+      const button = node('button', 'Ver na Biblioteca', 'button');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        selectedId = game.installed.id;
+        elements.search.value = '';
+        elements['game-filter'].value = 'all';
+        document.querySelector('[data-screen="library"]').click();
+        renderList();
+        renderDetails();
+        elements['selected-title'].setAttribute('tabindex', '-1');
+        elements['selected-title'].focus();
+      });
+      item.append(button);
+    } else {
+      item.append(node('p', 'Jogo não detectado neste PC.'));
+    }
+    return item;
+  }));
+}
+
+document.querySelector('[data-screen="catalog"]').addEventListener('click', async () => {
+  if (discovered) { renderCatalog(); return; }
+  if (loadingCatalog) return;
+  loadingCatalog = true;
+  elements['catalog-feedback'].textContent = 'Carregando catálogo…';
+  try {
+    discovered = await window.tandem.library.catalog();
+    renderCatalog();
+  } catch {
+    elements['catalog-feedback'].textContent = 'Não foi possível carregar o catálogo.';
+  } finally { loadingCatalog = false; }
+});
+for (const id of ['catalog-search', 'catalog-engine', 'catalog-genre', 'catalog-status'])
+  elements[id].addEventListener(id === 'catalog-search' ? 'input' : 'change', () => { if (discovered) renderCatalog(); });
 
 function renderDetails() {
   const version = ++detailVersion;
@@ -156,6 +245,7 @@ async function updateLibrary(action, message) {
       if (!entries.some(({ id }) => id === selectedId)) selectedId = entries[0]?.id;
       renderList();
       renderDetails();
+      if (discovered) renderCatalog();
     }
     elements.feedback.textContent = entries.length ? '' : 'Nenhum jogo encontrado. Você pode adicionar uma pasta manualmente.';
   } catch {

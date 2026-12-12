@@ -11,6 +11,8 @@ import { trustedManifest, type Package } from '../installer/transaction.js';
 const exec = promisify(execFile);
 const references = ['mscorlib.dll', 'netstandard.dll', 'System.dll', 'System.Core.dll', 'UnityEngine.dll',
   'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.PhysicsModule.dll'];
+const requiredReferences = ['mscorlib.dll', 'System.dll', 'System.Core.dll', 'UnityEngine.dll'];
+const unityModules = references.filter((name) => name.startsWith('UnityEngine.') && name.endsWith('Module.dll'));
 const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs', 'TandemSessionHud.cs'];
 const worldAdapters: ReadonlyMap<string, { source: string; factory: string }> = new Map([
   ['7549c3d6b806b5e0ab4411b4ffaa6023d9f0aafe2fb700e115f27a6d027d1130',
@@ -70,11 +72,18 @@ export async function analyzeMono(directory: string) {
   const managed = executable.slice(0, -4) + '_Data/Managed';
   const identity = await readPeIdentity(await safeFile(root, executable));
   if (identity.machine !== 'x64') throw new Error('O executável do jogo precisa ser x64.');
-  const paths = [executable, 'UnityPlayer.dll', ...[...references, 'Assembly-CSharp.dll']
+  const assemblies = new Set(await readdir(join(root, managed)));
+  const modular = assemblies.has('UnityEngine.CoreModule.dll');
+  const gameReferences = references.filter((name) => requiredReferences.includes(name) || assemblies.has(name));
+  if (modular && !unityModules.every((name) => assemblies.has(name))) {
+    throw new Error('O build Unity Mono está incompleto. Confira os módulos de renderização, interface e física.');
+  }
+  const hasUnityPlayer = names.some((entry) => entry.isFile() && entry.name === 'UnityPlayer.dll');
+  const paths = [executable, ...(hasUnityPlayer ? ['UnityPlayer.dll'] : []), ...[...gameReferences, 'Assembly-CSharp.dll']
     .map((name) => managed + '/' + name)];
   const files = await Promise.all(paths.map(async (path) => ({ path, sha256: sha(await readFile(await safeFile(root, path))) })));
   const identityFiles = files.filter(({ path }) => path !== managed + '/UnityEngine.PhysicsModule.dll');
-  return { root, executable, managed, files, build: sha(JSON.stringify(identityFiles)), engine: detected.engine.name };
+  return { root, executable, managed, files, gameReferences, build: sha(JSON.stringify(identityFiles)), engine: detected.engine.name };
 }
 
 async function compiler(root: string) {
@@ -155,7 +164,7 @@ export class MonoAuthoring {
       const path = 'BepInEx/plugins/Tandem.Pose.dll';
       const output = join(payload, path);
       await mkdir(resolve(output, '..'), { recursive: true });
-      const gameRefs = await Promise.all(references.map((name) => safeFile(analysis.root, analysis.managed + '/' + name)));
+      const gameRefs = await Promise.all(analysis.gameReferences.map((name) => safeFile(analysis.root, analysis.managed + '/' + name)));
       const loader = join(payload, 'BepInEx', 'core', 'BepInEx.dll');
       try {
         await exec(dotnet, [csc, '-nologo', '-noconfig', '-nostdlib+', '-target:library', '-deterministic+',

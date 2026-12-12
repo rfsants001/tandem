@@ -122,11 +122,12 @@ namespace Tandem.MonoAdapter
             if (sceneId != 0 && (actor != null || camera != null))
             {
                 var point = actor != null ? actor : camera.transform;
-                var p = point.position - (actor != null ? Vector3.zero : Vector3.up * 1.55f);
+                bool useVisual = modelAvailable && !forceAvatar;
+                var p = useVisual ? point.position : AvatarFeet(point, actor != null);
                 float yaw = point.eulerAngles.y;
                 if (Pose.Valid(p.x) && Pose.Valid(p.y) && Pose.Valid(p.z) && Pose.Valid(yaw))
                     local = new Pose { Available = true, X = p.x, Y = p.y, Z = p.z, Yaw = yaw, Scene = sceneId,
-                        Avatar = fallback, UsesGameModel = modelAvailable && !forceAvatar };
+                        Avatar = fallback, UsesGameModel = useVisual };
             }
             if (world != null && local.Available)
             {
@@ -148,6 +149,23 @@ namespace Tandem.MonoAdapter
                 + " peers=" + (online ? "Anfitriao#0,Convidado#1" : host ? "Anfitriao#0" : "")
                 + " sent=" + sent + " recv=" + received + " | proof: movementRx=" + (movement ? "1" : "0")
                 + " scene=" + (sceneMatch == SceneState.Same ? "same" : sceneMatch == SceneState.Different ? "different" : "unknown"));
+        }
+
+        static Vector3 AvatarFeet(Transform point, bool actorAnchor)
+        {
+            var controller = point.GetComponentInParent<CharacterController>();
+            if (controller != null && controller.enabled)
+            {
+                var bounds = controller.bounds;
+                return new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+            }
+            var feet = point.position - (actorAnchor ? Vector3.zero : Vector3.up * 1.55f);
+            RaycastHit hit;
+            if (Physics.Raycast(feet + Vector3.up * .28f, Vector3.down, out hit, .56f,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
+                && hit.normal.y >= .55f && !hit.transform.IsChildOf(point))
+                feet.y = hit.point.y;
+            return feet;
         }
 
         static ulong SceneId(Scene scene)

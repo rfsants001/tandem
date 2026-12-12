@@ -1,0 +1,23 @@
+[
+  {
+    "slug": "dinobones",
+    "name": "DinoBones: Tidy Up the Museum",
+    "engine": "Unity Mono",
+    "genre": "Simulação",
+    "steamId": "5064340",
+    "executable": "DinoBones.exe",
+    "status": "experimental",
+    "capabilities": ["Dois jogadores por LAN ou VPN", "Posição e avatares na mesma cena", "Colocação de livros com autoridade do host"],
+    "details": "Crie e compile o mod na Biblioteca. A persistência de uma colocação real ainda precisa ser confirmada em partida."
+  },
+  {
+    "slug": "can-em-all",
+    "name": "Can ’Em All",
+    "engine": "Unity IL2CPP",
+    "genre": "Simulação",
+    "executable": "Can 'Em All.exe",
+    "status": "experimental",
+    "capabilities": ["Pacote CanEmAll-Coop 0.1.3", "Conexão direta por IP", "Saldo compartilhado no piloto"],
+    "details": "Revise o pacote na Biblioteca. A instalação exige os arquivos e a versão declarados no catálogo."
+  }
+]
