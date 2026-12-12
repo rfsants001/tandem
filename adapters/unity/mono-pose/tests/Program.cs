@@ -25,7 +25,7 @@ bool wrongBuild = args[0] == "wrong-build";
 bool museum = args[0].Contains("museum", StringComparison.Ordinal);
 var identity = new byte[32];
 if (wrongBuild) identity[0] = 1;
-using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, host ? 20 : 15, museum);
+using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, host ? 20 : 15, museum ? 1 : 0);
 if (!PoseLink.PrivateAddress(IPAddress.Loopback) || PoseLink.PrivateAddress(IPAddress.Parse("8.8.8.8")))
     throw new InvalidOperationException("Private address boundary");
 link.Start();
@@ -36,11 +36,11 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
     var scene = sceneTest && !host && clock.ElapsedMilliseconds < 1200 ? 2UL : 1UL;
     link.Publish(new Pose { Available = true, Scene = scene, Avatar = host ? AvatarKind.Robot : AvatarKind.Archaeologist,
         UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (clock.ElapsedMilliseconds < 2500 ? 0 : 5),
-        Books = host ? (ushort)4 : (ushort)0, BookRequest = host ? (byte)0 : (byte)3 });
+        WorldState = host ? (ushort)4 : (ushort)0, WorldRequest = host ? (byte)0 : (byte)3 });
     var received = link.Read(out bool online, out bool moved, out SceneState comparison, out int sent, out int packets);
     if (comparison == SceneState.Different)
     {
-        if (received.Available || moved || link.ReadMuseum().Available)
+        if (received.Available || moved || link.ReadWorld().Available)
             throw new InvalidOperationException("Remote avatar or interaction escaped the scene boundary");
         mismatchObserved = true;
     }
@@ -50,8 +50,8 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
         if (comparison != SceneState.Same || (sceneTest && !mismatchObserved)) throw new InvalidOperationException("Scene match was not verified");
         if (received.Avatar != (host ? AvatarKind.Archaeologist : AvatarKind.Robot) || received.UsesGameModel == host
             || received.Yaw != (host ? 135f : 45f)) throw new InvalidOperationException("Remote avatar identity was not preserved");
-        var world = link.ReadMuseum();
-        if (museum && (!world.Available || world.Books != (host ? 0 : 4) || world.BookRequest != (host ? 3 : 0)))
+        var world = link.ReadWorld();
+        if (museum && (!world.Available || world.WorldState != (host ? 0 : 4) || world.WorldRequest != (host ? 3 : 0)))
             throw new InvalidOperationException("Authoritative museum state was not exchanged");
         Thread.Sleep(800);
         Console.WriteLine((host ? "Host" : "Guest") + " received remote movement.");

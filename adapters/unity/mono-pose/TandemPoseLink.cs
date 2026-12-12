@@ -18,8 +18,8 @@ namespace Tandem.MonoAdapter
         public ulong Scene;
         public AvatarKind Avatar;
         public bool UsesGameModel;
-        public ushort Books;
-        public byte BookRequest;
+        public ushort WorldState;
+        public byte WorldRequest;
 
         public static bool Valid(float value)
         {
@@ -102,7 +102,7 @@ namespace Tandem.MonoAdapter
         readonly byte[] build;
         readonly bool host;
         readonly int interval;
-        readonly bool museum;
+        readonly int worldProtocol;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly PoseBuffer poses;
         volatile bool stopped;
@@ -112,12 +112,12 @@ namespace Tandem.MonoAdapter
         bool connected, observedMovement;
         int sent, received;
 
-        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, bool museum = false)
+        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0)
         {
             this.endpoint = endpoint;
             this.build = build;
             this.host = host;
-            this.museum = museum;
+            this.worldProtocol = worldProtocol;
             interval = 1000 / hz;
             poses = new PoseBuffer(interval);
         }
@@ -142,10 +142,10 @@ namespace Tandem.MonoAdapter
             }
         }
 
-        public Pose ReadMuseum()
+        public Pose ReadWorld()
         {
             lock (gate)
-                return museum && connected && MatchScene(local, remote) == SceneState.Same
+                return worldProtocol != 0 && connected && MatchScene(local, remote) == SceneState.Same
                     && poses.Fresh(clock.Elapsed.TotalMilliseconds) ? remote : default(Pose);
         }
 
@@ -222,7 +222,7 @@ namespace Tandem.MonoAdapter
             var stream = peer.GetStream();
             var input = new BinaryReader(stream);
             var handshake = new BinaryWriter(stream);
-            int protocol = museum ? Protocol + 1 : Protocol;
+            int protocol = Protocol + worldProtocol;
             handshake.Write(protocol);
             handshake.Write(build);
             handshake.Flush();
@@ -243,7 +243,7 @@ namespace Tandem.MonoAdapter
 
         void SendPoses(TcpClient peer, NetworkStream stream)
         {
-            var packet = new byte[museum ? 30 : 27];
+            var packet = new byte[worldProtocol != 0 ? 30 : 27];
             using (var frame = new MemoryStream(packet))
             using (var output = new BinaryWriter(frame))
             {
@@ -263,10 +263,10 @@ namespace Tandem.MonoAdapter
                         output.Write(sample.Scene);
                         output.Write((byte)(archaeology ? AvatarKind.Scout : sample.Avatar));
                         output.Write(sample.UsesGameModel);
-                        if (museum)
+                        if (worldProtocol != 0)
                         {
-                            output.Write(host ? sample.Books : (ushort)0);
-                            output.Write(host ? (byte)0 : sample.BookRequest);
+                            output.Write(host ? sample.WorldState : (ushort)0);
+                            output.Write(host ? (byte)0 : sample.WorldRequest);
                         }
                         stream.Write(packet, 0, packet.Length);
                         lock (gate) { if (sent < int.MaxValue) sent++; }
@@ -292,12 +292,11 @@ namespace Tandem.MonoAdapter
                     Yaw = input.ReadSingle(), Scene = input.ReadUInt64(), Avatar = (AvatarKind)input.ReadByte(),
                     UsesGameModel = input.ReadBoolean(),
                 };
-                if (museum)
+                if (worldProtocol != 0)
                 {
-                    value.Books = input.ReadUInt16();
-                    value.BookRequest = input.ReadByte();
-                    if (value.Books > 511 || value.BookRequest > 9
-                        || (host ? value.Books != 0 : value.BookRequest != 0)) return;
+                    value.WorldState = input.ReadUInt16();
+                    value.WorldRequest = input.ReadByte();
+                    if (host ? value.WorldState != 0 : value.WorldRequest != 0) return;
                 }
                 if (!Pose.Valid(value.X) || !Pose.Valid(value.Y) || !Pose.Valid(value.Z) || !Pose.Valid(value.Yaw)
                     || value.Avatar > AvatarKind.Orb || status > 3 || status == 2

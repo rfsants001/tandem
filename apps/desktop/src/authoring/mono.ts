@@ -12,6 +12,10 @@ const exec = promisify(execFile);
 const references = ['mscorlib.dll', 'netstandard.dll', 'System.dll', 'System.Core.dll', 'UnityEngine.dll',
   'UnityEngine.CoreModule.dll', 'UnityEngine.IMGUIModule.dll', 'UnityEngine.PhysicsModule.dll'];
 const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs', 'TandemSessionHud.cs'];
+const worldAdapters: ReadonlyMap<string, { source: string; factory: string }> = new Map([
+  ['7549c3d6b806b5e0ab4411b4ffaa6023d9f0aafe2fb700e115f27a6d027d1130',
+    { source: 'TandemPoseDinoBones.cs', factory: 'DinoBonesWorld.Open(host, report)' }],
+]);
 const avatarResources = ['TandemScout.bin', 'TandemArchaeologist.bin'];
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -117,7 +121,9 @@ export class MonoAuthoring {
       throw new Error('O runtime BepInEx Mono aprovado não está incluído nesta distribuição.');
     });
     const pinned = runtimePin.parse(JSON.parse(await readFile(join(assets, 'bepinex-mono.json'), 'utf8')));
-    const sources = await Promise.all([...adapterFiles, ...avatarResources].map(async (name) => ({
+    const world = worldAdapters.get(recipe.build);
+    const compileSources = world ? [...adapterFiles, world.source] : adapterFiles;
+    const sources = await Promise.all([...compileSources, ...avatarResources].map(async (name) => ({
       name, bytes: await readFile(await safeFile(assets, name)),
     })));
     const revision = sha(JSON.stringify([recipe.options, pinned.archive, sources.map(({ bytes }) => sha(bytes))])).slice(0, 12);
@@ -143,7 +149,9 @@ export class MonoAuthoring {
         + 'internal static readonly byte[] Build = new byte[] {' + identity + '}; '
         + 'internal const int Hz = ' + recipe.options.rate + '; '
         + 'internal static readonly bool PlayerTag = ' + (recipe.options.anchor === 'player-tag') + '; '
-        + 'internal static readonly bool Amber = ' + (recipe.options.color === 'amber') + '; } }');
+        + 'internal static readonly bool Amber = ' + (recipe.options.color === 'amber') + '; '
+        + 'internal static SessionWorld OpenWorld(bool host, System.Action<string> report) { return '
+        + (world?.factory ?? 'null') + '; } } }');
       const path = 'BepInEx/plugins/Tandem.Pose.dll';
       const output = join(payload, path);
       await mkdir(resolve(output, '..'), { recursive: true });
@@ -153,7 +161,7 @@ export class MonoAuthoring {
         await exec(dotnet, [csc, '-nologo', '-noconfig', '-nostdlib+', '-target:library', '-deterministic+',
           '-out:' + output, ...[...gameRefs, loader].map((name) => '-reference:' + name),
           ...avatarResources.map((name) => '-resource:' + join(pending, name) + ',' + name),
-          ...[...adapterFiles, 'Recipe.cs'].map((name) => join(pending, name))],
+          ...[...compileSources, 'Recipe.cs'].map((name) => join(pending, name))],
         { cwd: pending, timeout: 60_000, windowsHide: true, maxBuffer: 128 * 1024 });
       } catch (error) {
         const details = (error as { stdout?: string }).stdout?.split(/\r?\n/).filter((line) => line.includes('error CS')).slice(0, 3)
@@ -172,7 +180,7 @@ export class MonoAuthoring {
       const manifest = JSON.stringify(pkg);
       await writeFile(join(pending, 'manifest.json'), manifest);
       await writeFile(join(pending, 'draft.json'), JSON.stringify({ manifest: sha(manifest), recipe, executable: analysis.executable }));
-      for (const name of [...adapterFiles, ...avatarResources, 'Recipe.cs']) await rm(join(pending, name));
+      for (const name of [...compileSources, ...avatarResources, 'Recipe.cs']) await rm(join(pending, name));
       await rename(pending, join(this.store, slug)).catch(async (error: NodeJS.ErrnoException) => {
         if (!['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(error.code ?? '') || !await this.find(slug)) throw error;
       });
