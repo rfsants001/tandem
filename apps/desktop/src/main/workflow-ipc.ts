@@ -282,6 +282,7 @@ export function registerWorkflow(
     const models = await localModels().catch(() => []);
     return {
       executable: analysis.executable, engine: analysis.engine, build: analysis.build, models,
+      worldCompatibility: Boolean(analysis.world),
       recipe: { schema: 'tandem.mono-pose/1', build: analysis.build, options: defaultMonoOptions },
     };
   });

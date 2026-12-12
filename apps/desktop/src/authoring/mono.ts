@@ -14,10 +14,14 @@ const references = ['mscorlib.dll', 'netstandard.dll', 'System.dll', 'System.Cor
 const requiredReferences = ['mscorlib.dll', 'System.dll', 'System.Core.dll', 'UnityEngine.dll'];
 const unityModules = references.filter((name) => name.startsWith('UnityEngine.') && name.endsWith('Module.dll'));
 const adapterFiles = ['TandemPoseLink.cs', 'TandemPosePlugin.cs', 'TandemPoseAvatar.cs', 'TandemPoseKayKit.cs', 'TandemSessionHud.cs'];
-const worldAdapters: ReadonlyMap<string, { source: string; factory: string }> = new Map([
-  ['7549c3d6b806b5e0ab4411b4ffaa6023d9f0aafe2fb700e115f27a6d027d1130',
-    { source: 'TandemPoseDinoBones.cs', factory: 'DinoBonesWorld.Open(host, report)' }],
-]);
+const worldAdapters = [{
+  source: 'TandemPoseDinoBones.cs',
+  factory: 'DinoBonesWorld.Open(host, report)',
+  files: [
+    { name: 'DinoMuseum.dll', sha256: '8a3959acf4ea44f934b8d095471158539108350b5a75f4c2b81f14c85d617f6e' },
+    { name: 'IndieSouls.Runtime.dll', sha256: 'a3188ea4830d1ffc37606bf14030bb38b0b1642de2e01ecba0c7672f0e045d76' },
+  ],
+}];
 const avatarResources = ['scout.bin', 'robot.bin', 'orb.bin', 'archaeologist.bin'];
 const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -83,7 +87,16 @@ export async function analyzeMono(directory: string) {
     .map((name) => managed + '/' + name)];
   const files = await Promise.all(paths.map(async (path) => ({ path, sha256: sha(await readFile(await safeFile(root, path))) })));
   const identityFiles = files.filter(({ path }) => path !== managed + '/UnityEngine.PhysicsModule.dll');
-  return { root, executable, managed, files, gameReferences, build: sha(JSON.stringify(identityFiles)), engine: detected.engine.name };
+  // Recipe identity binds the exact build. Adapter eligibility binds the assemblies
+  // that implement gameplay and saving, even if an unrelated build file changes.
+  const world = worldAdapters.find((candidate) => candidate.files.every(({ name }) => assemblies.has(name)));
+  const worldFiles = world ? await Promise.all(world.files.map(async ({ name }) => {
+    const path = managed + '/' + name;
+    return { path, sha256: sha(await readFile(await safeFile(root, path))) };
+  })) : [];
+  const verifiedWorld = world?.files.every((file, index) => file.sha256 === worldFiles[index]?.sha256) ? world : undefined;
+  return { root, executable, managed, files: [...files, ...worldFiles], gameReferences,
+    build: sha(JSON.stringify([...identityFiles, ...worldFiles])), engine: detected.engine.name, world: verifiedWorld };
 }
 
 async function compiler(root: string) {
@@ -130,12 +143,12 @@ export class MonoAuthoring {
       throw new Error('O runtime BepInEx Mono aprovado não está incluído nesta distribuição.');
     });
     const pinned = runtimePin.parse(JSON.parse(await readFile(join(assets, 'bepinex-mono.json'), 'utf8')));
-    const world = worldAdapters.get(recipe.build);
+    const world = analysis.world;
     const compileSources = world ? [...adapterFiles, world.source] : adapterFiles;
     const sources = await Promise.all([...compileSources, ...avatarResources].map(async (name) => ({
       name, bytes: await readFile(await safeFile(assets, name)),
     })));
-    const revision = sha(JSON.stringify([recipe.options, pinned.archive, sources.map(({ bytes }) => sha(bytes))])).slice(0, 12);
+    const revision = sha(JSON.stringify([recipe.options, pinned.archive, analysis.files, sources.map(({ bytes }) => sha(bytes))])).slice(0, 12);
     const slug = 'lab-' + recipe.build.slice(0, 24) + '-' + revision;
     if (expectedPackage && slug !== expectedPackage) {
       throw new Error('A receita compartilhada não corresponde a esta versão do adaptador. Atualize os dois PCs para a mesma versão do Tandem.');

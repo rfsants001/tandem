@@ -196,7 +196,9 @@
     const provider = at('authoring-provider');
     if (Array.from(provider.options).some(({ value }) => value === saved?.ai)) provider.value = saved.ai;
     at('authoring-build').hidden = at('authoring-steps').hidden = false;
-    at('authoring-status').textContent = 'Você pode gerar, colar ou usar a receita inicial para este build.';
+    at('authoring-status').textContent = result.worldCompatibility
+      ? 'Este build pode usar a interação de mundo do adaptador. Teste a partida e o save com dois PCs.'
+      : 'Este build permite testar presença e avatares. Interação de mundo e save compartilhado exigem um adaptador validado.';
     await loadRecipeModels();
   }, 'authoring-status');
   on('generate-mod-plan', async () => {
