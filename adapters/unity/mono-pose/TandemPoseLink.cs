@@ -18,6 +18,8 @@ namespace Tandem.MonoAdapter
         public ulong Scene;
         public AvatarKind Avatar;
         public bool UsesGameModel;
+        public ushort Books;
+        public byte BookRequest;
 
         public static bool Valid(float value)
         {
@@ -29,12 +31,15 @@ namespace Tandem.MonoAdapter
     {
         readonly Pose[] poses = new Pose[16];
         readonly double[] stamps = new double[16];
-        readonly double delay;
+        readonly double interval;
+        double jitter, renderTime;
         int start, count;
 
-        public PoseBuffer(double interval) { delay = interval * 2; }
+        public PoseBuffer(double interval) { this.interval = interval; }
+        public double Delay { get { return interval * 1.5 + Math.Min(interval * 1.5, jitter * 2); } }
 
-        public void Clear() { start = count = 0; }
+        public void Clear() { start = count = 0; jitter = 0; renderTime = double.NegativeInfinity; }
+        public bool Fresh(double now) { return count > 0 && now - stamps[(start + count - 1) % poses.Length] <= 500; }
 
         public void Add(Pose pose, double now)
         {
@@ -47,6 +52,8 @@ namespace Tandem.MonoAdapter
                 if (previous.Scene != pose.Scene || previous.Avatar != pose.Avatar
                     || previous.UsesGameModel != pose.UsesGameModel
                     || now - stamps[last] > 500 || x * x + y * y + z * z > 16f) Clear();
+                else
+                    jitter += (Math.Abs((now - stamps[last]) - interval) - jitter) * .15;
             }
             if (count == poses.Length)
             {
@@ -61,10 +68,10 @@ namespace Tandem.MonoAdapter
 
         public Pose Sample(double now)
         {
-            if (count == 0) return default(Pose);
+            if (!Fresh(now)) return default(Pose);
             int last = (start + count - 1) % poses.Length;
-            if (now - stamps[last] > 500) return default(Pose);
-            double target = now - delay;
+            double target = Math.Max(renderTime, now - Delay);
+            renderTime = target;
             if (target <= stamps[start]) return poses[start];
             for (int n = 1; n < count; n++)
             {
@@ -95,6 +102,7 @@ namespace Tandem.MonoAdapter
         readonly byte[] build;
         readonly bool host;
         readonly int interval;
+        readonly bool museum;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly PoseBuffer poses;
         volatile bool stopped;
@@ -104,11 +112,12 @@ namespace Tandem.MonoAdapter
         bool connected, observedMovement;
         int sent, received;
 
-        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz)
+        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, bool museum = false)
         {
             this.endpoint = endpoint;
             this.build = build;
             this.host = host;
+            this.museum = museum;
             interval = 1000 / hz;
             poses = new PoseBuffer(interval);
         }
@@ -131,6 +140,13 @@ namespace Tandem.MonoAdapter
                 rx = received;
                 return scene == SceneState.Same ? poses.Sample(clock.Elapsed.TotalMilliseconds) : default(Pose);
             }
+        }
+
+        public Pose ReadMuseum()
+        {
+            lock (gate)
+                return museum && connected && MatchScene(local, remote) == SceneState.Same
+                    && poses.Fresh(clock.Elapsed.TotalMilliseconds) ? remote : default(Pose);
         }
 
         static SceneState MatchScene(Pose a, Pose b)
@@ -205,36 +221,84 @@ namespace Tandem.MonoAdapter
             peer.SendTimeout = 2000;
             var stream = peer.GetStream();
             var input = new BinaryReader(stream);
-            var output = new BinaryWriter(stream);
-            output.Write(Protocol);
-            output.Write(build);
-            output.Flush();
-            if (input.ReadInt32() != Protocol) return;
+            var handshake = new BinaryWriter(stream);
+            int protocol = museum ? Protocol + 1 : Protocol;
+            handshake.Write(protocol);
+            handshake.Write(build);
+            handshake.Flush();
+            if (input.ReadInt32() != protocol) return;
             var identity = input.ReadBytes(build.Length);
             if (identity.Length != build.Length) return;
             for (var i = 0; i < build.Length; i++) if (identity[i] != build[i]) return;
             lock (gate) { connected = true; observedMovement = false; }
+            var writer = new Thread(() => SendPoses(peer, stream)) { IsBackground = true, Name = "Tandem pose sender" };
+            writer.Start();
+            try { ReceivePoses(input); }
+            finally
+            {
+                peer.Close();
+                writer.Join(2500);
+            }
+        }
+
+        void SendPoses(TcpClient peer, NetworkStream stream)
+        {
+            var packet = new byte[museum ? 30 : 27];
+            using (var frame = new MemoryStream(packet))
+            using (var output = new BinaryWriter(frame))
+            {
+                try
+                {
+                    while (!stopped)
+                    {
+                        long iteration = clock.ElapsedMilliseconds;
+                        Pose sample;
+                        lock (gate) sample = local;
+                        bool archaeology = sample.Avatar == AvatarKind.Archaeologist;
+                        frame.Position = 0;
+                        // Older readers treat a nonzero byte as true and render Scout for this variant.
+                        output.Write((byte)(sample.Available ? (archaeology ? 3 : 1) : 0));
+                        output.Write(sample.X); output.Write(sample.Y); output.Write(sample.Z);
+                        output.Write(sample.Yaw);
+                        output.Write(sample.Scene);
+                        output.Write((byte)(archaeology ? AvatarKind.Scout : sample.Avatar));
+                        output.Write(sample.UsesGameModel);
+                        if (museum)
+                        {
+                            output.Write(host ? sample.Books : (ushort)0);
+                            output.Write(host ? (byte)0 : sample.BookRequest);
+                        }
+                        stream.Write(packet, 0, packet.Length);
+                        lock (gate) { if (sent < int.MaxValue) sent++; }
+                        int remaining = interval - (int)(clock.ElapsedMilliseconds - iteration);
+                        if (remaining > 0) Thread.Sleep(remaining);
+                    }
+                }
+                catch (SocketException) { }
+                catch (IOException) { }
+                catch (ObjectDisposedException) { }
+                finally { peer.Close(); }
+            }
+        }
+
+        void ReceivePoses(BinaryReader input)
+        {
             Pose baseline = default(Pose);
             while (!stopped)
             {
-                long iteration = clock.ElapsedMilliseconds;
-                Pose sample;
-                lock (gate) sample = local;
-                bool archaeology = sample.Avatar == AvatarKind.Archaeologist;
-                // Older readers treat a nonzero byte as true and render Scout for this variant.
-                output.Write((byte)(sample.Available ? (archaeology ? 3 : 1) : 0));
-                output.Write(sample.X); output.Write(sample.Y); output.Write(sample.Z);
-                output.Write(sample.Yaw);
-                output.Write(sample.Scene);
-                output.Write((byte)(archaeology ? AvatarKind.Scout : sample.Avatar));
-                output.Write(sample.UsesGameModel);
-                output.Flush();
                 var status = input.ReadByte();
                 var value = new Pose {
                     Available = (status & 1) != 0, X = input.ReadSingle(), Y = input.ReadSingle(), Z = input.ReadSingle(),
                     Yaw = input.ReadSingle(), Scene = input.ReadUInt64(), Avatar = (AvatarKind)input.ReadByte(),
                     UsesGameModel = input.ReadBoolean(),
                 };
+                if (museum)
+                {
+                    value.Books = input.ReadUInt16();
+                    value.BookRequest = input.ReadByte();
+                    if (value.Books > 511 || value.BookRequest > 9
+                        || (host ? value.Books != 0 : value.BookRequest != 0)) return;
+                }
                 if (!Pose.Valid(value.X) || !Pose.Valid(value.Y) || !Pose.Valid(value.Z) || !Pose.Valid(value.Yaw)
                     || value.Avatar > AvatarKind.Orb || status > 3 || status == 2
                     || (status == 3 && value.Avatar != AvatarKind.Scout)) return;
@@ -243,7 +307,6 @@ namespace Tandem.MonoAdapter
                 {
                     remote = value;
                     poses.Add(value, clock.Elapsed.TotalMilliseconds);
-                    if (sent < int.MaxValue) sent++;
                     if (received < int.MaxValue) received++;
                     if (MatchScene(local, value) != SceneState.Same)
                     {
@@ -261,8 +324,6 @@ namespace Tandem.MonoAdapter
                         if (x * x + y * y + z * z >= 0.0625f) observedMovement = true;
                     }
                 }
-                int remaining = interval - (int)(clock.ElapsedMilliseconds - iteration);
-                if (remaining > 0) Thread.Sleep(remaining);
             }
         }
 

@@ -14,6 +14,10 @@ namespace Tandem.MonoAdapter
         bool usingGameModel;
         Material fallbackMaterial;
         Texture2D avatarTexture;
+        Transform[] gaitBones;
+        Vector3 previousPosition;
+        float gaitDistance, movementBlend;
+        bool hasPreviousPosition;
         readonly List<Mesh> snapshots = new List<Mesh>();
 
         public static bool CanReuse(Transform player)
@@ -88,7 +92,10 @@ namespace Tandem.MonoAdapter
                     BuildFallback(root.transform, current);
                 }
             }
-            root.transform.SetPositionAndRotation(new Vector3(pose.X, pose.Y, pose.Z), Quaternion.Euler(0f, pose.Yaw, 0f));
+            var position = new Vector3(pose.X, pose.Y, pose.Z);
+            var rotation = Quaternion.Euler(0f, pose.Yaw, 0f);
+            root.transform.SetPositionAndRotation(position, rotation);
+            if (gaitBones != null) AnimateGait(position, rotation, Time.unscaledDeltaTime);
             if (!root.activeSelf) root.SetActive(true);
         }
 
@@ -172,11 +179,93 @@ namespace Tandem.MonoAdapter
                     fallbackMaterial.SetTexture(textureProperty, avatarTexture);
                     var body = new GameObject("Tandem Avatar Model");
                     body.transform.SetParent(root, false);
-                    body.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    body.AddComponent<MeshRenderer>().sharedMaterial = fallbackMaterial;
+                    BuildGait(body, mesh, vertices);
                 }
             }
             return true;
+        }
+
+        void BuildGait(GameObject body, Mesh mesh, Vector3[] vertices)
+        {
+            gaitBones = new Transform[8];
+            gaitBones[0] = Bone("Body", body.transform, Vector3.zero);
+            gaitBones[1] = Bone("Chest", gaitBones[0], new Vector3(0, .88f, 0));
+            gaitBones[2] = Bone("Left thigh", gaitBones[0], new Vector3(-.115f, .76f, 0));
+            gaitBones[3] = Bone("Right thigh", gaitBones[0], new Vector3(.115f, .76f, 0));
+            gaitBones[4] = Bone("Left knee", gaitBones[2], new Vector3(0, -.35f, 0));
+            gaitBones[5] = Bone("Right knee", gaitBones[3], new Vector3(0, -.35f, 0));
+            gaitBones[6] = Bone("Left shoulder", gaitBones[1], new Vector3(-.23f, .34f, 0));
+            gaitBones[7] = Bone("Right shoulder", gaitBones[1], new Vector3(.23f, .34f, 0));
+            var bind = new Matrix4x4[gaitBones.Length];
+            for (int i = 0; i < bind.Length; i++)
+                bind[i] = gaitBones[i].worldToLocalMatrix * body.transform.localToWorldMatrix;
+            var weights = new BoneWeight[vertices.Length];
+            for (int i = 0; i < vertices.Length; i++)
+            {
+                var point = vertices[i];
+                int side = point.x < 0 ? 0 : 1;
+                if (point.y < .52f)
+                    weights[i] = Blend(4 + side, 2 + side, Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.31f, .51f, point.y)));
+                else if (point.y < .79f && Mathf.Abs(point.x) < .25f)
+                    weights[i] = Blend(2 + side, 0, Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(.61f, .79f, point.y)));
+                else
+                {
+                    float arm = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.20f, .31f, Mathf.Abs(point.x)))
+                        * Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(1.17f, 1.30f, point.y));
+                    weights[i] = Blend(6 + side, 1, arm);
+                }
+            }
+            mesh.bindposes = bind;
+            mesh.boneWeights = weights;
+            var renderer = body.AddComponent<SkinnedMeshRenderer>();
+            renderer.sharedMesh = mesh;
+            renderer.sharedMaterial = fallbackMaterial;
+            renderer.bones = gaitBones;
+            renderer.rootBone = gaitBones[0];
+            var bounds = mesh.bounds;
+            bounds.Expand(.5f);
+            renderer.localBounds = bounds;
+        }
+
+        static Transform Bone(string name, Transform parent, Vector3 position)
+        {
+            var bone = new GameObject(name).transform;
+            bone.SetParent(parent, false);
+            bone.localPosition = position;
+            return bone;
+        }
+
+        static BoneWeight Blend(int first, int second, float weight)
+        {
+            return weight >= .5f
+                ? new BoneWeight { boneIndex0 = first, weight0 = weight, boneIndex1 = second, weight1 = 1f - weight }
+                : new BoneWeight { boneIndex0 = second, weight0 = 1f - weight, boneIndex1 = first, weight1 = weight };
+        }
+
+        void AnimateGait(Vector3 position, Quaternion rotation, float delta)
+        {
+            var movement = position - previousPosition;
+            previousPosition = position;
+            movement.y = 0;
+            if (!hasPreviousPosition || movement.sqrMagnitude > 1f || delta <= 0)
+            {
+                movement = Vector3.zero;
+                gaitDistance = movementBlend = 0;
+            }
+            hasPreviousPosition = true;
+            var speed = delta > 0 ? movement.magnitude / delta : 0;
+            movementBlend = Mathf.MoveTowards(movementBlend, Mathf.Clamp01(speed / 1.8f), delta * 5f);
+            float direction = Vector3.Dot(rotation * Vector3.forward, movement) < -.005f ? -1f : 1f;
+            gaitDistance = (gaitDistance + Mathf.Min(movement.magnitude, .2f) * 6.5f * direction) % (2f * Mathf.PI);
+            float stride = Mathf.Sin(gaitDistance);
+            float lift = Mathf.Cos(gaitDistance);
+            gaitBones[1].localRotation = Quaternion.Euler(3f * movementBlend, 4f * stride * movementBlend, 0);
+            gaitBones[2].localRotation = Quaternion.Euler(31f * stride * movementBlend, 0, 0);
+            gaitBones[3].localRotation = Quaternion.Euler(-31f * stride * movementBlend, 0, 0);
+            gaitBones[4].localRotation = Quaternion.Euler(24f * Mathf.Max(0, lift) * movementBlend, 0, 0);
+            gaitBones[5].localRotation = Quaternion.Euler(24f * Mathf.Max(0, -lift) * movementBlend, 0, 0);
+            gaitBones[6].localRotation = Quaternion.Euler(-18f * stride * movementBlend, 0, 0);
+            gaitBones[7].localRotation = Quaternion.Euler(18f * stride * movementBlend, 0, 0);
         }
 
         static Vector3[] ReadVectors(BinaryReader reader, int count)
@@ -370,6 +459,8 @@ namespace Tandem.MonoAdapter
             fallbackMaterial = null;
             if (avatarTexture != null) UnityEngine.Object.Destroy(avatarTexture);
             avatarTexture = null;
+            gaitBones = null;
+            hasPreviousPosition = false;
         }
     }
 }

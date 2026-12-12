@@ -9,7 +9,9 @@ if (args.Length != 2 || !int.TryParse(args[1], out int port))
 var timeline = new PoseBuffer(50);
 timeline.Add(new Pose { Available = true, Scene = 1, X = 0, Yaw = 350 }, 0);
 timeline.Add(new Pose { Available = true, Scene = 1, X = 3, Yaw = 10 }, 80);
-var interpolated = timeline.Sample(140);
+if (timeline.Delay <= 75 || timeline.Delay > 150)
+    throw new InvalidOperationException("Jitter buffer must adapt within the delay budget");
+var interpolated = timeline.Sample(timeline.Delay + 40);
 if (interpolated.X != 1.5f || interpolated.Yaw != 360f)
     throw new InvalidOperationException("Irregularly spaced poses did not interpolate across the shortest turn");
 if (timeline.Sample(600).Available) throw new InvalidOperationException("Stale avatar was still visible");
@@ -20,9 +22,10 @@ if (timeline.Sample(610).Available) throw new InvalidOperationException("Disconn
 bool host = args[0].StartsWith("host", StringComparison.Ordinal);
 bool sceneTest = args[0].EndsWith("-scene", StringComparison.Ordinal);
 bool wrongBuild = args[0] == "wrong-build";
+bool museum = args[0].Contains("museum", StringComparison.Ordinal);
 var identity = new byte[32];
 if (wrongBuild) identity[0] = 1;
-using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, 20);
+using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, host ? 20 : 15, museum);
 if (!PoseLink.PrivateAddress(IPAddress.Loopback) || PoseLink.PrivateAddress(IPAddress.Parse("8.8.8.8")))
     throw new InvalidOperationException("Private address boundary");
 link.Start();
@@ -32,11 +35,13 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
 {
     var scene = sceneTest && !host && clock.ElapsedMilliseconds < 1200 ? 2UL : 1UL;
     link.Publish(new Pose { Available = true, Scene = scene, Avatar = host ? AvatarKind.Robot : AvatarKind.Archaeologist,
-        UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (clock.ElapsedMilliseconds < 2500 ? 0 : 5) });
+        UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (clock.ElapsedMilliseconds < 2500 ? 0 : 5),
+        Books = host ? (ushort)4 : (ushort)0, BookRequest = host ? (byte)0 : (byte)3 });
     var received = link.Read(out bool online, out bool moved, out SceneState comparison, out int sent, out int packets);
     if (comparison == SceneState.Different)
     {
-        if (received.Available || moved) throw new InvalidOperationException("Remote avatar escaped the scene boundary");
+        if (received.Available || moved || link.ReadMuseum().Available)
+            throw new InvalidOperationException("Remote avatar or interaction escaped the scene boundary");
         mismatchObserved = true;
     }
     if (wrongBuild && online) throw new InvalidOperationException("Wrong build accepted");
@@ -45,6 +50,9 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
         if (comparison != SceneState.Same || (sceneTest && !mismatchObserved)) throw new InvalidOperationException("Scene match was not verified");
         if (received.Avatar != (host ? AvatarKind.Archaeologist : AvatarKind.Robot) || received.UsesGameModel == host
             || received.Yaw != (host ? 135f : 45f)) throw new InvalidOperationException("Remote avatar identity was not preserved");
+        var world = link.ReadMuseum();
+        if (museum && (!world.Available || world.Books != (host ? 0 : 4) || world.BookRequest != (host ? 3 : 0)))
+            throw new InvalidOperationException("Authoritative museum state was not exchanged");
         Thread.Sleep(800);
         Console.WriteLine((host ? "Host" : "Guest") + " received remote movement.");
         return;
