@@ -64,6 +64,7 @@
           <div class="workflow-controls">
             <button type="button" class="button accent" id="plan-package" hidden>Revisar pacote</button>
             <button type="button" class="button" id="import-package" hidden>Importar pacote do catálogo</button>
+            <button type="button" class="button" id="export-installed-mod" hidden>Exportar mod para outro PC</button>
             <button type="button" class="button accent" id="open-session" hidden>Jogar junto</button>
             <button type="button" class="button" id="restore-package" hidden>Restaurar arquivos</button>
             <button type="button" class="button" id="restore-save" hidden>Restaurar backup do save</button>
@@ -73,10 +74,13 @@
           <section class="workflow-panel" id="mod-authoring" aria-labelledby="mod-authoring-title" hidden>
             <h3 id="mod-authoring-title" tabindex="-1">Criar mod multiplayer</h3>
             <p>Experimento Unity Mono x64 para dois jogadores. O primeiro teste mostra um marcador na posição do outro jogador.</p>
-            <div class="workflow-controls"><button type="button" class="button" id="analyze-build">Analisar build</button></div>
+            <div class="workflow-controls"><button type="button" class="button" id="analyze-build">Analisar build</button><button type="button" class="button" id="import-shared-mod">Importar mod de outro PC</button></div>
             <p id="authoring-build" hidden></p>
             <div class="stack authoring-steps" id="authoring-steps" hidden>
-              <label for="authoring-model">Modelo do Ollama</label>
+              <label for="authoring-provider">Provedor da receita</label>
+              <select id="authoring-provider" aria-describedby="authoring-provider-status"><option value="ollama">Ollama local</option><option value="codex-account">Codex · assinatura ChatGPT</option><option value="claude-api">Claude · API</option></select>
+              <p id="authoring-provider-status" role="status"></p>
+              <label for="authoring-model">Modelo</label>
               <select id="authoring-model"><option value="">Nenhum modelo local encontrado</option></select>
               <div class="workflow-controls">
                 <button type="button" class="button" id="generate-mod-plan" disabled>Gerar receita com IA</button>
@@ -112,6 +116,7 @@
               <p id="hud-status" role="status"></p>
             </fieldset>
             <ol id="review-files"></ol>
+            <button type="button" class="button" id="export-reviewed-mod" hidden>Exportar mod para outro PC</button>
             <div class="workflow-controls">
               <button type="button" class="button accent" id="apply-package">Instalar mod</button>
               <button type="button" class="button" id="cancel-package">Cancelar revisão</button>
@@ -252,11 +257,21 @@
         <div class="settings-group settings-help">
           <h3>Acesso a provedores</h3>
           <label for="setting-provider">Provedor configurado</label>
-          <select id="setting-provider" aria-describedby="provider-scope" disabled><option value="off">Nenhum</option><option value="ollama">Ollama local</option><option value="codex-api">Codex API</option><option value="codex-account">Codex assinatura</option><option value="claude-api">Claude API</option><option value="claude-account">Claude assinatura</option></select>
-          <p id="provider-scope">Codex e Claude estão disponíveis para verificar credenciais ou login no CLI.</p>
+          <select id="setting-provider" aria-describedby="provider-scope" disabled><option value="off">Nenhum</option><option value="ollama">Ollama local</option><option value="codex-api">Codex API · verificar chave</option><option value="codex-account">Codex · assinatura ChatGPT</option><option value="claude-api">Claude · API</option></select>
+          <p id="provider-scope">Para gerar receitas, use seu plano ChatGPT, o Ollama local ou uma chave do Claude Console. A API do Claude é cobrada separadamente.</p>
+          <div class="settings-group" id="chatgpt-plan-controls" hidden>
+            <label for="chatgpt-profile">Conexão do ChatGPT</label>
+            <select id="chatgpt-profile" hidden></select>
+            <p class="settings-feedback" id="chatgpt-plan-status" role="status"></p>
+            <div class="workflow-controls">
+              <button type="button" class="button accent" id="chatgpt-connect">Continuar com ChatGPT</button>
+              <button type="button" class="button" id="chatgpt-add" hidden>Adicionar conta</button>
+              <button type="button" class="button" id="chatgpt-disconnect" hidden>Desconectar</button>
+              <button type="button" class="button" id="chatgpt-usage">Gerenciar uso</button>
+            </div>
+          </div>
           <div class="settings-group" id="provider-credentials" hidden>
             <label id="provider-key-field">Chave da API<input id="provider-key" type="password" autocomplete="off" spellcheck="false"></label>
-            <p id="provider-login-help" hidden></p>
             <div class="workflow-controls">
               <button type="button" class="button" id="provider-test">Verificar acesso</button>
               <button type="button" class="button" id="provider-forget">Remover chave salva</button>

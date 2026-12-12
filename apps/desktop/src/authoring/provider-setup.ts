@@ -16,8 +16,9 @@ export async function listProviderModels(provider: ApiProvider, key: string, fet
   const endpoint = provider === 'codex-api'
     ? 'https://api.openai.com/v1/models'
     : 'https://api.anthropic.com/v1/models';
-  const headers: Record<string, string> = { authorization: 'Bearer ' + key };
-  if (provider === 'claude-api') headers['anthropic-version'] = '2026-10-21';
+  const headers: Record<string, string> = provider === 'claude-api'
+    ? { 'x-api-key': key, 'anthropic-version': '2026-10-21' }
+    : { authorization: 'Bearer ' + key };
   const response = await fetcher(endpoint, { headers, redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (response.status === 401 || response.status === 403) throw new Error('A chave foi recusada ou não tem acesso para listar modelos.');
   if (!response.ok) throw new Error('O serviço de IA não respondeu como esperado.');

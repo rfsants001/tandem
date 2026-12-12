@@ -14,7 +14,8 @@ import { LibraryIdSchema } from '../shared/library.js';
 import { GameBuildMismatch, Installer, type InstallPlan, type Package } from '../installer/transaction.js';
 import { catalogPins, readPackage, selectPackage } from '../installer/package-catalog.js';
 import { scanModPayload } from '../installer/scan.js';
-import { analyzeMono, defaultMonoOptions, MonoAuthoring, MonoRecipe } from '../authoring/mono.js';
+import { analyzeMono, defaultMonoOptions, MonoAuthoring, MonoRecipe, SharedMonoMod } from '../authoring/mono.js';
+import { ChatGPTPlan } from '../authoring/chatgpt-plan.js';
 import { compileHud, HudOptions, readHudOptions } from '../installer/hud-config.js';
 import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
@@ -81,6 +82,15 @@ export function registerWorkflow(
   ] : [join(app.getAppPath(), '../../local/packages')];
   const authoring = new MonoAuthoring(join(userData, 'generated-mods'), app.isPackaged
     ? join(process.resourcesPath, 'mono-authoring') : join(app.getAppPath(), '../../local/mono-authoring'));
+  const chatgpt = new ChatGPTPlan(join(userData, 'chatgpt-plan.credential'), {
+    async encrypt(text) {
+      if (platform !== 'win32' || !await safeStorage.isAsyncEncryptionAvailable()) {
+        throw new Error('O login do ChatGPT exige o cofre de credenciais do Windows.');
+      }
+      return safeStorage.encryptStringAsync(text);
+    },
+    async decrypt(data) { return (await safeStorage.decryptStringAsync(data)).result; },
+  }, (url) => shell.openExternal(url));
   const installer = new Installer(join(userData, 'install-journals'));
   const log = new DiagnosticLog();
   const findRoutes = createRouteFinder();
@@ -222,7 +232,7 @@ export function registerWorkflow(
       if (prior !== expected) throw new Error('A configuração do mod mudou. Revise o pacote novamente.');
     }
     prepared = { draft, pkg, plan, ...(generated ? { generated } : {}) };
-    return { ...plan, ...(options ? { hud: options } : {}) };
+    return { ...plan, ...(options ? { hud: options } : {}), ...(draft.pkg.slug.startsWith('lab-') ? { shareable: true } : {}) };
   }
 
   register('analyzeNewMod', async (...args) => {
@@ -235,8 +245,42 @@ export function registerWorkflow(
     };
   });
   register('generateNewMod', async (...args) => {
-    const [id, model] = z.tuple([LibraryIdSchema, z.string().min(1).max(160)]).parse(args);
-    return authoring.propose(await analyzeMono(await selectedTarget(id)), model);
+    const [id, model, provider = 'ollama'] = z.tuple([LibraryIdSchema, z.string().min(1).max(160),
+      z.enum(['ollama', 'codex-account', 'claude-api']).optional()]).parse(args);
+    const analysis = await analyzeMono(await selectedTarget(id));
+    if (provider === 'codex-account') return authoring.propose(analysis, model, (prompt) => chatgpt.generate(model, prompt));
+    if (provider === 'claude-api') {
+      const key = await savedKey(provider);
+      if (!key) throw new Error('Configure uma chave do Claude em Configurações.');
+      return authoring.propose(analysis, model, async (prompt) => {
+        const response = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
+          headers: { 'x-api-key': key, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' },
+          body: JSON.stringify({ model, max_tokens: 512, messages: [{ role: 'user', content: prompt }] }),
+        });
+        if (!response.ok) throw new Error('O Claude recusou a geração. Confira a chave e o modelo.');
+        const answer = z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) })
+          .parse(await response.json());
+        return answer.content.filter(({ type }) => type === 'text').map(({ text }) => text).join('');
+      });
+    }
+    return authoring.propose(analysis, model);
+  });
+  register('recipeModels', async (...args) => {
+    const [provider] = z.tuple([z.enum(['ollama', 'codex-account', 'claude-api'])]).parse(args);
+    if (provider === 'codex-account') return chatgpt.models();
+    if (provider === 'ollama') return (await localModels()).map((id) => ({ id, label: id }));
+    const key = await savedKey(provider);
+    if (!key) throw new Error('Configure uma chave do Claude em Configurações.');
+    return (await listProviderModels(provider, key)).map((id) => ({ id, label: id }));
+  });
+  register('chatgptAccount', async (...args) => {
+    const [action, id] = z.tuple([z.enum(['status', 'connect', 'select', 'disconnect', 'usage']), z.string().max(160).optional()]).parse(args);
+    if (action === 'connect') await chatgpt.connect(id);
+    if (action === 'select' && id) await chatgpt.select(id);
+    if (action === 'usage') await shell.openExternal('https://chatgpt.com/#settings/usage');
+    const revoked = action === 'disconnect' ? await chatgpt.disconnect() : true;
+    return { ...await chatgpt.status(), revoked };
   });
   register('copyModRecipe', (...args) => {
     const [recipe] = z.tuple([MonoRecipe]).parse(args);
@@ -252,6 +296,55 @@ export function registerWorkflow(
     log.add('Adaptador de movimento compilado. O teste de partida ainda é necessário.');
     return prepareReview({ target, pkg, payload, gameId });
   });
+  async function shareableMod(gameId: string) {
+    const target = await selectedTarget(gameId);
+    const installed = await installer.status(target) === 'installed' ? await installer.installedPackage(target) : null;
+    const slug = installed?.slug ?? (prepared?.draft.target === target ? prepared.pkg.slug : undefined);
+    return slug ? authoring.find(slug) : undefined;
+  }
+  register('canExportMod', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    return Boolean(await shareableMod(id));
+  });
+  register('exportMod', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const draft = await shareableMod(id);
+    if (!draft) throw new Error('Compile ou instale um mod criado no Tandem antes de exportar.');
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      title: 'Exportar receita do mod multiplayer',
+      defaultPath: draft.executable.replace(/\.exe$/i, '') + '.tandemmod',
+      filters: [{ name: 'Receita do mod Tandem', extensions: ['tandemmod'] }],
+    });
+    if (canceled || !filePath) return false;
+    const shared = SharedMonoMod.parse({ schema: 'tandem.shared-mod/1', recipe: draft.recipe, package: draft.pkg.slug });
+    await writeFile(filePath, JSON.stringify(shared, null, 2) + '\n');
+    return true;
+  });
+  register('importMod', async (...args) => {
+    const [gameId] = z.tuple([LibraryIdSchema]).parse(args);
+    const target = await selectedTarget(gameId);
+    if (await installer.status(target)) throw new Error('Restaure o pacote anterior antes de importar outro.');
+    const picked = await dialog.showOpenDialog(window, {
+      title: 'Importar receita do mod multiplayer', properties: ['openFile'],
+      filters: [{ name: 'Receita do mod Tandem', extensions: ['tandemmod'] }],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    const input = await open(picked.filePaths[0], 'r');
+    let json: unknown;
+    try {
+      const stat = await input.stat();
+      if (!stat.isFile() || stat.size > 4096) throw new Error('Arquivo de compartilhamento inválido.');
+      const bytes = Buffer.alloc(4097);
+      const { bytesRead } = await input.read(bytes, 0, bytes.length, 0);
+      if (bytesRead > 4096) throw new Error('Arquivo de compartilhamento inválido.');
+      try { json = JSON.parse(bytes.subarray(0, bytesRead).toString('utf8')); }
+      catch { throw new Error('Arquivo de compartilhamento inválido.'); }
+    } finally { await input.close(); }
+    const shared = SharedMonoMod.safeParse(json);
+    if (!shared.success) throw new Error('Arquivo de compartilhamento inválido.');
+    const { pkg, payload } = await authoring.build(target, shared.data.recipe, shared.data.package);
+    return prepareReview({ target, gameId, pkg, payload });
+  });
 
   register('detectAi', async (...args) => {
     z.tuple([]).parse(args);
@@ -265,6 +358,13 @@ export function registerWorkflow(
   function keyPath(provider: string) {
     return join(userData, provider + '.credential');
   }
+  async function savedKey(provider: ApiProvider) {
+    const encrypted = await readFile(keyPath(provider)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    return encrypted ? (await safeStorage.decryptStringAsync(encrypted)).result : undefined;
+  }
 
   register('testAiProvider', async (...args) => {
     const [provider, key] = z.tuple([z.union([ApiProvider, AccountProvider]), z.string().trim().max(512).optional()]).parse(args);
@@ -272,14 +372,7 @@ export function registerWorkflow(
     if (account.success) return { status: await testAccount(account.data, userData), models: [] };
     const api = ApiProvider.parse(provider);
     if (key && platform !== 'win32') throw new Error('O cofre de credenciais desta versão exige Windows.');
-    let credential = key;
-    if (!credential) {
-      const encrypted = await readFile(keyPath(api)).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return null;
-        throw error;
-      });
-      if (encrypted) credential = (await safeStorage.decryptStringAsync(encrypted)).result;
-    }
+    const credential = key ?? await savedKey(api);
     if (!credential) return { status: 'key-required', models: [] };
     const models = await listProviderModels(api, credential);
     if (key) {

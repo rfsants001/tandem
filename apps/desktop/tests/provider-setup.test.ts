@@ -8,7 +8,8 @@ it.each([
   const service = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ data: [{ id: 'fixture-model' }] }));
   expect(await listProviderModels(provider, 'fixture-key', service)).toEqual(['fixture-model']);
   expect(service).toHaveBeenCalledWith(url, expect.objectContaining({
-    headers: expect.objectContaining({ authorization: 'Bearer fixture-key' }), redirect: 'error',
+    headers: expect.objectContaining(provider === 'claude-api' ? { 'x-api-key': 'fixture-key' }
+      : { authorization: 'Bearer fixture-key' }), redirect: 'error',
   }));
 });
 

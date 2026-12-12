@@ -12,6 +12,7 @@
   let packageRequest = 0;
   let reviewRevision;
   let authoringAnalysis;
+  let modelRequest = 0;
   let sessionContext;
   let activeState = 'idle';
 
@@ -53,17 +54,41 @@
   function renderAiControls() {
     const provider = at('setting-provider').value;
     const apiMode = provider.endsWith('-api');
-    const account = provider.endsWith('-account');
     at('provider-key').value = '';
     at('provider-status').textContent = '';
-    at('provider-credentials').hidden = !apiMode && !account;
+    at('provider-credentials').hidden = !apiMode;
     at('provider-key-field').hidden = !apiMode;
     at('provider-forget').hidden = !apiMode;
-    at('provider-login-help').hidden = !account;
-    at('provider-login-help').textContent = provider === 'codex-account'
-      ? 'Entre no CLI oficial do Codex com a sua assinatura e volte aqui para verificar.'
-      : 'Entre no CLI oficial do Claude Code com a sua assinatura e volte aqui para verificar.';
+    at('chatgpt-plan-controls').hidden = provider !== 'codex-account';
+    if (provider === 'codex-account') updateChatGPT('status').catch((error) => {
+      at('chatgpt-plan-status').textContent = displayError(error);
+    });
   }
+  async function updateChatGPT(action, id) {
+    if (action === 'connect') at('chatgpt-plan-status').textContent = 'Conclua a autorização no navegador…';
+    const state = await api.chatgptAccount(action, id);
+    const selected = state.profiles.find((item) => item.id === state.active);
+    const field = at('chatgpt-profile');
+    field.replaceChildren(new Option('Selecione uma conexão', ''), ...state.profiles.map((item, index) =>
+      new Option((item.email || 'Conta ChatGPT') + ' · Conexão ' + (index + 1), item.id)));
+    field.value = state.active ?? '';
+    field.hidden = state.profiles.length === 0;
+    at('chatgpt-disconnect').hidden = !selected?.connected;
+    at('chatgpt-add').hidden = state.profiles.length === 0;
+    at('chatgpt-connect').textContent = selected ? 'Reconectar ao ChatGPT' : 'Continuar com ChatGPT';
+    at('chatgpt-plan-status').textContent = !state.revoked ? 'Sessão removida deste PC. Confira a revogação nas configurações do ChatGPT.'
+      : selected?.sharing ? 'Uso do plano ChatGPT habilitado.'
+        : selected?.connected ? 'Autorize o uso do plano para gerar receitas.' : 'Conecte sua conta do ChatGPT.';
+    if (authoringAnalysis && at('authoring-provider').value === 'codex-account') await loadRecipeModels();
+  }
+  on('chatgpt-connect', () => updateChatGPT('connect', at('chatgpt-profile').value || undefined), 'chatgpt-plan-status');
+  on('chatgpt-add', () => updateChatGPT('connect'), 'chatgpt-plan-status');
+  on('chatgpt-disconnect', () => updateChatGPT('disconnect'), 'chatgpt-plan-status');
+  on('chatgpt-usage', () => updateChatGPT('usage'), 'chatgpt-plan-status');
+  at('chatgpt-profile').addEventListener('change', () => {
+    const id = at('chatgpt-profile').value;
+    if (id) updateChatGPT('select', id).catch((error) => { at('chatgpt-plan-status').textContent = displayError(error); });
+  });
   at('setting-provider').addEventListener('change', renderAiControls);
   on('provider-test', async () => {
     const provider = at('setting-provider').value;
@@ -72,10 +97,7 @@
     const result = await api.testAiProvider(provider, key);
     if (at('setting-provider').value !== provider) return;
     const messages = {
-      ready: provider.endsWith('-account') ? 'Assinatura detectada no CLI.'
-        : 'Acesso à API confirmado. Modelos disponíveis: ' + result.models.length + '.',
-      login: 'Entre com sua assinatura no CLI oficial e tente novamente.',
-      missing: 'O executável oficial precisa estar disponível no PATH.',
+      ready: 'Acesso à API confirmado. Modelos disponíveis: ' + result.models.length + '.',
       'key-required': 'Informe sua chave da API para testar a conexão.',
     };
     at('provider-status').textContent = messages[result.status];
@@ -126,12 +148,37 @@
     at('copy-mod-recipe').disabled = blank;
   }
   function resetAuthoring() {
+    ++modelRequest;
     authoringAnalysis = undefined;
     at('create-mod').setAttribute('aria-expanded', 'false');
     for (const id of ['mod-authoring', 'authoring-build', 'authoring-steps']) at(id).hidden = true;
     at('authoring-status').textContent = '';
     setRecipe(null);
   }
+  async function loadRecipeModels() {
+    const request = ++modelRequest;
+    const provider = at('authoring-provider').value;
+    const model = at('authoring-model');
+    at('generate-mod-plan').disabled = model.disabled = true;
+    model.replaceChildren(new Option('Buscando modelos…', ''));
+    const feedback = at('authoring-provider-status');
+    feedback.textContent = '';
+    try {
+      const list = provider === 'ollama' && authoringAnalysis
+        ? authoringAnalysis.models.map((id) => ({ id, label: id })) : await api.recipeModels(provider);
+      if (request !== modelRequest) return;
+      model.replaceChildren(...(list.length ? list.map(({ id, label }) => new Option(label, id))
+        : [new Option('Nenhum modelo disponível', '')]));
+      at('generate-mod-plan').disabled = model.disabled = list.length === 0;
+      feedback.textContent = list.length && provider === 'codex-account' ? 'Usando o plano ChatGPT.'
+        : list.length && provider === 'claude-api' ? 'Usando sua chave do Claude Console.' : '';
+    } catch (error) {
+      if (request !== modelRequest) return;
+      model.replaceChildren(new Option('Nenhum modelo disponível', ''));
+      feedback.textContent = displayError(error);
+    }
+  }
+  at('authoring-provider').addEventListener('change', loadRecipeModels);
   at('create-mod').addEventListener('click', () => {
     const panel = at('mod-authoring');
     panel.hidden = !panel.hidden;
@@ -141,26 +188,40 @@
   on('analyze-build', async () => {
     const revision = gameRevision;
     at('authoring-steps').hidden = true;
-    at('authoring-status').textContent = 'Identificando o build e verificando os modelos locais…';
+    at('authoring-status').textContent = 'Identificando o build…';
     const result = await api.analyzeNewMod(packageTarget());
     if (revision !== gameRevision) return;
     authoringAnalysis = result;
     at('authoring-build').textContent = result.engine + ' · ' + result.executable + ' · build ' + result.build.slice(0, 12);
-    at('authoring-model').replaceChildren(...(result.models.length
-      ? result.models.map((model) => new Option(model)) : [new Option('Nenhum modelo local encontrado', '')]));
-    at('generate-mod-plan').disabled = result.models.length === 0;
+    const provider = at('authoring-provider');
+    if (Array.from(provider.options).some(({ value }) => value === saved?.ai)) provider.value = saved.ai;
     at('authoring-build').hidden = at('authoring-steps').hidden = false;
-    at('authoring-status').textContent = result.models.length ? 'Você pode gerar ou colar uma receita para este build.'
-      : 'Ollama indisponível. Você pode usar a receita inicial ou colar a do outro PC.';
+    at('authoring-status').textContent = 'Você pode gerar, colar ou usar a receita inicial para este build.';
+    await loadRecipeModels();
   }, 'authoring-status');
   on('generate-mod-plan', async () => {
     const revision = gameRevision;
     at('authoring-status').textContent = 'Gerando parâmetros para o marcador…';
-    const recipe = await api.generateNewMod(packageTarget(), at('authoring-model').value);
+    const recipe = await api.generateNewMod(packageTarget(), at('authoring-model').value, at('authoring-provider').value);
     if (revision !== gameRevision) return;
     setRecipe(recipe);
     at('authoring-status').textContent = 'Receita da IA pronta. Confira os parâmetros antes de compilar.';
   }, 'authoring-status');
+  on('import-shared-mod', async () => {
+    const revision = gameRevision;
+    const plan = await api.importMod(packageTarget());
+    if (!plan || revision !== gameRevision) return;
+    showInstallPlan(plan);
+    at('authoring-status').textContent = 'Receita importada e recompilada. Revise o pacote antes de aplicar.';
+  }, 'authoring-status');
+  for (const [id, status] of [['export-installed-mod', 'package-state'], ['export-reviewed-mod', 'install-status']]) {
+    on(id, async () => {
+      const revision = gameRevision;
+      if (await api.exportMod(packageTarget()) && revision === gameRevision) {
+        at(status).textContent = 'Arquivo exportado. No outro PC, use Importar mod de outro PC.';
+      }
+    }, status);
+  }
   on('use-mod-template', () => {
     if (!authoringAnalysis) return;
     setRecipe(authoringAnalysis.recipe);
@@ -191,6 +252,7 @@
     const supported = Boolean(entry?.profile);
     packagePhase = undefined;
     at('plan-package').hidden = true;
+    at('export-installed-mod').hidden = true;
     at('import-package').hidden = true;
     at('restore-package').hidden = true;
     at('restore-save').hidden = true;
@@ -216,6 +278,10 @@
       at('package-state').textContent = phase === 'installed' ? 'Instalação gerenciada pelo Tandem.'
         : phase ? 'Instalação incompleta. Restaure os arquivos para continuar.'
           : supported ? 'Revise o pacote antes de instalar o mod.' : '';
+      if (phase === 'installed' && api.canExportMod) {
+        const shareable = await api.canExportMod(entry.id);
+        if (request === packageRequest) at('export-installed-mod').hidden = !shareable;
+      }
     } catch (error) {
       if (request === packageRequest) at('package-state').textContent = displayError(error);
     }
@@ -246,6 +312,7 @@
     }));
     at('install-status').textContent = plan.changes.length + ' arquivos a alterar.';
     at('review-package').hidden = false;
+    at('export-reviewed-mod').hidden = !plan.shareable;
     at('apply-package').disabled = false;
     at('hud-options').hidden = !plan.hud;
     if (plan.hud) {
@@ -690,7 +757,7 @@
     saved = preferences;
     at('setting-mode').value = saved.mode;
     at('setting-theme').value = saved.theme;
-    at('setting-provider').value = saved.ai;
+    at('setting-provider').value = saved.ai === 'claude-account' ? 'claude-api' : saved.ai;
     if (automatic) {
       displayModels(models);
       at('ai-status').textContent = models.length ? 'Ollama configurado automaticamente.' : '';

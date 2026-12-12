@@ -27,6 +27,11 @@ export const MonoRecipe = z.strictObject({
   build: digest,
   options: MonoOptions,
 });
+export const SharedMonoMod = z.strictObject({
+  schema: z.literal('tandem.shared-mod/1'),
+  package: z.string().regex(/^lab-[a-f0-9]{24}-[a-f0-9]{12}$/),
+  recipe: MonoRecipe,
+});
 type Analysis = Awaited<ReturnType<typeof analyzeMono>>;
 type Recipe = z.infer<typeof MonoRecipe>;
 const pinSchema = z.strictObject({ manifest: digest, recipe: MonoRecipe, executable: z.string().regex(/^[\w .'-]+\.exe$/i) });
@@ -82,15 +87,24 @@ export class MonoAuthoring {
   constructor(private readonly store: string, private readonly assets: string,
     private readonly sdkRoot = process.env.ProgramFiles ? join(process.env.ProgramFiles, 'dotnet') : '') {}
 
-  async propose(analysis: Analysis, model: string): Promise<Recipe> {
-    if (!(await localModels()).includes(model)) throw new Error('Escolha um modelo local disponível no Ollama.');
-    const options = MonoOptions.parse(await generateOptions(model, 'Planeje um marcador visual da posição do outro jogador em um jogo Unity Mono x64. '
+  async propose(analysis: Analysis, model: string, generate?: (prompt: string) => Promise<string>): Promise<Recipe> {
+    const prompt = 'Planeje um marcador visual da posição do outro jogador em um jogo Unity Mono x64. '
       + 'Use camera por padrão e player-tag só se houver evidência. Escolha a frequência e a cor. '
-      + JSON.stringify({ engine: analysis.engine, file: analysis.executable, mechanic: 'remote-position-marker' }), MonoOptions));
+      + JSON.stringify({ engine: analysis.engine, mechanic: 'remote-position-marker' });
+    if (!generate && !(await localModels()).includes(model)) throw new Error('Escolha um modelo local disponível no Ollama.');
+    let answer: unknown;
+    if (generate) {
+      const text = await generate(prompt + '\nResponda apenas com um objeto JSON que siga este esquema. Não gere código nem comandos.\n'
+        + JSON.stringify(z.toJSONSchema(MonoOptions)));
+      try { answer = JSON.parse(text); } catch { throw new Error('A IA não retornou uma receita JSON válida.'); }
+    } else answer = await generateOptions(model, prompt, MonoOptions);
+    const validated = MonoOptions.safeParse(answer);
+    if (!validated.success) throw new Error('A IA retornou parâmetros fora do esquema da receita.');
+    const options = validated.data;
     return { schema: 'tandem.mono-pose/1', build: analysis.build, options };
   }
 
-  async build(directory: string, input: unknown) {
+  async build(directory: string, input: unknown, expectedPackage?: string) {
     const recipe = MonoRecipe.parse(input);
     const analysis = await analyzeMono(directory);
     if (analysis.build !== recipe.build) throw new Error('A receita foi criada para outro build do jogo.');
@@ -108,6 +122,9 @@ export class MonoAuthoring {
     })));
     const revision = sha(JSON.stringify([recipe.options, pinned.archive, sources.map(({ bytes }) => sha(bytes))])).slice(0, 12);
     const slug = 'lab-' + recipe.build.slice(0, 24) + '-' + revision;
+    if (expectedPackage && slug !== expectedPackage) {
+      throw new Error('A receita compartilhada não corresponde a esta versão do adaptador. Atualize os dois PCs para a mesma versão do Tandem.');
+    }
     await mkdir(this.store, { recursive: true });
     const pending = await mkdtemp(join(this.store, '.build-'));
     try {
