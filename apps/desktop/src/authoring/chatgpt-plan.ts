@@ -22,6 +22,26 @@ const random = () => randomBytes(32).toString('base64url');
 const hasPlan = (scope?: string) => scope?.split(/\s+/).includes(permission) === true;
 type Vault = { encrypt(text: string): Promise<Buffer>; decrypt(data: Buffer): Promise<string> };
 
+async function generationError(response: Response) {
+  const body = await response.json().catch(() => null);
+  const scalar = z.string().regex(/^[a-zA-Z0-9_.-]{1,100}$/);
+  const error = z.object({ error: z.object({ code: scalar.optional(), param: scalar.optional() }) })
+    .safeParse(body).data?.error;
+  const request = scalar.safeParse(response.headers.get('x-request-id')).data;
+  const context = [String(response.status), error?.code, error?.param, request].filter(Boolean).join(' · ');
+  let message = 'O ChatGPT recusou a geração. Confira a conta e o modelo.';
+  if (response.status === 429) message = 'Limite do ChatGPT atingido. Confira o uso da assinatura.';
+  else if (response.status === 401) message = 'A sessão do ChatGPT não foi aceita. Reconecte a conta em Configurações.';
+  else if (error?.code === 'subscription_sharing_user_not_eligible') {
+    message = 'A conta ou o workspace selecionado não oferece uso do plano nesta integração.';
+  } else if (response.status === 403) message = 'O ChatGPT bloqueou o acesso desta conta ou workspace.';
+  else if (response.status === 503) message = 'A geração pelo plano ChatGPT está temporariamente indisponível.';
+  else if (error?.code === 'model_not_found' || error?.param === 'model') {
+    message = 'O modelo selecionado não está disponível nesta conta. Escolha outro modelo.';
+  } else if (response.status === 400) message = 'O ChatGPT recusou os parâmetros desta geração.';
+  return new Error(message + ' (' + context + ')');
+}
+
 async function json(url: string, init?: RequestInit, fetcher = fetch) {
   const response = await fetcher(url, { signal: AbortSignal.timeout(12_000), redirect: 'error', ...init });
   if (!response.ok) {
@@ -237,11 +257,11 @@ export class ChatGPTPlan {
   async generate(model: string, prompt: string) {
     const response = await this.fetcher(resource + '/responses', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
-      headers: { authorization: 'Bearer ' + await this.access(), 'content-type': 'application/json' },
-      body: JSON.stringify({ model, input: prompt, stream: true, store: false, max_output_tokens: 2048 }),
+      headers: { authorization: 'Bearer ' + await this.access(), 'content-type': 'application/json', accept: 'text/event-stream' },
+      body: JSON.stringify({ model, input: [{ role: 'user', content: prompt }], stream: true, store: false }),
     });
-    if (response.status === 429) throw new Error('Limite do ChatGPT atingido. Confira o uso da assinatura.');
-    if (!response.ok || !response.body) throw new Error('O ChatGPT recusou a geração. Confira a conta e o modelo.');
+    if (!response.ok) throw await generationError(response);
+    if (!response.body) throw new Error('O ChatGPT retornou uma resposta vazia.');
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let text = '';
     let pending = '';

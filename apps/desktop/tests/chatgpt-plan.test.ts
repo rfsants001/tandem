@@ -14,6 +14,7 @@ it('registers via loopback, validates identity, refreshes the plan, and uses onl
   let nonce = '';
   let sawRefresh = false;
   let finished = true;
+  let rejected = false;
   const scope = 'chatgpt.tokens.use.direct resource.invoke';
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const service: typeof fetch = async (request, init) => {
@@ -47,7 +48,13 @@ it('registers via loopback, validates identity, refreshes the plan, and uses onl
         { slug: 'hidden', display_name: 'Hidden', visibility: 'hidden' }],
     });
     expect(request).toBe(api + '/responses');
-    expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'fixture', store: false, stream: true });
+    expect(init?.headers).toMatchObject({ accept: 'text/event-stream' });
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: 'fixture', input: [{ role: 'user', content: 'prompt' }], store: false, stream: true,
+    });
+    if (rejected) return Response.json({ error: {
+      code: 'subscription_sharing_unsupported_capability', param: 'input', message: 'private prompt text',
+    } }, { status: 400, headers: { 'x-request-id': 'req_fixture' } });
     return new Response('data: {"type":"response.output_text.delta","delta":"{}"}\n\n'
       + (finished ? 'data: {"type":"response.completed"}\n\n' : ''));
   };
@@ -72,6 +79,9 @@ it('registers via loopback, validates identity, refreshes the plan, and uses onl
     expect(await plan.generate('fixture', 'prompt')).toBe('{}');
     finished = false;
     await expect(plan.generate('fixture', 'prompt')).rejects.toThrow('interrompida');
+    rejected = true;
+    await expect(plan.generate('fixture', 'prompt')).rejects.toThrow(
+      /^O ChatGPT recusou os parâmetros desta geração\. \(400 · subscription_sharing_unsupported_capability · input · req_fixture\)$/);
     expect(await plan.disconnect()).toBe(true);
     expect(await plan.status()).toMatchObject({ active: id, profiles: [{ sharing: false, connected: false }] });
   } finally {
