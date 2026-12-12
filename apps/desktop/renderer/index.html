@@ -13,7 +13,6 @@
     <span class="brand"><span class="brand-mark" aria-hidden="true"></span>Tandem</span>
     <nav aria-label="Navegação principal">
       <button type="button" data-screen="library" aria-current="page">Biblioteca</button>
-      <button type="button" data-screen="catalog">Catálogo</button>
       <button type="button" data-screen="diagnostics" >Diagnóstico</button>
       <button type="button" data-screen="settings" >Configurações</button>
     </nav>
@@ -30,7 +29,11 @@
         <div><h1 id="library-title" tabindex="-1">Biblioteca</h1><p>Encontre seus jogos e veja o que falta para jogar junto.</p></div>
         <button type="button" class="button accent" id="add-folder"><span aria-hidden="true">＋</span> Adicionar pasta</button>
     </header>
-    <section class="library" aria-label="Jogos da biblioteca">
+    <div class="library-views" role="group" aria-label="Visualização da Biblioteca">
+      <button type="button" class="button" id="library-installed-view" aria-pressed="true">Meus jogos</button>
+      <button type="button" class="button" id="library-compatibility-view" aria-pressed="false" aria-controls="library-compatibility">Compatibilidade</button>
+    </div>
+    <section class="library" id="installed-list" aria-label="Jogos da biblioteca">
       <div class="toolbar">
         <label class="search-label">Buscar jogos<input type="search" id="search" placeholder="Buscar jogos"></label>
         <label>Situação<select id="game-filter">
@@ -44,7 +47,7 @@
       <ul id="games" class="game-list" aria-label="Jogos"></ul>
       <button type="button" class="button" id="refresh">Atualizar biblioteca</button>
     </section>
-    <div class="detail-column">
+    <div class="detail-column" id="installed-detail">
     <section class="detail" aria-label="Jogo selecionado">
       <div id="empty-detail" class="empty-detail">
         <h2 id="empty-title">Nenhum jogo selecionado</h2>
@@ -201,17 +204,22 @@
     </section>
     </section>
     </div>
-  </main>
-  <main class="workflow-page catalog-page" id="screen-catalog" hidden>
-    <header><h1 tabindex="-1">Catálogo</h1><p>Veja o que funciona em cada jogo e encontre builds que você pode adaptar.</p></header>
+  <section class="catalog-page" id="library-compatibility" aria-labelledby="compatibility-heading" hidden>
+    <header><h2 id="compatibility-heading">Compatibilidade por mecânica</h2><p>Compare o que já funciona, o que está em validação e o que ainda falta em cada jogo.</p></header>
     <div class="catalog-filters">
       <label><span id="catalog-search-label">Buscar jogo</span><input type="search" id="catalog-search" aria-labelledby="catalog-search-label" autocomplete="off"></label>
       <label><span id="catalog-engine-label">Engine</span><select id="catalog-engine" aria-labelledby="catalog-engine-label"><option value="">Todas</option></select></label>
-      <label><span id="catalog-genre-label">Tipo de jogo</span><select id="catalog-genre" aria-labelledby="catalog-genre-label"><option value="">Todos</option></select></label>
-      <label><span id="catalog-status-label">Compatibilidade</span><select id="catalog-status" aria-labelledby="catalog-status-label"><option value="">Todas</option><option value="verified">Verificado</option><option value="experimental">Experimental</option><option value="candidate">Pode criar mod</option><option value="needs-adaptation">Em análise</option></select></label>
+      <label><span id="catalog-feature-label">Com suporte a</span><select id="catalog-feature" aria-labelledby="catalog-feature-label"><option value="">Qualquer mecânica</option></select></label>
     </div>
     <p id="catalog-feedback" role="status"></p>
-    <ul id="catalog-games" class="catalog-grid" aria-label="Jogos do catálogo"></ul>
+    <div class="compatibility-scroll" role="region" aria-labelledby="compatibility-heading" tabindex="0">
+      <table class="compatibility-table">
+        <caption class="sr-only">Mecânicas compartilhadas por jogo</caption>
+        <thead><tr id="catalog-columns"><th scope="col">Jogo</th></tr></thead>
+        <tbody id="catalog-games"></tbody>
+      </table>
+    </div>
+    <p class="compatibility-key">Observado em jogo · Em validação · Sem suporte · Sem evidência</p>
     <details class="notice">
       <summary>O que cada engine suporta</summary>
       <ul>
@@ -220,6 +228,27 @@
         <li><strong>Unreal, Godot e outras engines</strong> · identificação na Biblioteca. A criação e a validação de mods dependem do runtime e do jogo.</li>
       </ul>
     </details>
+    <section class="workflow-panel stack" aria-labelledby="lookup-heading">
+      <h3 id="lookup-heading">Dá para adaptar este jogo?</h3>
+      <form class="catalog-lookup" id="lookup-form">
+        <label for="lookup-name">Nome do jogo</label>
+        <input type="search" id="lookup-name" maxlength="96" minlength="2" required autocomplete="off">
+        <button type="submit" class="button accent" id="lookup-search">Pesquisar</button>
+      </form>
+      <div class="workflow-controls" id="lookup-picker" hidden>
+        <label for="lookup-game">Resultado da Steam</label>
+        <select id="lookup-game"></select>
+        <button type="button" class="button" id="lookup-check">Consultar evidências</button>
+      </div>
+      <p id="lookup-feedback" role="status"></p>
+      <div id="lookup-details" hidden>
+        <dl id="lookup-facts" class="facts"></dl>
+        <div class="workflow-controls" id="lookup-sources"></div>
+        <button type="button" class="button" id="lookup-ai">Analisar com IA</button>
+        <p id="lookup-advice" role="status"></p>
+      </div>
+    </section>
+  </section>
   </main>
   <main class="workflow-page" id="screen-diagnostics" hidden>
     <header class="workflow-hero"><h1 tabindex="-1">Diagnóstico</h1><p>Eventos recentes do Tandem.</p></header>

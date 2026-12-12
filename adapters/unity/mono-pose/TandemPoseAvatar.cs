@@ -15,11 +15,15 @@ namespace Tandem.MonoAdapter
         Material fallbackMaterial;
         Texture2D avatarTexture;
         Transform[] gaitBones;
-        Transform[] robotLimbs;
+        Transform[] rigidLimbs;
         Transform orbSpin;
+        Transform orbBody;
         float shoulderRest;
         Vector3 previousPosition;
-        float gaitDistance, movementBlend;
+        float gaitDistance, movementBlend, verticalSpeed, airBlend, landingBlend, idleTime, orbAngle;
+        bool airborne;
+        enum Locomotion { Idle, Walk, Run, Jump, Fall, Land }
+        Locomotion locomotion;
         bool hasPreviousPosition;
         readonly List<Mesh> snapshots = new List<Mesh>();
 
@@ -98,8 +102,8 @@ namespace Tandem.MonoAdapter
             var position = new Vector3(pose.X, pose.Y, pose.Z);
             var rotation = Quaternion.Euler(0f, pose.Yaw, 0f);
             root.transform.SetPositionAndRotation(position, rotation);
-            if (gaitBones != null || robotLimbs != null) AnimateGait(position, rotation, Time.unscaledDeltaTime);
-            if (orbSpin != null) orbSpin.localRotation = Quaternion.Euler(3f, Time.unscaledTime * 32f, 0f);
+            if (gaitBones != null || rigidLimbs != null || orbSpin != null)
+                AnimateGait(position, rotation, Time.unscaledDeltaTime);
             if (!root.activeSelf) root.SetActive(true);
         }
 
@@ -251,35 +255,74 @@ namespace Tandem.MonoAdapter
         {
             var movement = position - previousPosition;
             previousPosition = position;
+            float elevation = movement.y;
             movement.y = 0;
-            if (!hasPreviousPosition || movement.sqrMagnitude > 1f || delta <= 0)
+            if (!hasPreviousPosition || movement.sqrMagnitude > 1f || Mathf.Abs(elevation) > 1f || delta <= 0)
             {
                 movement = Vector3.zero;
-                gaitDistance = movementBlend = 0;
+                elevation = 0;
+                gaitDistance = movementBlend = verticalSpeed = airBlend = landingBlend = idleTime = 0;
+                orbAngle = 0;
+                airborne = false;
             }
             hasPreviousPosition = true;
+            delta = Mathf.Clamp(delta, 0, .05f);
+            idleTime += delta;
             var speed = delta > 0 ? movement.magnitude / delta : 0;
-            movementBlend = Mathf.MoveTowards(movementBlend, Mathf.Clamp01(speed / 1.8f), delta * 5f);
+            verticalSpeed = Mathf.Lerp(verticalSpeed, delta > 0 ? elevation / delta : 0f, Mathf.Clamp01(delta * 14f));
+            bool wasAirborne = airborne;
+            if (wasAirborne || Mathf.Abs(verticalSpeed) > .70f)
+            {
+                RaycastHit hit;
+                bool grounded = Physics.Raycast(position + Vector3.up * .18f, Vector3.down, out hit, .31f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) && hit.normal.y >= .55f;
+                airborne = !grounded && (wasAirborne || Mathf.Abs(verticalSpeed) > .95f);
+            }
+            if (wasAirborne && !airborne) landingBlend = 1f;
+            else landingBlend = Mathf.MoveTowards(landingBlend, 0, delta * 4.5f);
+            airBlend = Mathf.MoveTowards(airBlend, airborne ? 1 : 0, delta * 9f);
+            movementBlend = Mathf.MoveTowards(movementBlend, Mathf.Clamp01(speed / 1.8f), delta * 6f);
+            locomotion = airborne ? (verticalSpeed > .10f ? Locomotion.Jump : Locomotion.Fall)
+                : landingBlend > .1f ? Locomotion.Land
+                : speed > 2.4f ? Locomotion.Run : movementBlend > .07f ? Locomotion.Walk : Locomotion.Idle;
+            var run = Mathf.InverseLerp(2.1f, 4.2f, speed);
+            var strideBlend = movementBlend * (1 - airBlend) * (1 - landingBlend * .65f);
+            float airPose = locomotion == Locomotion.Jump ? -1f : 1f;
+            float breath = Mathf.Sin(idleTime * 2.5f) * (1 - movementBlend);
             float direction = Vector3.Dot(rotation * Vector3.forward, movement) < -.005f ? -1f : 1f;
-            gaitDistance = (gaitDistance + Mathf.Min(movement.magnitude, .2f) * 6.5f * direction) % (2f * Mathf.PI);
+            gaitDistance = (gaitDistance + Mathf.Min(movement.magnitude, .2f)
+                * Mathf.Lerp(6.5f, 5.2f, run) * direction * (1 - airBlend)) % (2f * Mathf.PI);
             float stride = Mathf.Sin(gaitDistance);
             float lift = Mathf.Cos(gaitDistance);
-            if (robotLimbs != null)
+            if (orbSpin != null)
             {
-                float swing = stride * movementBlend;
-                robotLimbs[0].localRotation = Quaternion.Euler(26f * swing, 0, 0);
-                robotLimbs[1].localRotation = Quaternion.Euler(-26f * swing, 0, 0);
-                robotLimbs[2].localRotation = Quaternion.Euler(-17f * swing, 0, 0);
-                robotLimbs[3].localRotation = Quaternion.Euler(17f * swing, 0, 0);
+                orbAngle = (orbAngle + delta * (32f + 45f * run)) % 360f;
+                orbSpin.localRotation = Quaternion.Euler(3f + 11f * airBlend, orbAngle, 0f);
+                orbBody.localPosition = Vector3.up * (.025f * breath + .08f * airBlend - .10f * landingBlend);
+                orbBody.localRotation = Quaternion.Euler(13f * movementBlend + 24f * airPose * airBlend, 0, 0);
                 return;
             }
-            gaitBones[1].localRotation = Quaternion.Euler(3f * movementBlend, 4f * stride * movementBlend, 0);
-            gaitBones[2].localRotation = Quaternion.Euler(31f * stride * movementBlend, 0, 0);
-            gaitBones[3].localRotation = Quaternion.Euler(-31f * stride * movementBlend, 0, 0);
-            gaitBones[4].localRotation = Quaternion.Euler(24f * Mathf.Max(0, lift) * movementBlend, 0, 0);
-            gaitBones[5].localRotation = Quaternion.Euler(24f * Mathf.Max(0, -lift) * movementBlend, 0, 0);
-            gaitBones[6].localRotation = Quaternion.Euler(-18f * stride * movementBlend, 0, shoulderRest);
-            gaitBones[7].localRotation = Quaternion.Euler(18f * stride * movementBlend, 0, -shoulderRest);
+            if (rigidLimbs != null)
+            {
+                float swing = stride * strideBlend;
+                float leg = Mathf.Lerp(23f, 41f, run) * swing;
+                float arm = Mathf.Lerp(16f, 35f, run) * swing;
+                rigidLimbs[0].localRotation = Quaternion.Euler(leg - 19f * airBlend - 11f * landingBlend, 0, 0);
+                rigidLimbs[1].localRotation = Quaternion.Euler(-leg - 12f * airBlend - 11f * landingBlend, 0, 0);
+                rigidLimbs[2].localRotation = Quaternion.Euler(-arm + 2f * breath + 38f * airPose * airBlend, 0, 14f * airBlend);
+                rigidLimbs[3].localRotation = Quaternion.Euler(arm - 2f * breath + 38f * airPose * airBlend, 0, -14f * airBlend);
+                return;
+            }
+            gaitBones[1].localRotation = Quaternion.Euler(2f * breath + (3f + 10f * run) * strideBlend
+                + 12f * landingBlend - 9f * airPose * airBlend, 6f * stride * strideBlend, 0);
+            float step = Mathf.Lerp(29f, 49f, run) * stride * strideBlend;
+            gaitBones[2].localRotation = Quaternion.Euler(step - 19f * airBlend - 12f * landingBlend, 0, 0);
+            gaitBones[3].localRotation = Quaternion.Euler(-step - 11f * airBlend - 12f * landingBlend, 0, 0);
+            gaitBones[4].localRotation = Quaternion.Euler(28f * Mathf.Max(0, lift) * strideBlend + 28f * airBlend + 25f * landingBlend, 0, 0);
+            gaitBones[5].localRotation = Quaternion.Euler(28f * Mathf.Max(0, -lift) * strideBlend + 21f * airBlend + 25f * landingBlend, 0, 0);
+            float hands = Mathf.Lerp(20f, 42f, run) * stride * strideBlend;
+            gaitBones[6].localRotation = Quaternion.Euler(-hands + 2f * breath + 34f * airPose * airBlend, 0, shoulderRest - 16f * airBlend);
+            gaitBones[7].localRotation = Quaternion.Euler(hands - 2f * breath + 34f * airPose * airBlend, 0, -shoulderRest + 16f * airBlend);
         }
 
         static Vector3[] ReadVectors(BinaryReader reader, int count)
@@ -295,19 +338,24 @@ namespace Tandem.MonoAdapter
         void BuildScout(Transform root)
         {
             uint suit = Recipe.Amber ? 0xD18343u : 0x27AE9Bu;
+            var leftLeg = Bone("Left leg", root, new Vector3(-.15f, .68f, 0));
+            var rightLeg = Bone("Right leg", root, new Vector3(.15f, .68f, 0));
+            var leftArm = Bone("Left arm", root, new Vector3(-.30f, 1.19f, 0));
+            var rightArm = Bone("Right arm", root, new Vector3(.30f, 1.19f, 0));
+            rigidLimbs = new[] { leftLeg, rightLeg, leftArm, rightArm };
             Piece(root, Form.Rounded, 0, .98f, -.20f, .48f, .64f, .32f, 0, 0, 0, 0x345164);
             Piece(root, Form.Capsule, -.15f, .95f, -.34f, .16f, .23f, .16f, 0, 0, 0, 0x91B5AC);
             Piece(root, Form.Capsule, .15f, .95f, -.34f, .16f, .23f, .16f, 0, 0, 0, 0x91B5AC);
-            Piece(root, Form.Capsule, -.15f, .39f, 0, .23f, .32f, .23f, 0, 0, -4, 0x314957);
-            Piece(root, Form.Capsule, .15f, .39f, 0, .23f, .32f, .23f, 0, 0, 4, 0x314957);
-            Piece(root, Form.Rounded, -.16f, .11f, .055f, .25f, .21f, .36f, 0, 0, 0, 0x243744);
-            Piece(root, Form.Rounded, .16f, .11f, .055f, .25f, .21f, .36f, 0, 0, 0, 0x243744);
+            Piece(leftLeg, Form.Capsule, 0, -.29f, 0, .23f, .32f, .23f, 0, 0, -4, 0x314957);
+            Piece(rightLeg, Form.Capsule, 0, -.29f, 0, .23f, .32f, .23f, 0, 0, 4, 0x314957);
+            Piece(leftLeg, Form.Rounded, -.01f, -.57f, .055f, .25f, .21f, .36f, 0, 0, 0, 0x243744);
+            Piece(rightLeg, Form.Rounded, .01f, -.57f, .055f, .25f, .21f, .36f, 0, 0, 0, 0x243744);
             Piece(root, Form.Rounded, 0, .96f, 0, .57f, .63f, .36f, 0, 0, 0, suit);
             Piece(root, Form.Rounded, 0, .76f, .075f, .51f, .12f, .30f, 0, 0, 0, 0x2B4A53);
-            Piece(root, Form.Rounded, -.35f, .98f, 0, .18f, .52f, .22f, 0, 0, -13, 0x5ABFA8);
-            Piece(root, Form.Rounded, .35f, .98f, 0, .18f, .52f, .22f, 0, 0, 13, 0x5ABFA8);
-            Piece(root, Form.Sphere, -.40f, .72f, .02f, .17f, .20f, .18f, 0, 0, 0, 0x324A56);
-            Piece(root, Form.Sphere, .40f, .72f, .02f, .17f, .20f, .18f, 0, 0, 0, 0x324A56);
+            Piece(leftArm, Form.Rounded, -.05f, -.21f, 0, .18f, .52f, .22f, 0, 0, -13, 0x5ABFA8);
+            Piece(rightArm, Form.Rounded, .05f, -.21f, 0, .18f, .52f, .22f, 0, 0, 13, 0x5ABFA8);
+            Piece(leftArm, Form.Sphere, -.10f, -.47f, .02f, .17f, .20f, .18f, 0, 0, 0, 0x324A56);
+            Piece(rightArm, Form.Sphere, .10f, -.47f, .02f, .17f, .20f, .18f, 0, 0, 0, 0x324A56);
             Piece(root, Form.Rounded, 0, 1.07f, .176f, .31f, .14f, .07f, 0, 0, 0, 0xC8EFE1);
             Piece(root, Form.Rounded, .078f, 1.07f, .216f, .09f, .034f, .025f, 0, 0, 0, 0xF8C963);
             Piece(root, Form.Sphere, 0, 1.52f, 0, .53f, .48f, .50f, 0, 0, 0, 0xF0EEE0);
@@ -323,7 +371,7 @@ namespace Tandem.MonoAdapter
             var rightLeg = Bone("Right leg", root, new Vector3(.16f, .67f, 0));
             var leftArm = Bone("Left arm", root, new Vector3(-.32f, 1.16f, 0));
             var rightArm = Bone("Right arm", root, new Vector3(.32f, 1.16f, 0));
-            robotLimbs = new[] { leftLeg, rightLeg, leftArm, rightArm };
+            rigidLimbs = new[] { leftLeg, rightLeg, leftArm, rightArm };
             Piece(leftLeg, Form.Capsule, 0, -.25f, 0, .16f, .29f, .17f, 0, 0, 6, 0x4B416C);
             Piece(rightLeg, Form.Capsule, 0, -.25f, 0, .16f, .29f, .17f, 0, 0, -6, 0x4B416C);
             Piece(leftLeg, Form.Rounded, -.01f, -.555f, .064f, .26f, .22f, .35f, 0, 0, 0, 0x959CDD);
@@ -348,6 +396,8 @@ namespace Tandem.MonoAdapter
 
         void BuildOrb(Transform root)
         {
+            orbBody = Bone("Orb body", root, Vector3.zero);
+            root = orbBody;
             orbSpin = Bone("Rotating rings", root, new Vector3(0, 1.02f, 0));
             Piece(root, Form.Sphere, 0, 1.02f, 0, .60f, .60f, .60f, 0, 0, 0, 0x7656CB);
             Piece(orbSpin, Form.Ring, 0, 0, 0, .89f, .80f, .89f, 47, -15, -25, 0xCBADFF);
@@ -480,8 +530,9 @@ namespace Tandem.MonoAdapter
             if (avatarTexture != null) UnityEngine.Object.Destroy(avatarTexture);
             avatarTexture = null;
             gaitBones = null;
-            robotLimbs = null;
+            rigidLimbs = null;
             orbSpin = null;
+            orbBody = null;
             hasPreviousPosition = false;
         }
     }

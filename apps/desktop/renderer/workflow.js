@@ -466,6 +466,7 @@
   async function openSession() {
     if (!sessionContext && packagePhase !== 'installed') return;
     if (at('screen-library').hidden) showScreen('library');
+    at('library-installed-view').click();
     at('screen-play').hidden = false;
     at('session-game').textContent = sessionContext?.name ?? game.name;
     at('session-title').focus();

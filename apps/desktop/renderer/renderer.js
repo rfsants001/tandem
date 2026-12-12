@@ -100,8 +100,11 @@ function renderList() {
   }
 }
 
-const catalogLabels = { verified: 'Verificado', experimental: 'Experimental',
-  candidate: 'Pode criar mod', 'needs-adaptation': 'Em análise' };
+const catalogFeatures = {
+  presence: 'Presença', avatars: 'Avatares', world: 'Interação', progress: 'Progresso', 'host-save': 'Save do host',
+};
+const catalogLabels = { observed: 'Observado', experimental: 'Em validação',
+  unavailable: 'Sem suporte', unknown: 'Sem evidência' };
 let discovered;
 let loadingCatalog = false;
 
@@ -110,47 +113,36 @@ function normalizeCatalog(value) {
 }
 
 function renderCatalog() {
-  const used = new Set();
   const records = discovered.map((game) => {
     const matches = entries.filter((entry) => (game.steamId && entry.id === 'steam-' + game.steamId)
       || entry.executable?.path.split(/[\\/]/).pop()?.toLowerCase() === game.executable.toLowerCase());
     const installed = matches.find((entry) => entry.status === 'verified') ?? matches[0];
-    for (const match of matches) used.add(match.id);
-    return { ...game, status: installed?.status === 'verified' ? 'verified' : game.status, installed };
+    return { ...game, installed };
   });
-  for (const game of entries) {
-    if (used.has(game.id) || game.status === 'unavailable') continue;
-    const candidate = game.status === 'needs-adaptation' && /^Unity \(Mono(?:, legacy)?\)$/.test(game.engine)
-      && game.executable?.machine === 'x64';
-    records.push({ name: game.name, engine: game.engine, genre: 'Sem classificação', installed: game,
-      capabilities: game.compatibility?.capabilities ?? [], details: game.reason,
-      status: candidate ? 'candidate' : game.status });
-  }
-  for (const [filter, field, defaultLabel] of [['catalog-engine', 'engine', 'Todas'], ['catalog-genre', 'genre', 'Todos']]) {
-    const control = elements[filter];
-    const previous = control.value;
-    const values = [...new Set(records.map((game) => game[field]))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
-    control.replaceChildren(new Option(defaultLabel, ''), ...values.map((value) => new Option(value)));
-    if (values.includes(previous)) control.value = previous;
-  }
+  const control = elements['catalog-engine'];
+  const previous = control.value;
+  const engines = [...new Set(records.map(({ engine }) => engine))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  control.replaceChildren(new Option('Todas', ''), ...engines.map((engine) => new Option(engine)));
+  if (engines.includes(previous)) control.value = previous;
   const query = normalizeCatalog(elements['catalog-search'].value.trim());
   const engine = elements['catalog-engine'].value;
-  const genre = elements['catalog-genre'].value;
-  const state = elements['catalog-status'].value;
+  const feature = elements['catalog-feature'].value;
   const visible = records.filter((game) =>
-    (!engine || game.engine === engine) && (!genre || game.genre === genre) && (!state || state === game.status)
+    (!engine || game.engine === engine) && (!feature || ['observed', 'experimental'].includes(game.matrix[feature]))
     && [game.name, game.engine, game.genre, ...game.capabilities].some((text) => normalizeCatalog(text).includes(query)));
   elements['catalog-feedback'].textContent = visible.length ? (visible.length === 1 ? '1 jogo' : visible.length + ' jogos')
     : 'Nenhum jogo corresponde aos filtros.';
   elements['catalog-games'].replaceChildren(...visible.map((game) => {
-    const item = node('li', '', 'catalog-card');
-    const badge = node('span', catalogLabels[game.status], 'status');
-    badge.dataset.state = game.status === 'candidate' ? 'needs-adaptation' : game.status;
-    item.append(badge, node('h2', game.name), node('p', game.engine + ' · ' + game.genre), node('p', game.details));
+    const item = node('tr');
+    const title = node('th', game.name);
+    title.scope = 'row';
+    title.append(node('small', game.engine + ' · ' + game.genre));
+    const more = node('details');
+    more.append(node('summary', 'Escopo e origem'), node('p', game.details));
     if (game.capabilities.length) {
       const list = node('ul');
       list.append(...game.capabilities.map((text) => node('li', text)));
-      item.append(list);
+      more.append(list);
     }
     if (game.installed) {
       const button = node('button', 'Ver na Biblioteca', 'button');
@@ -159,21 +151,44 @@ function renderCatalog() {
         selectedId = game.installed.id;
         elements.search.value = '';
         elements['game-filter'].value = 'all';
-        document.querySelector('[data-screen="library"]').click();
+        showLibraryMode(false);
         renderList();
         renderDetails();
         elements['selected-title'].setAttribute('tabindex', '-1');
         elements['selected-title'].focus();
       });
-      item.append(button);
-    } else {
-      item.append(node('p', 'Jogo não detectado neste PC.'));
-    }
+      more.append(button);
+    } else more.append(node('p', 'Jogo não detectado neste PC.'));
+    title.append(more);
+    item.append(title, ...Object.keys(catalogFeatures).map((id) => {
+      const value = game.matrix[id] || 'unknown';
+      const label = node('span', catalogLabels[value], 'status');
+      label.dataset.state = { observed: 'verified', experimental: 'experimental',
+        unavailable: 'unavailable', unknown: 'needs-adaptation' }[value];
+      const cell = node('td');
+      cell.append(label);
+      return cell;
+    }));
     return item;
   }));
 }
 
-document.querySelector('[data-screen="catalog"]').addEventListener('click', async () => {
+function showLibraryMode(compatibility) {
+  elements['library-installed-view'].setAttribute('aria-pressed', String(!compatibility));
+  elements['library-compatibility-view'].setAttribute('aria-pressed', String(compatibility));
+  for (const id of ['installed-list', 'installed-detail', 'add-folder']) elements[id].hidden = compatibility;
+  elements['library-compatibility'].hidden = !compatibility;
+}
+elements['library-installed-view'].addEventListener('click', () => showLibraryMode(false));
+document.querySelector('[data-screen="library"]').addEventListener('click', () => showLibraryMode(false));
+for (const [id, label] of Object.entries(catalogFeatures)) {
+  const header = node('th', label);
+  header.scope = 'col';
+  elements['catalog-columns'].append(header);
+  elements['catalog-feature'].add(new Option(label, id));
+}
+elements['library-compatibility-view'].addEventListener('click', async () => {
+  showLibraryMode(true);
   if (discovered) { renderCatalog(); return; }
   if (loadingCatalog) return;
   loadingCatalog = true;
@@ -185,8 +200,84 @@ document.querySelector('[data-screen="catalog"]').addEventListener('click', asyn
     elements['catalog-feedback'].textContent = 'Não foi possível carregar o catálogo.';
   } finally { loadingCatalog = false; }
 });
-for (const id of ['catalog-search', 'catalog-engine', 'catalog-genre', 'catalog-status'])
+for (const id of ['catalog-search', 'catalog-engine', 'catalog-feature'])
   elements[id].addEventListener(id === 'catalog-search' ? 'input' : 'change', () => { if (discovered) renderCatalog(); });
+
+const lookup = window.tandem.workflow;
+let lookupRevision = 0;
+let researchedId;
+const lookupMessage = (error) => {
+  const message = error instanceof Error ? error.message : '';
+  return message.includes('Error: ') ? message.slice(message.lastIndexOf('Error: ') + 7)
+    : 'A consulta não pôde ser concluída. Tente novamente.';
+};
+elements['lookup-form'].addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const revision = ++lookupRevision;
+  const feedback = elements['lookup-feedback'];
+  const field = elements['lookup-game'];
+  elements['lookup-picker'].hidden = elements['lookup-details'].hidden = true;
+  elements['lookup-search'].disabled = true;
+  feedback.textContent = 'Pesquisando na Steam…';
+  try {
+    const results = await lookup.searchCatalogGames(elements['lookup-name'].value.trim());
+    if (revision !== lookupRevision) return;
+    field.replaceChildren(...results.map(({ name, id }) => new Option(name, id)));
+    elements['lookup-picker'].hidden = !results.length;
+    feedback.textContent = results.length ? 'Selecione o jogo para consultar as evidências.' : 'Nenhum jogo encontrado na Steam.';
+  } catch (error) { feedback.textContent = lookupMessage(error); }
+  finally { elements['lookup-search'].disabled = false; }
+});
+elements['lookup-game'].addEventListener('change', () => {
+  ++lookupRevision;
+  elements['lookup-details'].hidden = true;
+  elements['lookup-feedback'].textContent = 'Selecione Consultar evidências.';
+});
+elements['lookup-check'].addEventListener('click', async () => {
+  const id = elements['lookup-game'].value;
+  if (!id) return;
+  const revision = ++lookupRevision;
+  const button = elements['lookup-check'];
+  const feedback = elements['lookup-feedback'];
+  button.disabled = true;
+  elements['lookup-details'].hidden = true;
+  feedback.textContent = 'Conferindo ficha, engine e registros do Tandem…';
+  try {
+    const game = await lookup.lookupCatalogGame(id);
+    if (revision !== lookupRevision) return;
+    renderFacts(elements['lookup-facts'], [
+      ['Jogo', game.name], ['Engine', game.engines.join(', ') || 'Sem referência pública localizada'],
+      ['Co-op nativo na Steam', game.nativeCoop.join(', ') || 'Sem indicação na ficha consultada'],
+      ['Avaliação', game.assessment],
+      ...(game.evidence.length ? [['Registro do Tandem', game.evidence.join(' · ')]] : []),
+    ]);
+    elements['lookup-sources'].replaceChildren(...game.sources.map(({ label, url }) => {
+      const link = node('a', label);
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      return link;
+    }));
+    researchedId = id;
+    elements['lookup-advice'].textContent = '';
+    elements['lookup-details'].hidden = false;
+    feedback.textContent = '';
+  } catch (error) { if (revision === lookupRevision) feedback.textContent = lookupMessage(error); }
+  finally { button.disabled = false; }
+});
+elements['lookup-ai'].addEventListener('click', async () => {
+  if (!researchedId) return;
+  const revision = lookupRevision;
+  const button = elements['lookup-ai'];
+  const feedback = elements['lookup-advice'];
+  button.disabled = true;
+  feedback.textContent = 'A IA está avaliando as evidências…';
+  try {
+    const result = await lookup.adviseCatalogGame(researchedId);
+    if (revision === lookupRevision) feedback.textContent = 'Sugestão da IA · ' + result.advice;
+  } catch (error) { if (revision === lookupRevision) feedback.textContent = lookupMessage(error); }
+  finally { button.disabled = false; }
+});
 
 function renderDetails() {
   const version = ++detailVersion;

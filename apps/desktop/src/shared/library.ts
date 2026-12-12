@@ -38,6 +38,8 @@ export const DiscoveryGameSchema = z.strictObject({
   slug: z.string().regex(/^[a-z0-9-]+$/), name: z.string().min(1), engine: z.string().min(1),
   genre: z.string().min(1), steamId: z.string().regex(/^\d+$/).optional(), executable: z.string().min(1),
   status: z.enum(['experimental', 'needs-adaptation']),
+  matrix: z.record(z.enum(['presence', 'avatars', 'world', 'progress', 'host-save']),
+    z.enum(['observed', 'experimental', 'unavailable', 'unknown'])),
   capabilities: z.array(z.string().min(1)), details: z.string().min(1),
 });
 export type DiscoveryGame = z.infer<typeof DiscoveryGameSchema>;

@@ -13,18 +13,18 @@ Tandem is an open-source Windows app for bringing online co-op to games that wer
 ## What you can do
 
 - **Browse installed games.** Discover games from your local Steam library or add a folder manually. Inspect detected engines, game builds, and compatibility. Use cached Steam artwork or choose your own cover and banner.
-- **Explore the compatibility catalog.** View curated games without installing them. Filter by engine, game type and compatibility. Local Unity Mono candidates also appear, with a link back to their Library entry.
+- **Compare game compatibility.** Open **Compatibility** in the Library to compare movement, avatars, world interactions, progress and host saves. Look up games that aren't installed, inspect the evidence, and optionally ask your configured AI provider for the next verification step.
 - **Review a multiplayer mod.** See the files the package will change, validate the game build and the package hashes, and restore files managed by Tandem. The restore process preserves files that changed after installation and reports them for review.
 - **Host or join by IP.** Open **Play together** from the selected game in the Library. Use your LAN on the same network or use Tailscale or ZeroTier across networks. Tandem checks the route and reports participants once the mod confirms the session.
 - **Configure the app.** Choose a theme, VPN, and AI provider. Tandem detects Ollama when it finds a local model and selects a VPN on first run when exactly one supported provider is available.
 - **Create an experimental multiplayer mod.** Analyze the installed Unity Mono x64 build, start from the default recipe or ask a local Ollama model to suggest supported options, then compile and review the resulting package. Games with detected anti-cheat are blocked in this flow.
-- **Customize avatars and HUD.** Choose the astronaut (*Explorador*), Robot, Orb or Archaeologist. The built-in humanoids use procedural walking and ground anchoring. Robot limbs move and the Orb's rings rotate. Each PC chooses its avatar, display mode and HUD settings.
+- **Customize avatars and HUD.** Choose the Astronaut (*Explorador*), Robot, Orb or Archaeologist. Built-in models animate idle, walking, running, jumping, falling and landing according to their design. Hover or focus a card for a motion preview. Each PC chooses its avatar, display mode and HUD settings.
 - **Build a mod variant.** With Ollama configured, describe a supported rule change and review the generated configuration before applying it. The pilot can change options such as the respawn delay and ready policy. The Codex and Claude settings verify API credentials or subscription logins through their official CLIs. Variant generation currently uses Ollama.
 - **Troubleshoot a session.** Inspect runtime startup and recent Tandem events. The export summarizes diagnostics and removes sensitive values.
 
 ## Compatibility catalog
 
-**Catálogo** shows DinoBones and Can ’Em All even when they are absent from the Library. Browse by name, engine, game type or compatibility and review each entry's available multiplayer mechanics. Verified status requires matching local build evidence. An authoring candidate qualifies for analysis and compilation.
+Open **Biblioteca → Compatibilidade** to compare the supported mechanics in DinoBones and Can ’Em All, even when they aren't installed. Use **Dá para adaptar este jogo?** to search Steam by name. Tandem checks its own records and public engine references from Wikidata. **Analisar com IA** uses the configured provider to suggest the next verification step. A public listing or AI suggestion cannot establish compatibility for an untested build.
 
 | Engine | What Tandem supports |
 | --- | --- |

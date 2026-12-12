@@ -1,6 +1,9 @@
 import { ipcRenderer } from 'electron';
 
 export const workflow = {
+  searchCatalogGames: (name: string) => ipcRenderer.invoke('tandem:workflow.searchCatalogGames', name),
+  lookupCatalogGame: (id: string) => ipcRenderer.invoke('tandem:workflow.lookupCatalogGame', id),
+  adviseCatalogGame: (id: string) => ipcRenderer.invoke('tandem:workflow.adviseCatalogGame', id),
   testAiProvider: (provider: string, key?: string) => ipcRenderer.invoke('tandem:workflow.testAiProvider', provider, key),
   removeAiKey: (provider: string) => ipcRenderer.invoke('tandem:workflow.removeAiKey', provider),
   detectAi: () => ipcRenderer.invoke('tandem:workflow.detectAi'),
