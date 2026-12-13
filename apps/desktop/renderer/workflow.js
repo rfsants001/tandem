@@ -245,7 +245,8 @@
     at('authoring-status').textContent = 'Identificando o build…';
     const result = await api.analyzeNewMod(packageTarget());
     if (revision !== gameRevision) return;
-    at('authoring-build').textContent = result.engine + ' · ' + result.executable + ' · build ' + result.build.slice(0, 12);
+    at('authoring-build').textContent = result.engine + (result.build
+      ? ' · ' + result.executable + ' · build ' + result.build.slice(0, 12) : '');
     at('authoring-build').hidden = false;
     if (result.runtime === 'bepinex-il2cpp') {
       const status = {
@@ -255,6 +256,10 @@
       };
       at('review-analyzed-package').hidden = result.packageStatus !== 'matched';
       at('authoring-status').textContent = status[result.packageStatus];
+      return;
+    }
+    if (result.projectKit) {
+      at('authoring-status').textContent = 'Há arquivos de integração para projetos desta engine.';
       return;
     }
     authoringAnalysis = result;
@@ -456,11 +461,14 @@
     const found = result.mods.length > 0;
     at('mod-choice-field').hidden = at('confirm-mod-choice').hidden = !found;
     at('new-mod-choice').hidden = !result.canCreate;
+    at('export-integration-kit').hidden = !result.projectKit;
     at('confirm-mod-choice').textContent = action === 'draft' ? 'Planejar teste com este mod' : 'Revisar mod selecionado';
     at('mod-choice-summary').textContent = found ? 'Escolha o pacote que você quer usar.'
       : result.hasOtherBuild ? 'Os pacotes encontrados correspondem a outro build deste jogo.'
         : 'Nenhum pacote aprovado para este build foi encontrado.';
-    at('mod-choice-status').textContent = result.canCreate ? ''
+    at('mod-choice-status').textContent = result.projectKit
+      ? 'A integração experimental exige acesso ao projeto ou ao ponto de extensão autorizado do jogo.'
+      : result.canCreate ? ''
       : 'A autoria de um mod novo está disponível para builds Unity Mono x64.';
     if (!modDialog.open) modDialog.showModal();
     (list.querySelector('input') || (result.canCreate ? at('new-mod-choice') : at('cancel-mod-choice'))).focus();
@@ -478,6 +486,10 @@
     }
     modDialog.close();
     if (!at('review-package').hidden) at('review-title').focus();
+  }, 'mod-choice-status');
+  on('export-integration-kit', async () => {
+    if (modChoices?.revision !== gameRevision) return;
+    if (await api.exportEngineKit(packageTarget())) at('mod-choice-status').textContent = 'Arquivos exportados.';
   }, 'mod-choice-status');
   on('new-mod-choice', () => {
     if (modChoices?.revision !== gameRevision) return;

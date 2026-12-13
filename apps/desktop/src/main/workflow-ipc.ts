@@ -4,7 +4,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
 import { listSaveMarkers, markerManifest, recoverInterruptedSaveRestore, restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
-import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
 import { z } from 'zod';
@@ -39,6 +39,24 @@ async function requestGameClose(child: ChildProcess, program: string) {
       windowsHide: true, timeout: 5000, env: { ...process.env, TANDEM_SESSION_EXE: program },
     }, (error) => error ? reject(new Error('Use o menu do jogo para sair da sessão ou fechar a janela.')) : resolve());
   });
+}
+
+const engineKits = {
+  'rpg-maker': ['rpg-maker/TandemRpgPresence.js'],
+  godot: ['godot/tandem_presence.gd'],
+  unreal: ['unreal/TandemSharedSwitch.h', 'unreal/TandemSharedSwitch.cpp'],
+  gamemaker: ['gamemaker/tandem_presence.gml'],
+  'unity-il2cpp': ['unity/il2cpp-presence/TandemPresence.cs', 'unity/il2cpp-presence/build_presence.py',
+    'unity/mono-pose/TandemPoseLink.cs'],
+} as const;
+
+function integrationKit(engine: string) {
+  if (engine === 'RPG Maker MV' || engine === 'RPG Maker MZ') return 'rpg-maker';
+  if (engine === 'Godot') return 'godot';
+  if (engine === 'Unreal Engine 4 or 5') return 'unreal';
+  if (engine === 'GameMaker') return 'gamemaker';
+  if (engine === 'Unity (IL2CPP)') return 'unity-il2cpp';
+  return undefined;
 }
 
 const packageChoice = z.strictObject({
@@ -302,6 +320,27 @@ export function registerWorkflow(
     return { ...plan, ...(options ? { hud: options } : {}), ...(draft.pkg.slug.startsWith('lab-') ? { shareable: true } : {}) };
   }
 
+  register('exportEngineKit', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const detection = await detectEngine(await selectedTarget(id));
+    if (detection.signals.anticheat.length) throw new Error('Anticheat detectado neste jogo.');
+    const kit = integrationKit(detection.engine.name);
+    if (!kit) throw new Error('Esta engine ainda não tem arquivos de integração.');
+    const result = await dialog.showOpenDialog(window, {
+      title: 'Escolha onde exportar os arquivos de integração', properties: ['openDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return false;
+    const destination = await mkdtemp(join(result.filePaths[0], 'Tandem-' + kit + '-'));
+    const source = app.isPackaged ? join(process.resourcesPath, 'engine-kits') : join(app.getAppPath(), '../../adapters');
+    for (const file of engineKits[kit]) {
+      const output = join(destination, 'adapters', file);
+      await mkdir(join(output, '..'), { recursive: true });
+      await copyFile(join(source, file), output);
+    }
+    await shell.openPath(destination);
+    return true;
+  });
+
   register('analyzeNewMod', async (...args) => {
     const [id] = z.tuple([LibraryIdSchema]).parse(args);
     const target = await selectedTarget(id);
@@ -311,12 +350,13 @@ export function registerWorkflow(
       const analysis = await analyzeIl2Cpp(target);
       try {
         const pkg = await selectPackage(target, installer, catalog, packages);
-        return { ...analysis, engine: detection.engine.name, packageStatus: pkg ? 'matched' : 'unavailable' };
+        return { ...analysis, engine: detection.engine.name, projectKit: true, packageStatus: pkg ? 'matched' : 'unavailable' };
       } catch (error) {
         if (!(error instanceof GameBuildMismatch)) throw error;
-        return { ...analysis, engine: detection.engine.name, packageStatus: 'build-mismatch' };
+        return { ...analysis, engine: detection.engine.name, projectKit: true, packageStatus: 'build-mismatch' };
       }
     }
+    if (integrationKit(detection.engine.name)) return { engine: detection.engine.name, projectKit: true };
     const analysis = await analyzeMono(target);
     const models = await localModels().catch(() => []);
     return {
@@ -550,7 +590,8 @@ export function registerWorkflow(
       const title = z.object({ displayName: z.string().trim().min(1).max(100) }).safeParse(descriptor);
       return { slug: pkg.slug, version: pkg.release.version, name: title.success ? title.data.displayName : pkg.slug };
     }));
-    return { mods, canCreate: engine.suggestedRuntime === 'bepinex-mono', hasOtherBuild: Boolean(mismatch) };
+    return { mods, canCreate: engine.suggestedRuntime === 'bepinex-mono',
+      projectKit: Boolean(integrationKit(engine.engine.name)), hasOtherBuild: Boolean(mismatch) };
   });
 
   register('draftPilot', async (...args) => {

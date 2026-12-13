@@ -94,7 +94,7 @@ function signatures(root: string): Signature[] {
       name: "Unreal Engine 4 or 5", family: "Unreal Engine 4/5", runtime: "ue4ss",
       evidence: (files) => files.directories.has("paks") || extensions(files, [".utoc"]).length
         ? extensions(files, [".utoc", ".ucas", ".pak"])
-        : [],
+        : extensions(files, [".uproject"]),
     },
     {
       name: "Unity (IL2CPP)", family: "Unity", runtime: "bepinex-il2cpp",
@@ -168,14 +168,19 @@ function signatures(root: string): Signature[] {
     archive("LithTech", null, ".rez"),
     {
       name: "Godot", family: "Godot", runtime: "native",
-      evidence: (files) => magic(root, extensions(files, [".pck"]), [0x47, 0x44, 0x50, 0x43]),
+      evidence: (files) => matches(files.byName, ["project.godot"]).length ? matches(files.byName, ["project.godot"])
+        : magic(root, extensions(files, [".pck"]), [0x47, 0x44, 0x50, 0x43]),
     },
-    marker("GameMaker", "GameMaker", "data.win"),
+    {
+      name: "GameMaker", family: "GameMaker", runtime: "native",
+      evidence: (files) => [...matches(files.byName, ["data.win"]), ...extensions(files, [".yyp"])],
+    },
+    marker("RPG Maker MZ", "RPG Maker", "rmmz_core.js"),
+    marker("RPG Maker MV", "RPG Maker", "rpg_core.js"),
     {
       name: "RPG Maker", family: "RPG Maker", runtime: "native",
       evidence: (files) => [
         ...extensions(files, [".rgss3a", ".rgss2a", ".rgssad"]),
-        ...matches(files.byName, ["rpg_core.js", "rmmz_core.js"]),
       ],
     },
     marker("XNA / FNA / MonoGame", null, "fna.dll", "monogame.framework.dll", "microsoft.xna.framework.dll"),

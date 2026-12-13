@@ -45,6 +45,16 @@ extraResources:
     to: mono-authoring
     filter:
       - "*.bin"
+  - from: ../../adapters
+    to: engine-kits
+    filter:
+      - "rpg-maker/TandemRpgPresence.js"
+      - "godot/tandem_presence.gd"
+      - "unreal/TandemSharedSwitch.*"
+      - "gamemaker/tandem_presence.gml"
+      - "unity/il2cpp-presence/TandemPresence.cs"
+      - "unity/il2cpp-presence/build_presence.py"
+      - "unity/mono-pose/TandemPoseLink.cs"
 asar: true
 npmRebuild: false
 win:
