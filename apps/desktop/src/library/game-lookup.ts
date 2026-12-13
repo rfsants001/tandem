@@ -59,6 +59,7 @@ export async function lookupGame(id: string, directory: string, fetcher = fetch)
   if (!response[appId]?.success || !app.success) throw new Error('O resultado selecionado não é uma ficha de jogo disponível na Steam.');
   const { name, categories, platforms } = app.data;
   const nativeCoop = categories.filter(({ description }) => /co[- ]?op/i.test(description)).map(({ description }) => description);
+  const remotePlayTogether = categories.some(({ description }) => description.toLowerCase() === 'remote play together');
   const engines = curated ? [curated.engine] : community?.names ?? [];
   const assessment = !platforms.windows ? 'A ficha não indica uma versão Windows.'
     : curated ? 'Há uma ficha no Tandem. A instalação ainda depende do build.'
@@ -66,7 +67,7 @@ export async function lookupGame(id: string, directory: string, fetcher = fetch)
         : engines.some((value) => /unity/i.test(value)) ? 'Candidato a análise. Confirme Unity Mono ou IL2CPP no build.'
           : 'A engine tem referência pública. O suporte precisa ser demonstrado com um adaptador para o build.';
   return {
-    name, windows: platforms.windows, nativeCoop, engines, assessment,
+    name, windows: platforms.windows, nativeCoop, remotePlayTogether, engines, assessment,
     evidence: curated?.capabilities ?? [],
     sources: [{ label: 'Ficha na Steam', url: steam + '/app/' + appId },
       ...(community ? [{ label: 'Engine no Wikidata', url: community.url }] : [])],

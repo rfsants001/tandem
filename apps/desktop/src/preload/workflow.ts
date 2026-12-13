@@ -36,8 +36,12 @@ export const workflow = {
   sessionStatus: () => ipcRenderer.invoke('tandem:workflow.sessionStatus'),
   leaveSession: () => ipcRenderer.invoke('tandem:workflow.leaveSession'),
   sessionPlan: (value: unknown) => ipcRenderer.invoke('tandem:workflow.sessionPlan', value),
+  inspectInvite: (code: string) => ipcRenderer.invoke('tandem:workflow.inspectInvite', code),
+  copyInvite: () => ipcRenderer.invoke('tandem:workflow.copyInvite'),
+  launchSolo: (id: string) => ipcRenderer.invoke('tandem:workflow.launchSolo', id),
   copySessionAddress: () => ipcRenderer.invoke('tandem:workflow.copySessionAddress'),
   runtimeDiagnostic: (id?: string) => ipcRenderer.invoke('tandem:workflow.runtimeDiagnostic', id),
   diagnostic: () => ipcRenderer.invoke('tandem:workflow.diagnostic'),
+  copySessionReport: (report: string) => ipcRenderer.invoke('tandem:workflow.copySessionReport', report),
   copyDiagnostic: () => ipcRenderer.invoke('tandem:workflow.copyDiagnostic'),
 };

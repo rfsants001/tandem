@@ -62,6 +62,22 @@ const sessionSchema = z.object({
 const avatarChoice = z.enum(['scout', 'robot', 'orb', 'archaeologist']);
 const avatarMode = z.enum(['auto', 'forced']);
 const avatarPreference = z.strictObject({ avatar: avatarChoice, mode: avatarMode });
+const inviteSchema = z.strictObject({
+  gameId: LibraryIdSchema, slug: z.string().regex(/^[a-z0-9-]{1,96}$/),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/), build: z.string().regex(/^[a-f0-9]{64}$/),
+  mode: Mode, remote: z.ipv4(), port: z.int().min(1).max(65535),
+});
+const inviteCode = z.string().trim().regex(/^TDM1\.[A-Za-z0-9_-]{1,1024}$/);
+function decodeInvite(code: string) {
+  try {
+    return inviteSchema.parse(JSON.parse(Buffer.from(inviteCode.parse(code).slice(5), 'base64url').toString('utf8')));
+  } catch {
+    throw new Error('Código de convite inválido. Peça ao anfitrião um novo código.');
+  }
+}
+function buildDigest(files: Package['buildCandidate']['files']) {
+  return createHash('sha256').update(JSON.stringify([...files].sort((a, b) => a.path.localeCompare(b.path, 'en')))).digest('hex');
+}
 const request = z.strictObject({
   role: z.enum(['host', 'client']),
   mode: Mode.optional(),
@@ -69,6 +85,7 @@ const request = z.strictObject({
   remote: z.string().optional(),
   remotePort: z.int().min(1).max(65535).optional(),
   gameId: LibraryIdSchema.optional(),
+  invite: inviteCode.optional(),
 });
 
 export function registerWorkflow(
@@ -101,9 +118,10 @@ export function registerWorkflow(
   const findRoutes = createRouteFinder();
   type Draft = { target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer> };
   let prepared: { draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
-  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
+  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; invite?: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
+  let solo: ChildProcess | undefined;
   let active: {
-    child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string;
+    child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string; invite?: string;
     observe: Awaited<ReturnType<typeof observeSession>>;
     network?: NetworkSample;
   } | undefined;
@@ -666,7 +684,7 @@ export function registerWorkflow(
     const [id] = z.tuple([LibraryIdSchema]).parse(args);
     const root = await selectedTarget(id);
     const { slug, version } = await installer.installedPackage(root);
-    if (active) throw new Error('Encerre a sessão antes de restaurar um save.');
+    if (active || solo) throw new Error('Feche o jogo antes de restaurar um save.');
     const { saveDirectory, progressFile, saveTree } = await lifecycle(slug, version);
     if (saveTree) {
       const directory = saveBackups(saveTree.key);
@@ -710,8 +728,8 @@ export function registerWorkflow(
     const [avatar, preferredMode] = z.tuple([avatarChoice.optional(), avatarMode.optional()]).parse(args);
     if (platform !== 'win32') throw new Error('A sessão do jogo é iniciada pelo Tandem para Windows.');
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
-    if (active) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
-    const { root, slug, argument, mode, address, role, endpoint, avatarSelection, avatarModeSelection } = nextLaunch;
+    if (active || solo) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
+    const { root, slug, argument, mode, address, role, endpoint, invite, avatarSelection, avatarModeSelection } = nextLaunch;
     if (avatar === 'archaeologist' && !nextLaunch.archaeologistAvatar) {
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
     }
@@ -755,7 +773,7 @@ export function registerWorkflow(
       child.once('error', () => reject(new Error('Não foi possível abrir o jogo.')));
       child.once('spawn', resolve);
     });
-    active = { child, program, root, mode, address, observe, ...(role === 'host' ? { hostEndpoint: endpoint } : {}) };
+    active = { child, program, root, mode, address, observe, ...(invite ? { invite } : {}), ...(role === 'host' ? { hostEndpoint: endpoint } : {}) };
     lastStatus = 'waiting';
     child.once('exit', (code, signal) => {
       if (active?.child === child) {
@@ -816,7 +834,8 @@ export function registerWorkflow(
   register('sessionPlan', async (...args) => {
     nextLaunch = undefined;
     const [choice] = z.tuple([request]).parse(args);
-    const mode = choice.mode ?? (await preferences()).mode;
+    const invite = choice.invite && choice.role === 'client' ? decodeInvite(choice.invite) : undefined;
+    const mode = invite?.mode ?? choice.mode ?? (await preferences()).mode;
     const route = (await findRoutes()).available.find((candidate) => candidate.mode === mode && candidate.address === choice.local);
     if (!route) throw new Error('A rota de rede foi perdida. Verifique a conexão selecionada.');
     const target = choice.gameId ? await selectedTarget(choice.gameId) : await pickCopy();
@@ -825,25 +844,69 @@ export function registerWorkflow(
     const installation = await installer.installedPackage(target);
     const { session, buildCandidate } = await sessionMetadata(installation.slug, installation.version);
     if (!await routeExists(mode, route.address)) throw new Error('A rota mudou durante a seleção da cópia.');
-    await installer.verifyBuild(target, installation.buildFiles ?? buildCandidate.files);
-    if (choice.role === 'client' && (!choice.remote || !validPeer(mode, route, choice.remote))) {
+    const buildFiles = installation.buildFiles ?? buildCandidate.files;
+    await installer.verifyBuild(target, buildFiles);
+    const build = buildDigest(buildFiles);
+    if (invite && (invite.slug !== installation.slug || invite.version !== installation.version || invite.build !== build)) {
+      throw new Error('O mod ou o build instalado é diferente do anfitrião. Peça o mesmo pacote ou a receita exportada.');
+    }
+    const remote = invite?.remote ?? choice.remote;
+    const remotePort = invite?.port ?? choice.remotePort;
+    if (choice.role === 'client' && (!remote || !validPeer(mode, route, remote))) {
       throw new Error('Informe um IPv4 válido para a rede selecionada.');
     }
-    if (choice.role === 'client' && choice.remotePort !== undefined && choice.remotePort !== session.defaultPort) {
+    if (choice.role === 'client' && remotePort !== undefined && remotePort !== session.defaultPort) {
       throw new Error('A porta do convite não corresponde à porta deste mod.');
     }
-    const address = (choice.role === 'host' ? route.address : choice.remote) + ':' + session.defaultPort;
+    const address = (choice.role === 'host' ? route.address : remote) + ':' + session.defaultPort;
     const argument = choice.role === 'host' ? session.hostFlag + '=' + (session.bindAddress ? address : session.defaultPort)
       : session.joinFlag + '=' + address;
+    const code = choice.role === 'host' && choice.gameId ? 'TDM1.' + Buffer.from(JSON.stringify({
+      gameId: choice.gameId, slug: installation.slug, version: installation.version, build,
+      mode, remote: route.address, port: session.defaultPort,
+    })).toString('base64url') : undefined;
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
     nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
-      endpoint: address, avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
+      endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
       archaeologistAvatar: session.archaeologistAvatar };
-    return { address, argument, participants: null, ...(session.avatarSelection ? { avatarSelection: true } : {}),
+    return { address, argument, version: installation.version, participants: null, ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
       ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),
       ...(session.kaykitAvatars ? { kaykitAvatars: true } : {}),
       ...(choice.gameId && session.avatarSelection ? { choice: await savedAvatar(choice.gameId, session) } : {}) };
+  });
+  register('inspectInvite', (...args) => {
+    const [code] = z.tuple([inviteCode]).parse(args);
+    const invite = decodeInvite(code);
+    return { ...invite, detected: Boolean(getGameDirectory(invite.gameId)) };
+  });
+  register('copyInvite', (...args) => {
+    z.tuple([]).parse(args);
+    const code = active ? active.invite : nextLaunch?.invite;
+    if (!code) throw new Error('Prepare uma sessão como anfitrião para copiar o convite.');
+    clipboard.writeText(code);
+  });
+  registerSaveOperation('launchSolo', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    if (platform !== 'win32' || active || solo) throw new Error('Feche o jogo atual antes de abrir o modo solo.');
+    const target = await selectedTarget(id);
+    const installation = await installer.installedPackage(target);
+    const generated = await authoring.find(installation.slug);
+    if (!generated) throw new Error('O modo solo pelo Tandem está disponível para mods gerados com inicialização por argumento.');
+    await installer.verifyBuild(target, installation.buildFiles ?? generated.pkg.buildCandidate.files);
+    if (generated.save) await recoverInterruptedSaveRestore(home, generated.save.directory);
+    const child = spawn(join(target, generated.executable), [], { cwd: target, shell: false, detached: true, stdio: 'ignore' });
+    solo = child;
+    child.once('exit', () => { if (solo === child) solo = undefined; });
+    await new Promise<void>((resolve, reject) => {
+      child.once('error', () => {
+        if (solo === child) solo = undefined;
+        reject(new Error('Não foi possível abrir o modo solo.'));
+      });
+      child.once('spawn', resolve);
+    });
+    child.unref();
+    return true;
   });
   register('copySessionAddress', (...args) => {
     z.tuple([]).parse(args);
@@ -885,6 +948,10 @@ export function registerWorkflow(
   register('diagnostic', (...args) => {
     z.tuple([]).parse(args);
     return log.export();
+  });
+  register('copySessionReport', (...args) => {
+    const [report] = z.tuple([z.string().startsWith('Relatório Tandem').max(4096)]).parse(args);
+    clipboard.writeText(report);
   });
   register('copyDiagnostic', (...args) => {
     z.tuple([]).parse(args);

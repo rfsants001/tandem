@@ -129,6 +129,54 @@
       at('draft-progress').hidden = true;
     }
   }, 'draft-status');
+  function previousSession(id) {
+    try { return JSON.parse(localStorage.getItem('tandem.last-session.' + id)); }
+    catch { return null; }
+  }
+  function showPreviousSession(id, installed) {
+    const prior = installed && previousSession(id);
+    at('resume-session').hidden = at('recent-session').hidden = !prior;
+    if (prior) at('recent-session').textContent = 'Última partida · ' + new Date(prior.finished).toLocaleString('pt-BR')
+      + (prior.version ? ' · Mod ' + prior.version : '');
+  }
+  on('launch-solo', async () => {
+    if (await api.launchSolo(packageTarget())) at('package-state').textContent = 'Jogo iniciado em modo solo.';
+  }, 'package-state');
+  on('check-invite', async () => {
+    const code = at('inspect-invite').value.trim();
+    const invite = await api.inspectInvite(code);
+    if (!invite.detected && !game) {
+      at('invite-feedback').textContent = 'O jogo do convite não foi encontrado. Instale ou adicione a pasta do jogo.';
+      return;
+    }
+    if (invite.detected && game?.id !== invite.gameId) {
+      document.dispatchEvent(new CustomEvent('tandem:select-library-game', { detail: invite.gameId }));
+    }
+    if (game && packagePhase === 'installed' && (game.id === invite.gameId || !invite.detected)) {
+      await openSession();
+      at('session-role').value = 'join';
+      at('session-role').dispatchEvent(new Event('change'));
+      at('session-peer').value = code;
+      at('session-peer').focus();
+    }
+    at('invite-feedback').textContent = invite.detected
+      ? 'Jogo encontrado. Selecione-o e use o convite em Jogar junto para conferir o pacote e a rede.'
+      : 'Jogo fora da lista do convite. Selecione a instalação local e confira o pacote em Jogar junto.';
+  }, 'invite-feedback');
+  on('resume-session', async () => {
+    const prior = previousSession(packageTarget());
+    if (!prior) return;
+    await openSession();
+    at('session-role').value = prior.role === 'host' ? 'host' : 'join';
+    at('session-role').dispatchEvent(new Event('change'));
+    at('session-peer').value = prior.peer || '';
+    const routes = at('session-route');
+    const same = [...routes.options].find((option) => option.value.split('|')[0] === prior.mode);
+    if (same) routes.value = same.value;
+    renderRouteStatus();
+    at('session-status').textContent = 'Sessão anterior carregada. Revise o build e a rede para abrir.';
+  }, 'session-status');
+
   function packageTarget() {
     if (!game) throw new Error('Selecione o jogo na Biblioteca.');
     return game.id;
@@ -273,7 +321,8 @@
     at('import-package').hidden = true;
     at('restore-package').hidden = true;
     at('restore-save').hidden = true;
-    at('open-session').hidden = true;
+    at('open-session').hidden = at('launch-solo').hidden = true;
+    showPreviousSession(entry?.id, false);
     at('game-diagnostic').hidden = !entry;
     at('variant-tools').hidden = true;
     at('create-mod').hidden = true;
@@ -288,6 +337,7 @@
       at('import-package').hidden = phase !== null;
       at('restore-package').hidden = phase === null;
       at('open-session').hidden = phase !== 'installed';
+      showPreviousSession(entry.id, phase === 'installed');
       at('restore-save').hidden = phase !== 'installed';
       at('variant-tools').hidden = !supported || phase !== null;
       at('create-mod').hidden = phase !== null;
@@ -298,7 +348,7 @@
       if (phase === 'installed') {
         const [shareable, avatar] = await Promise.all([api.canExportMod?.(entry.id), api.gameAvatar?.(entry.id)]);
         if (request === packageRequest) {
-          at('export-installed-mod').hidden = !shareable;
+          at('export-installed-mod').hidden = at('launch-solo').hidden = !shareable;
           at('change-game-avatar').hidden = !avatar;
         }
       }
@@ -595,9 +645,11 @@
     event.preventDefault();
     const selected = at('session-route').value;
     if (!selected || preparing || sessionContext || packagePhase !== 'installed') return;
-    const [mode, local] = selected.split('|');
+    let [mode, local] = selected.split('|');
     const role = at('session-role').value === 'host' ? 'host' : 'client';
-    const [remote, port, extra] = at('session-peer').value.trim().split(':');
+    const peer = role === 'client' ? at('session-peer').value.trim() : '';
+    const invite = peer.startsWith('TDM1.') ? peer : undefined;
+    const [remote, port, extra] = invite ? [] : peer.split(':');
     invalidateSessionPlan();
     if (role === 'client' && (extra !== undefined || (port !== undefined && (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)))) {
       at('session-status').textContent = 'Informe o IPv4 do anfitrião, com a porta opcional.';
@@ -609,13 +661,21 @@
     preparing = true;
     renderRouteStatus();
     try {
+      if (invite) {
+        const details = await api.inspectInvite(invite);
+        const route = currentNetwork?.available.find((item) => item.mode === details.mode && item.address === local)
+          ?? currentNetwork?.available.find((item) => item.mode === details.mode);
+        if (!route) throw new Error('A rede usada no convite não está disponível neste PC.');
+        ({ mode, address: local } = route);
+        at('session-route').value = mode + '|' + local;
+      }
       const result = await api.sessionPlan({
         role, local, mode,
-        ...(role === 'client' ? { remote, ...(port === undefined ? {} : { remotePort: Number(port) }) } : {}),
+        ...(invite ? { invite } : role === 'client' ? { remote, ...(port === undefined ? {} : { remotePort: Number(port) }) } : {}),
         gameId: target.id,
       });
       if (!result || revision !== sessionRevision) return;
-      preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role,
+      preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role, mode, peer, version: result.version,
         avatarSelection: result.avatarSelection === true, avatarModeSelection: result.avatarModeSelection === true,
         archaeologistAvatar: result.archaeologistAvatar === true, kaykitAvatars: result.kaykitAvatars === true, choice: result.choice };
       at('session-address').value = result.address;
@@ -657,6 +717,37 @@
         : status.movementObserved ? 'Movimento do outro jogador recebido neste PC.'
           : 'Peça ao outro jogador para se mover.';
     const network = status.network;
+    if (sessionContext) {
+      const summary = sessionContext.summary;
+      if (summary.state !== status.state) {
+        if (status.state === 'connected') ++summary.connections;
+        summary.state = status.state;
+      }
+      if (status.scene && summary.scene !== status.scene) {
+        if (summary.scene) ++summary.sceneChanges;
+        summary.scene = status.scene;
+      }
+      if (Number.isFinite(network?.rttMs)) summary.maxRtt = Math.max(summary.maxRtt ?? 0, network.rttMs);
+      summary.lastNetwork = network || summary.lastNetwork;
+      if (status.state === 'closed') {
+        const finished = Date.now();
+        const { id, role, mode, peer, version } = sessionContext;
+        const text = [
+          'Relatório Tandem · ' + new Date(finished).toISOString(),
+          'Duração: ' + Math.round((finished - summary.started) / 1000) + ' s',
+          'Rede: ' + sessionContext.route,
+          'Conexões observadas: ' + summary.connections,
+          'Mudanças de estado de cena: ' + summary.sceneChanges,
+          'Maior RTT observado: ' + (summary.maxRtt === undefined ? 'sem amostras' : summary.maxRtt + ' ms'),
+          ...(summary.lastNetwork ? ['Pausas na última amostra: ' + summary.lastNetwork.stalls] : []),
+        ].join('\n');
+        try { localStorage.setItem('tandem.last-session.' + id, JSON.stringify({ role, mode, peer, version, finished })); }
+        catch { /* O relatório pode ser copiado mesmo com o armazenamento indisponível. */ }
+        if (game?.id === id) showPreviousSession(id, true);
+        at('session-report-text').textContent = text;
+      }
+    }
+    at('session-report').hidden = status.state !== 'closed' || !sessionContext;
     at('session-network').hidden = !network;
     if (network) at('session-network').textContent = 'Fila de rede: ' + network.backlog
       + ' · Pausas reportadas: ' + network.stalls + ' · Falhas de envio: ' + network.sendFailures
@@ -686,7 +777,7 @@
     const context = preparedSession;
     if (!context) return;
     if (!await api.launchSession(avatar, avatarMode)) return;
-    sessionContext = context;
+    sessionContext = { ...context, summary: { started: Date.now(), connections: 0, sceneChanges: 0 } };
     invalidateSessionPlan();
     at('screen-play').hidden = false;
     at('session-game').textContent = context.name;
@@ -764,12 +855,17 @@
   });
   on('copy-prepared-address', async () => {
     if (!preparedSession) return;
-    await api.copySessionAddress();
-    at('session-status').textContent = 'Endereço copiado.';
+    await (api.copyInvite ?? api.copySessionAddress)();
+    at('session-status').textContent = 'Convite copiado.';
   }, 'session-status');
   on('copy-active-address', async () => {
-    await api.copySessionAddress();
-    at('session-feedback').textContent = 'Endereço copiado.';
+    await (api.copyInvite ?? api.copySessionAddress)();
+    at('session-feedback').textContent = 'Convite copiado.';
+  }, 'session-feedback');
+
+  on('copy-session-report', async () => {
+    await api.copySessionReport(at('session-report-text').textContent);
+    at('session-feedback').textContent = 'Relatório copiado.';
   }, 'session-feedback');
 
   async function showDiagnostic() {

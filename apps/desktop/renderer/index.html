@@ -42,6 +42,13 @@
           <option value="unavailable">Indisponível</option>
         </select></label>
       </div>
+      <details class="workflow-panel stack">
+        <summary>Recebi um convite</summary>
+        <label for="inspect-invite">Código Tandem</label>
+        <input id="inspect-invite" maxlength="1029" autocomplete="off" spellcheck="false">
+        <button type="button" class="button" id="check-invite">Conferir convite</button>
+        <p id="invite-feedback" role="status"></p>
+      </details>
       <p id="game-count" role="status"></p>
       <p id="feedback" role="status"></p>
       <ul id="games" class="game-list" aria-label="Jogos"></ul>
@@ -64,12 +71,20 @@
         </div>
         <div class="detail-body">
           <p class="notice" id="selected-reason"></p>
+          <details id="installed-mechanics" class="notice" hidden>
+            <summary>Compatibilidade por mecânica</summary>
+            <dl id="installed-mechanics-facts" class="facts"></dl>
+            <p>Registro do jogo no catálogo. A instalação verifica o build deste PC.</p>
+          </details>
+          <p id="recent-session" hidden></p>
           <p id="package-state" role="status"></p>
           <div class="workflow-controls">
             <button type="button" class="button accent" id="plan-package" hidden>Revisar pacote</button>
             <button type="button" class="button" id="import-package" hidden>Importar pacote do catálogo</button>
             <button type="button" class="button" id="export-installed-mod" hidden>Exportar mod para outro PC</button>
             <button type="button" class="button" id="change-game-avatar" hidden>Trocar personagem</button>
+            <button type="button" class="button" id="launch-solo" hidden>Jogar solo</button>
+            <button type="button" class="button" id="resume-session" hidden>Continuar última partida</button>
             <button type="button" class="button accent" id="open-session" hidden>Jogar junto</button>
             <button type="button" class="button" id="restore-package" hidden>Restaurar arquivos</button>
             <button type="button" class="button" id="restore-save" hidden>Backups do save</button>
@@ -177,14 +192,14 @@
         <button type="button" class="button" id="refresh-routes">Atualizar rede</button>
       </div>
       <p id="route-status" role="status"></p>
-      <label id="peer-field" hidden>Endereço do anfitrião<input id="session-peer" placeholder="100.64.10.12 ou 100.64.10.12:27555" autocomplete="off" spellcheck="false"></label>
+      <label id="peer-field" hidden>Endereço ou convite do anfitrião<input id="session-peer" maxlength="1029" placeholder="IPv4, IPv4:porta ou código Tandem" autocomplete="off" spellcheck="false"></label>
       <button type="submit" class="button accent" id="prepare-session" disabled>Revisar sessão</button>
       <button type="button" class="button" id="close-session">Fechar painel</button>
       <p id="session-status" role="status"></p>
       <div id="session-result" hidden>
         <button type="button" class="button accent" id="launch-session">Abrir jogo</button>
         <label>Endereço da partida<input id="session-address" readonly></label>
-        <button type="button" class="button" id="copy-prepared-address" hidden>Copiar endereço</button>
+        <button type="button" class="button" id="copy-prepared-address" hidden>Copiar convite</button>
         <details><summary>Detalhes técnicos</summary><label>Argumento de inicialização<input id="session-argument" readonly></label></details>
         <p id="session-instruction"></p>
       </div>
@@ -197,11 +212,16 @@
       <ul id="session-players" aria-label="Participantes" hidden></ul>
       <dl class="facts" id="active-session-facts"><div><dt>Interface de rede</dt><dd id="active-route"></dd></div><div><dt>Endereço</dt><dd id="active-address"></dd></div></dl>
       <div class="workflow-controls">
-      <button type="button" class="button accent" id="copy-active-address" hidden>Copiar endereço</button>
+      <button type="button" class="button accent" id="copy-active-address" hidden>Copiar convite</button>
       <button type="button" class="button" id="session-diagnostic">Ver diagnóstico</button>
       <button type="button" class="button" id="dismiss-session" hidden>Fechar painel</button>
       <button class="button" id="leave-session" type="button">Sair da sessão e fechar jogo</button>
       </div>
+      <details id="session-report" hidden>
+        <summary>Relatório da partida</summary>
+        <pre id="session-report-text"></pre>
+        <button type="button" class="button" id="copy-session-report">Copiar relatório</button>
+      </details>
       <p id="session-feedback" role="status"></p>
     </section>
     </section>
@@ -374,5 +394,6 @@
   </dialog>
   <script src="workflow.js"></script>
   <script src="renderer.js"></script>
+  <script src="gamepad.js"></script>
 </body>
 </html>

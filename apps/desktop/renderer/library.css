@@ -341,3 +341,6 @@ dialog::backdrop { background: #090515b8; }
   .hero::after { display: none; }
   nav button[aria-current="page"], .game[aria-pressed="true"] { border-color: Highlight; }
 }
+
+#session-report-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+#installed-mechanics-facts { margin-block: .75rem; }

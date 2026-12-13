@@ -101,7 +101,7 @@ function renderList() {
 }
 
 const catalogFeatures = {
-  presence: 'Presença', avatars: 'Avatares', world: 'Interação', progress: 'Progresso', 'host-save': 'Save do host',
+  presence: 'Presença', avatars: 'Avatares', world: 'Interação', progress: 'Progresso', 'host-save': 'Save do host', reconnect: 'Reconexão',
 };
 const catalogLabels = { observed: 'Observado', experimental: 'Em validação',
   unavailable: 'Sem suporte', unknown: 'Sem evidência' };
@@ -248,6 +248,9 @@ elements['lookup-check'].addEventListener('click', async () => {
     renderFacts(elements['lookup-facts'], [
       ['Jogo', game.name], ['Engine', game.engines.join(', ') || 'Sem referência pública localizada'],
       ['Co-op nativo na Steam', game.nativeCoop.join(', ') || 'Sem indicação na ficha consultada'],
+      ['Remote Play Together', game.remotePlayTogether
+        ? 'Indicado na Steam. O host executa o jogo e convida pelo Steam Overlay.'
+        : 'Sem indicação na ficha consultada'],
       ['Avaliação', game.assessment],
       ...(game.evidence.length ? [['Registro do Tandem', game.evidence.join(' · ')]] : []),
     ]);
@@ -279,6 +282,26 @@ elements['lookup-ai'].addEventListener('click', async () => {
   finally { button.disabled = false; }
 });
 
+document.addEventListener('tandem:select-library-game', ({ detail }) => {
+  if (!entries.some(({ id }) => id === detail)) return;
+  selectedId = detail;
+  elements.search.value = '';
+  elements['game-filter'].value = 'all';
+  showLibraryMode(false);
+  renderList();
+  renderDetails();
+});
+
+function renderInstalledMechanics(entry) {
+  const panel = elements['installed-mechanics'];
+  const record = entry && discovered?.find((game) => entry.id === 'steam-' + game.steamId
+    || entry.executable?.path.split(/[\\/]/).pop()?.toLowerCase() === game.executable.toLowerCase());
+  panel.hidden = !record;
+  if (!record) return;
+  renderFacts(elements['installed-mechanics-facts'], Object.entries(catalogFeatures)
+    .map(([id, label]) => [label, catalogLabels[record.matrix[id] || 'unknown']]));
+}
+
 function renderDetails() {
   const version = ++detailVersion;
   const entry = entries.find(({ id }) => id === selectedId);
@@ -289,6 +312,16 @@ function renderDetails() {
   elements['art-feedback'].textContent = '';
   setArt(elements.banner, null);
   if (!entry) return;
+  if (!discovered && !loadingCatalog) {
+    loadingCatalog = true;
+    void Promise.resolve(window.tandem.library.catalog?.()).then((records) => {
+      if (!records) return;
+      discovered = records;
+      renderInstalledMechanics(entries.find(({ id }) => id === selectedId));
+      if (!elements['library-compatibility'].hidden) renderCatalog();
+    }).catch(() => {}).finally(() => { loadingCatalog = false; });
+  }
+  renderInstalledMechanics(entry);
   const compatibility = entry.compatibility;
   elements['selected-title'].textContent = entry.name;
   elements['selected-source'].textContent = sourceLabel(entry);
