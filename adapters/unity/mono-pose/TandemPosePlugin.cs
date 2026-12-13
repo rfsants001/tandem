@@ -33,7 +33,11 @@ namespace Tandem.MonoAdapter
         ulong sceneId;
         float nextModelSearch;
         bool host;
-        bool online;
+        bool online, ready, peerReady;
+        byte ping, peerPing;
+        uint pingId, peerPingId;
+        Vector3 pingPoint, peerPingPoint;
+        float pingUntil, peerPingUntil, nextPing;
         SessionWorld world;
         float nextLog;
         ConfigEntry<HudCorner> corner;
@@ -70,7 +74,7 @@ namespace Tandem.MonoAdapter
                     return;
                 }
                 link = new PoseLink(new IPEndPoint(ip, port), Recipe.Build, host, Recipe.Hz,
-                    world != null ? world.ProtocolOffset : 0);
+                    world != null ? world.ProtocolOffset : 0, true);
                 corner = Config.Bind("Interface", "SessionBadgeCorner", HudCorner.BottomRight);
                 palette = Config.Bind("Interface", "SessionBadgePalette", HudPalette.Neon);
                 size = Config.Bind("Interface", "SessionBadgeSize", HudSize.Normal);
@@ -93,6 +97,8 @@ namespace Tandem.MonoAdapter
                 player = null;
                 reusable = false;
                 nextModelSearch = 0;
+                ping = peerPing = 0;
+                peerPingId = 0;
                 avatar.Dispose();
                 if (world != null) world.Reset();
             }
@@ -138,10 +144,27 @@ namespace Tandem.MonoAdapter
                     world.Stop();
                 }
             }
+            local.Ready = ready;
+            if (local.Available && Time.unscaledTime < pingUntil)
+            {
+                local.Ping = ping; local.PingId = pingId;
+                local.PingX = pingPoint.x; local.PingY = pingPoint.y; local.PingZ = pingPoint.z;
+            }
             link.Publish(local);
+            var signals = link.ReadSignals();
+            peerReady = signals.Ready;
+            if (signals.Ping != 0 && signals.PingId != peerPingId)
+            {
+                peerPing = signals.Ping;
+                peerPingId = signals.PingId;
+                peerPingPoint = new Vector3(signals.PingX, signals.PingY, signals.PingZ);
+                peerPingUntil = Time.unscaledTime + 5f;
+            }
+            if (signals.Ping == 0) peerPing = 0;
             bool movement;
             int sent, received;
             var remote = link.Read(out online, out movement, out sceneMatch, out sent, out received);
+            if (!online) peerPingId = 0;
             avatar.Show(remote, modelAvailable ? player : null);
             if (Time.realtimeSinceStartup < nextLog) return;
             nextLog = Time.realtimeSinceStartup + 2f;
@@ -181,8 +204,41 @@ namespace Tandem.MonoAdapter
 
         void OnGUI()
         {
-            if (link == null || Event.current.type != EventType.Repaint) return;
+            if (link == null) return;
+            if (Event.current.type == EventType.KeyDown)
+            {
+                var key = Event.current.keyCode;
+                if (key == KeyCode.F7) { ready = !ready; Event.current.Use(); }
+                else if ((int)key >= (int)KeyCode.F8 && (int)key <= (int)KeyCode.F10 && Time.unscaledTime >= nextPing)
+                {
+                    var camera = Camera.main;
+                    if (camera == null || sceneId == 0) return;
+                    var ray = camera.ViewportPointToRay(new Vector3(.5f, .5f));
+                    RaycastHit hit;
+                    var target = Physics.Raycast(ray, out hit, 35f, Physics.DefaultRaycastLayers,
+                        QueryTriggerInteraction.Ignore) ? hit.point : ray.GetPoint(10f);
+                    if (!Pose.Valid(target.x) || !Pose.Valid(target.y) || !Pose.Valid(target.z)) return;
+                    pingPoint = target;
+                    ping = (byte)(1 + (int)key - (int)KeyCode.F8);
+                    if (++pingId == 0) ++pingId;
+                    nextPing = Time.unscaledTime + 1f;
+                    pingUntil = Time.unscaledTime + 5f;
+                    Event.current.Use();
+                }
+                return;
+            }
+            if (Event.current.type != EventType.Repaint) return;
             DrawStatus();
+            if (corner.Value == HudCorner.Off || peerPing == 0 || Time.unscaledTime >= peerPingUntil) return;
+            var view = Camera.main;
+            if (view == null) return;
+            var point = view.WorldToScreenPoint(peerPingPoint);
+            if (point.z <= 0 || point.x < 0 || point.x > Screen.width || point.y < 0 || point.y > Screen.height) return;
+            string caption = language.Value == HudLanguage.English
+                ? peerPing == 1 ? "Come here" : peerPing == 2 ? "Look here" : "Need help"
+                : peerPing == 1 ? "Vem aqui" : peerPing == 2 ? "Olha isso" : "Preciso de ajuda";
+            GUI.Box(new Rect(Mathf.Clamp(point.x - 72, 0, Screen.width - 144),
+                Mathf.Clamp(Screen.height - point.y - 32, 0, Screen.height - 28), 144, 28), caption);
         }
 
         void DrawStatus()
@@ -212,7 +268,8 @@ namespace Tandem.MonoAdapter
                 GUI.contentColor = Color.white;
                 string detail = sceneMatch == SceneState.Different
                     ? (language.Value == HudLanguage.English ? "Player in another scene" : "Jogador em outra cena")
-                    : status.Detail;
+                    : online ? (language.Value == HudLanguage.English ? "Ready " : "Prontos ")
+                        + ((ready ? 1 : 0) + (peerReady ? 1 : 0)) + "/2 · F7" : status.Detail;
                 GUI.Label(new Rect(bounds.X + 10, bounds.Y + 24, bounds.Width - 20, 22), detail);
             }
             finally { GUI.matrix = savedMatrix; GUI.contentColor = savedColor; GUI.backgroundColor = savedBackground; }

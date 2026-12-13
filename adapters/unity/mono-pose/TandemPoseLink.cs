@@ -20,6 +20,10 @@ namespace Tandem.MonoAdapter
         public bool UsesGameModel;
         public ushort WorldState;
         public byte WorldRequest;
+        public bool Ready;
+        public byte Ping;
+        public uint PingId;
+        public float PingX, PingY, PingZ;
 
         public static bool Valid(float value)
         {
@@ -103,6 +107,7 @@ namespace Tandem.MonoAdapter
         readonly bool host;
         readonly int interval;
         readonly int worldProtocol;
+        readonly bool signals;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly PoseBuffer poses;
         volatile bool stopped;
@@ -112,12 +117,13 @@ namespace Tandem.MonoAdapter
         bool connected, observedMovement;
         int sent, received;
 
-        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0)
+        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0, bool signals = false)
         {
             this.endpoint = endpoint;
             this.build = build;
             this.host = host;
             this.worldProtocol = worldProtocol;
+            this.signals = signals;
             interval = 1000 / hz;
             poses = new PoseBuffer(interval);
         }
@@ -147,6 +153,17 @@ namespace Tandem.MonoAdapter
             lock (gate)
                 return worldProtocol != 0 && connected && MatchScene(local, remote) == SceneState.Same
                     && poses.Fresh(clock.Elapsed.TotalMilliseconds) ? remote : default(Pose);
+        }
+
+        public Pose ReadSignals()
+        {
+            lock (gate)
+            {
+                if (!connected) return default(Pose);
+                var value = remote;
+                if (MatchScene(local, value) != SceneState.Same || !poses.Fresh(clock.Elapsed.TotalMilliseconds)) value.Ping = 0;
+                return value;
+            }
         }
 
         static SceneState MatchScene(Pose a, Pose b)
@@ -222,7 +239,7 @@ namespace Tandem.MonoAdapter
             var stream = peer.GetStream();
             var input = new BinaryReader(stream);
             var handshake = new BinaryWriter(stream);
-            int protocol = Protocol + worldProtocol;
+            int protocol = Protocol + worldProtocol + (signals ? 16 : 0);
             handshake.Write(protocol);
             handshake.Write(build);
             handshake.Flush();
@@ -243,7 +260,7 @@ namespace Tandem.MonoAdapter
 
         void SendPoses(TcpClient peer, NetworkStream stream)
         {
-            var packet = new byte[worldProtocol != 0 ? 30 : 27];
+            var packet = new byte[(worldProtocol != 0 ? 30 : 27) + (signals ? 18 : 0)];
             using (var frame = new MemoryStream(packet))
             using (var output = new BinaryWriter(frame))
             {
@@ -267,6 +284,13 @@ namespace Tandem.MonoAdapter
                         {
                             output.Write(host ? sample.WorldState : (ushort)0);
                             output.Write(host ? (byte)0 : sample.WorldRequest);
+                        }
+                        if (signals)
+                        {
+                            output.Write(sample.Ready);
+                            output.Write(sample.Ping);
+                            output.Write(sample.PingId);
+                            output.Write(sample.PingX); output.Write(sample.PingY); output.Write(sample.PingZ);
                         }
                         stream.Write(packet, 0, packet.Length);
                         lock (gate) { if (sent < int.MaxValue) sent++; }
@@ -297,6 +321,14 @@ namespace Tandem.MonoAdapter
                     value.WorldState = input.ReadUInt16();
                     value.WorldRequest = input.ReadByte();
                     if (host ? value.WorldState != 0 : value.WorldRequest != 0) return;
+                }
+                if (signals)
+                {
+                    value.Ready = input.ReadBoolean();
+                    value.Ping = input.ReadByte();
+                    value.PingId = input.ReadUInt32();
+                    value.PingX = input.ReadSingle(); value.PingY = input.ReadSingle(); value.PingZ = input.ReadSingle();
+                    if (value.Ping > 3 || !Pose.Valid(value.PingX) || !Pose.Valid(value.PingY) || !Pose.Valid(value.PingZ)) return;
                 }
                 if (!Pose.Valid(value.X) || !Pose.Valid(value.Y) || !Pose.Valid(value.Z) || !Pose.Valid(value.Yaw)
                     || value.Avatar > AvatarKind.Orb || status > 3 || status == 2

@@ -108,8 +108,9 @@
     if (at('setting-provider').value === provider) at('provider-status').textContent = 'Chave removida deste PC.';
   }, 'provider-status');
 
-  on('draft-pilot', async () => {
+  async function draftPilot(choice) {
     const id = document.documentElement.dataset.selectedGame;
+    const revision = gameRevision;
     if (!id) throw new Error('Selecione o jogo na Biblioteca.');
     const model = at('local-ai-model').value || (await detectAi()).models[0];
     if (!model) throw new Error('Configure um modelo no Ollama.');
@@ -117,7 +118,8 @@
     at('draft-progress').hidden = false;
     at('draft-status').textContent = 'Verificando pacote e preparando o roteiro de teste…';
     try {
-      const draft = await api.draftPilot(id, model);
+      const draft = await api.draftPilot(id, model, choice);
+      if (revision !== gameRevision) return;
       at('draft-result').textContent = [
         draft.title, 'Anfitrião: ' + draft.hostInstructions, 'Convidado: ' + draft.clientInstructions,
         ...draft.acceptanceChecks.map((check) => '- ' + check),
@@ -128,7 +130,8 @@
     } finally {
       at('draft-progress').hidden = true;
     }
-  }, 'draft-status');
+  }
+  on('draft-pilot', () => chooseMod('draft'), 'draft-status');
   function previousSession(id) {
     try { return JSON.parse(localStorage.getItem('tandem.last-session.' + id)); }
     catch { return null; }
@@ -227,12 +230,13 @@
     }
   }
   at('authoring-provider').addEventListener('change', loadRecipeModels);
-  at('create-mod').addEventListener('click', () => {
-    const panel = at('mod-authoring');
-    panel.hidden = !panel.hidden;
-    at('create-mod').setAttribute('aria-expanded', String(!panel.hidden));
-    if (!panel.hidden) at('mod-authoring-title').focus();
-  });
+  function openAuthoring() {
+    at('mod-authoring').hidden = false;
+    at('create-mod').setAttribute('aria-expanded', 'true');
+    at('mod-authoring-title').focus();
+    at('analyze-build').click();
+  }
+  on('create-mod', () => chooseMod('review'), 'package-state');
   on('analyze-build', async () => {
     const revision = gameRevision;
     authoringAnalysis = undefined;
@@ -262,7 +266,7 @@
       : 'Este build permite testar presença e avatares. Interação de mundo e save compartilhado exigem um adaptador validado.';
     await loadRecipeModels();
   }, 'authoring-status');
-  on('review-analyzed-package', () => reviewPackage(false), 'authoring-status');
+  on('review-analyzed-package', () => chooseMod('review'), 'authoring-status');
   on('generate-mod-plan', async () => {
     const revision = gameRevision;
     at('authoring-status').textContent = 'Gerando parâmetros para o marcador…';
@@ -317,7 +321,8 @@
     packagePhase = undefined;
     at('plan-package').hidden = true;
     at('export-installed-mod').hidden = true;
-    at('change-game-avatar').hidden = true;
+    at('change-game-avatar').hidden = at('upgrade-avatar-mod').hidden = at('save-marker-panel').hidden = true;
+    at('save-marker-list').replaceChildren();
     at('import-package').hidden = true;
     at('restore-package').hidden = true;
     at('restore-save').hidden = true;
@@ -349,7 +354,10 @@
         const [shareable, avatar] = await Promise.all([api.canExportMod?.(entry.id), api.gameAvatar?.(entry.id)]);
         if (request === packageRequest) {
           at('export-installed-mod').hidden = at('launch-solo').hidden = !shareable;
-          at('change-game-avatar').hidden = !avatar;
+          at('change-game-avatar').hidden = !avatar?.kaykitAvatars;
+          at('upgrade-avatar-mod').hidden = !avatar || avatar.kaykitAvatars;
+          at('save-marker-panel').hidden = !avatar?.saveMarkers;
+          if (avatar?.saveMarkers) await loadSaveMarkers(entry.id);
         }
       }
     } catch (error) {
@@ -416,17 +424,68 @@
     }
   });
 
-  async function reviewPackage(importPackage) {
+  async function reviewPackage(importPackage, choice) {
     clearReview();
     const revision = gameRevision;
     try {
-      const plan = await api.plan(packageTarget(), importPackage);
+      const plan = await api.plan(packageTarget(), importPackage, choice);
       if (plan && revision === gameRevision) showInstallPlan(plan);
     } catch (error) {
       if (revision === gameRevision) throw error;
     }
   }
-  on('plan-package', () => reviewPackage(false));
+  const modDialog = at('mod-choice-dialog');
+  let modChoices;
+  async function chooseMod(action) {
+    if (!api.modChoices) return action === 'draft' ? draftPilot() : reviewPackage(false);
+    const revision = gameRevision;
+    const result = await api.modChoices(packageTarget());
+    if (revision !== gameRevision) return;
+    modChoices = { revision, action, mods: result.mods };
+    const list = at('mod-choice-list');
+    list.replaceChildren(...result.mods.map(({ name, version }, index) => {
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'catalog-mod';
+      input.value = String(index);
+      input.checked = index === 0;
+      label.append(input, document.createTextNode(' ' + name + ' · versão ' + version));
+      return label;
+    }));
+    const found = result.mods.length > 0;
+    at('mod-choice-field').hidden = at('confirm-mod-choice').hidden = !found;
+    at('new-mod-choice').hidden = !result.canCreate;
+    at('confirm-mod-choice').textContent = action === 'draft' ? 'Planejar teste com este mod' : 'Revisar mod selecionado';
+    at('mod-choice-summary').textContent = found ? 'Escolha o pacote que você quer usar.'
+      : result.hasOtherBuild ? 'Os pacotes encontrados correspondem a outro build deste jogo.'
+        : 'Nenhum pacote aprovado para este build foi encontrado.';
+    at('mod-choice-status').textContent = result.canCreate ? ''
+      : 'A autoria de um mod novo está disponível para builds Unity Mono x64.';
+    if (!modDialog.open) modDialog.showModal();
+    (list.querySelector('input') || (result.canCreate ? at('new-mod-choice') : at('cancel-mod-choice'))).focus();
+  }
+  on('confirm-mod-choice', async () => {
+    if (modChoices?.revision !== gameRevision) return;
+    const input = modDialog.querySelector('input[name="catalog-mod"]:checked');
+    const choice = input && modChoices.mods[Number(input.value)];
+    if (!choice) return;
+    const { slug, version } = choice;
+    if (modChoices.action === 'draft') {
+      await draftPilot({ slug, version });
+    } else {
+      await reviewPackage(false, { slug, version });
+    }
+    modDialog.close();
+    if (!at('review-package').hidden) at('review-title').focus();
+  }, 'mod-choice-status');
+  on('new-mod-choice', () => {
+    if (modChoices?.revision !== gameRevision) return;
+    modDialog.close();
+    openAuthoring();
+  }, 'mod-choice-status');
+  on('cancel-mod-choice', () => modDialog.close());
+  on('plan-package', () => chooseMod('review'));
   on('import-package', () => reviewPackage(true));
   on('cancel-package', () => {
     clearReview();
@@ -488,6 +547,39 @@
       }
     }
   });
+  async function loadSaveMarkers(id) {
+    const revision = gameRevision;
+    const markers = await api.saveMarkers(id);
+    if (revision !== gameRevision) return;
+    at('save-marker-list').replaceChildren(...markers.map((marker) => {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.className = 'button';
+      button.type = 'button';
+      button.textContent = 'Restaurar · ' + marker.label;
+      button.addEventListener('click', async () => {
+        try {
+          if (await api.restoreSave(id, marker.id) && revision === gameRevision) {
+            at('install-status').textContent = 'Marcador restaurado · ' + marker.label;
+          }
+        } catch (error) {
+          if (revision === gameRevision) at('install-status').textContent = displayError(error);
+        }
+      });
+      item.append(button);
+      return item;
+    }));
+  }
+  on('save-marker', async () => {
+    const revision = gameRevision;
+    const label = at('save-marker-name').value.trim();
+    if (!label) throw new Error('Digite um nome para o marcador.');
+    if (await api.saveMarker(packageTarget(), label) && revision === gameRevision) {
+      at('save-marker-name').value = '';
+      at('install-status').textContent = 'Marcador salvo · ' + label;
+      await loadSaveMarkers(packageTarget());
+    }
+  }, 'install-status');
   on('restore-save', async () => {
     const revision = gameRevision;
     const restored = await api.restoreSave(packageTarget());
@@ -519,7 +611,7 @@
   function refreshAvatarMotion() {
     for (const card of avatarCards) {
       const { label, input, image, still, clip, failed } = card;
-      const preview = avatarDialog.open && !image.hidden && !input.disabled && !reducedAvatarMotion.matches && !failed
+      const preview = avatarDialog.open && !input.disabled && !reducedAvatarMotion.matches && !failed
         && (input.checked || input.matches(':focus-visible') || label.matches(':hover'));
       const source = preview ? clip : still;
       if (image.getAttribute('src') !== source) image.src = source;
@@ -684,7 +776,11 @@
         ? 'Você pode continuar seu save no jogo. O Tandem faz um backup antes de abrir e mantém o progresso gravado na partida.'
         : 'Abra pelo Tandem e aguarde a conexão no menu principal do jogo.';
       at('session-status').textContent = 'Parâmetros preparados. A conexão ainda precisa ser confirmada pelo mod.';
+      if (result.version === '1.5.0') at('session-instruction').textContent +=
+        ' No jogo: F7 para pronto, F8 para Vem aqui, F9 para Olha isso e F10 para Preciso de ajuda.';
       at('copy-prepared-address').hidden = role !== 'host';
+      at('host-gameplay-options').hidden = !result.hostOptions;
+      at('host-disposable').checked = at('host-readonly').checked = false;
       at('session-result').hidden = false;
       at('launch-session').focus();
     } catch (error) {
@@ -776,7 +872,10 @@
   async function launchPreparedSession(avatar, avatarMode) {
     const context = preparedSession;
     if (!context) return;
-    if (!await api.launchSession(avatar, avatarMode)) return;
+    const hostOptions = at('host-gameplay-options').hidden ? undefined : {
+      disposable: at('host-disposable').checked, readonlyGuest: at('host-readonly').checked,
+    };
+    if (!await api.launchSession(avatar, avatarMode, hostOptions)) return;
     sessionContext = { ...context, summary: { started: Date.now(), connections: 0, sceneChanges: 0 } };
     invalidateSessionPlan();
     at('screen-play').hidden = false;
@@ -795,11 +894,6 @@
     at('avatar-mode-field').hidden = !config.avatarModeSelection;
     const archaeology = at('archaeologist-option');
     archaeology.hidden = archaeology.querySelector('input').disabled = !config.archaeologistAvatar;
-    const newNames = ['Cavaleiro', 'Bárbaro', 'Ladino', 'Mago'];
-    for (const [index, card] of avatarCards.entries()) {
-      card.name.textContent = config.kaykitAvatars ? newNames[index] : card.name.dataset.legacy;
-      card.image.hidden = !config.kaykitAvatars;
-    }
     const radios = [...at('avatar-form').querySelectorAll('input[name="avatar"]')];
     const radio = radios.find((option) => option.value === config.choice?.avatar && !option.disabled) ?? radios[0];
     radio.checked = true;
@@ -812,14 +906,25 @@
     (config.avatarModeSelection ? at('avatar-mode') : radio).focus();
     refreshAvatarMotion();
   }
+  on('upgrade-avatar-mod', async () => {
+    const id = packageTarget();
+    const revision = gameRevision;
+    at('package-state').textContent = 'Preparando o mod com os novos avatares…';
+    const plan = await api.upgradeAvatarMod(id);
+    if (revision !== gameRevision) return;
+    if (plan) {
+      await refreshPackageState();
+      if (revision === gameRevision) showInstallPlan(plan);
+    } else await refreshPackageState();
+  }, 'package-state');
   on('change-game-avatar', async () => {
     const id = packageTarget();
     const config = await api.gameAvatar(id);
-    if (config && game?.id === id) openAvatarDialog(config, id);
+    if (config?.kaykitAvatars && game?.id === id) openAvatarDialog(config, id);
   }, 'package-state');
   on('launch-session', async () => {
-    if (preparedSession?.avatarSelection) openAvatarDialog(preparedSession);
-    else await launchPreparedSession();
+    if (preparedSession?.avatarSelection && preparedSession.kaykitAvatars) openAvatarDialog(preparedSession);
+    else await launchPreparedSession(preparedSession?.choice?.avatar, preparedSession?.choice?.mode);
   }, 'session-status');
   at('cancel-avatar').addEventListener('click', () => at('avatar-dialog').close());
   at('avatar-form').addEventListener('submit', async (event) => {

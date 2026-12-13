@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
-import { recoverInterruptedSaveRestore, restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
+import { listSaveMarkers, markerManifest, recoverInterruptedSaveRestore, restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
 import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
@@ -13,7 +13,7 @@ import { localModels, draftPilot, generateOptions } from '../authoring/ollama.js
 import { compileRecipe, recipeSchema, suggestedSettings } from '../authoring/recipe.js';
 import { LibraryIdSchema } from '../shared/library.js';
 import { GameBuildMismatch, Installer, type InstallPlan, type Package } from '../installer/transaction.js';
-import { catalogPins, readPackage, selectPackage } from '../installer/package-catalog.js';
+import { catalogPins, listMatchingPackages, readPackage, selectPackage } from '../installer/package-catalog.js';
 import { scanModPayload } from '../installer/scan.js';
 import { analyzeMono, defaultMonoOptions, MonoAuthoring, MonoRecipe, SharedMonoMod } from '../authoring/mono.js';
 import { analyzeIl2Cpp } from '../authoring/il2cpp.js';
@@ -41,6 +41,10 @@ async function requestGameClose(child: ChildProcess, program: string) {
   });
 }
 
+const packageChoice = z.strictObject({
+  slug: z.string().regex(/^[a-z0-9-]{1,96}$/),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+});
 const settings = z.strictObject({
   mode: Mode,
   theme: z.enum(['dark', 'light', 'system']),
@@ -200,10 +204,10 @@ export function registerWorkflow(
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
-          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0'].includes(release),
-          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0'].includes(release),
-          archaeologistAvatar: ['1.3.0', '1.4.0'].includes(release),
-          kaykitAvatars: release === '1.4.0',
+          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0'].includes(release),
+          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0'].includes(release),
+          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0'].includes(release),
+          kaykitAvatars: ['1.4.0', '1.5.0'].includes(release),
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -251,7 +255,7 @@ export function registerWorkflow(
         await rename(pending, path);
       } finally { await rm(pending, { force: true }); }
     }
-    return { avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars,
+    return { saveMarkers: Boolean((await authoring.find(slug))?.save), avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars,
       choice: choice ?? await savedAvatar(id, session) };
   });
 
@@ -260,8 +264,10 @@ export function registerWorkflow(
     await mkdir(copies, { recursive: true });
     if (await shell.openPath(copies)) throw new Error('Não foi possível abrir a pasta de cópias de teste.');
   });
-  async function bundledPackage(target: string) {
-    const selected = await selectPackage(target, installer, catalog, packages);
+  async function bundledPackage(target: string, choice?: z.infer<typeof packageChoice>) {
+    const selected = choice ? (await listMatchingPackages(target, installer, catalog, packages)).matches
+      .find(({ pkg }) => pkg.slug === choice.slug && pkg.release.version === choice.version)
+      : await selectPackage(target, installer, catalog, packages);
     if (!selected) throw new Error('Nenhum pacote do catálogo corresponde ao build deste jogo.');
     return selected;
   }
@@ -415,6 +421,32 @@ export function registerWorkflow(
     const slug = installed?.slug ?? (prepared?.draft.target === target ? prepared.pkg.slug : undefined);
     return slug ? authoring.find(slug) : undefined;
   }
+  registerSaveOperation('upgradeAvatarMod', async (...args) => {
+    const [gameId] = z.tuple([LibraryIdSchema]).parse(args);
+    if (active || solo) throw new Error('Feche o jogo antes de atualizar o mod.');
+    const target = await selectedTarget(gameId);
+    const installation = await installer.installedPackage(target);
+    const previous = await authoring.find(installation.slug);
+    if (!previous || Number(previous.pkg.release.version.split('.')[1]) >= 4) {
+      throw new Error('Este mod não precisa da atualização de avatares.');
+    }
+    const answer = await dialog.showMessageBox(window, {
+      type: 'question', buttons: ['Cancelar', 'Preparar atualização'], cancelId: 0, defaultId: 0,
+      message: 'Preparar o mod com os avatares KayKit?',
+      detail: 'Feche o jogo. O Tandem vai compilar com as opções salvas, remover o pacote antigo e abrir a revisão do novo pacote. O save do jogo será preservado.',
+    });
+    if (answer.response !== 1) return null;
+    const analysis = await analyzeMono(target);
+    const { pkg, payload } = await authoring.build(target, { ...previous.recipe, build: analysis.build });
+    if (active || solo || (await installer.installedPackage(target)).slug !== installation.slug) {
+      throw new Error('A instalação mudou durante a compilação. Feche o jogo e tente novamente.');
+    }
+    if (nextLaunch?.root === target) nextLaunch = undefined;
+    const result = await installer.restore(target);
+    if (result.conflicts.length) throw new Error('O pacote antigo tem arquivos alterados. Revise a restauração antes de instalar a atualização.');
+    return prepareReview({ target, pkg, payload, gameId });
+  });
+
   register('canExportMod', async (...args) => {
     const [id] = z.tuple([LibraryIdSchema]).parse(args);
     return Boolean(await shareableMod(id));
@@ -507,11 +539,25 @@ export function registerWorkflow(
     await rm(keyPath(provider), { force: true });
   });
 
+  register('modChoices', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const target = await selectedTarget(id);
+    const engine = await detectEngine(target);
+    if (engine.signals.anticheat.length) throw new Error('Anticheat detectado. A criação de mod está bloqueada para este jogo.');
+    const { matches, mismatch } = await listMatchingPackages(target, installer, catalog, packages);
+    const mods = await Promise.all(matches.map(async ({ pkg }) => {
+      const descriptor = await metadata(pkg.slug, 'external-package.json', pkg.release.version).catch(() => undefined);
+      const title = z.object({ displayName: z.string().trim().min(1).max(100) }).safeParse(descriptor);
+      return { slug: pkg.slug, version: pkg.release.version, name: title.success ? title.data.displayName : pkg.slug };
+    }));
+    return { mods, canCreate: engine.suggestedRuntime === 'bepinex-mono', hasOtherBuild: Boolean(mismatch) };
+  });
+
   register('draftPilot', async (...args) => {
-    const [id, model] = z.tuple([LibraryIdSchema, z.string().min(1).max(160)]).parse(args);
+    const [id, model, choice] = z.tuple([LibraryIdSchema, z.string().min(1).max(160), packageChoice.optional()]).parse(args);
     const target = await selectedTarget(id);
     if (!(await localModels()).includes(model)) throw new Error('Selecione um modelo disponível no Ollama.');
-    const { pkg, payload } = await bundledPackage(target);
+    const { pkg, payload } = await bundledPackage(target, choice);
     const plan = await installer.plan(target, payload, pkg);
     const { session } = await sessionMetadata(pkg.slug, pkg.release.version);
     const draft = await draftPilot(model, { game: pkg.slug, slug: pkg.slug, port: session.defaultPort });
@@ -547,7 +593,9 @@ export function registerWorkflow(
     return installer.status(await realpath(directory));
   });
   register('plan', async (...args) => {
-    const [gameId, importPackage = false] = z.tuple([LibraryIdSchema.optional(), z.boolean().optional()]).parse(args);
+    const [gameId, importPackage = false, choice] = z.tuple([
+      LibraryIdSchema.optional(), z.boolean().optional(), packageChoice.optional(),
+    ]).parse(args);
     prepared = undefined;
     const target = gameId ? await selectedTarget(gameId) : await pickCopy();
     if (!target) return null;
@@ -560,7 +608,7 @@ export function registerWorkflow(
       });
       if (picked.canceled || !picked.filePaths[0]) return null;
       selected = await readPackage(picked.filePaths[0], await catalogPins(catalog));
-    } else selected = await bundledPackage(target);
+    } else selected = await bundledPackage(target, choice);
     const { pkg, payload } = selected;
     const plan = await prepareReview({ target, payload, pkg, ...(gameId ? { gameId } : {}) });
     log.add('Plano validado para ' + pkg.slug + '.');
@@ -680,8 +728,28 @@ export function registerWorkflow(
     });
   }
 
-  registerSaveOperation('restoreSave', async (...args) => {
+  registerSaveOperation('saveMarker', async (...args) => {
+    const [id, label] = z.tuple([LibraryIdSchema, z.string().trim().min(1).max(80)]).parse(args);
+    if (active || solo) throw new Error('Feche o jogo antes de marcar este ponto do progresso.');
+    const root = await selectedTarget(id);
+    const { slug, version } = await installer.installedPackage(root);
+    const { saveTree } = await lifecycle(slug, version);
+    if (!saveTree) throw new Error('Este mod ainda não oferece marcadores de progresso.');
+    const saved = await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key), label);
+    if (!saved) throw new Error('Nenhum save foi encontrado.');
+    return true;
+  });
+
+  register('saveMarkers', async (...args) => {
     const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const target = await selectedTarget(id);
+    const installation = await installer.installedPackage(target);
+    const { saveTree } = await lifecycle(installation.slug, installation.version);
+    return saveTree ? listSaveMarkers(saveBackups(saveTree.key)) : [];
+  });
+
+  registerSaveOperation('restoreSave', async (...args) => {
+    const [id, marker] = z.tuple([LibraryIdSchema, z.string().max(80).optional()]).parse(args);
     const root = await selectedTarget(id);
     const { slug, version } = await installer.installedPackage(root);
     if (active || solo) throw new Error('Feche o jogo antes de restaurar um save.');
@@ -689,19 +757,23 @@ export function registerWorkflow(
     if (saveTree) {
       const directory = saveBackups(saveTree.key);
       await mkdir(directory, { recursive: true });
-      const picked = await dialog.showOpenDialog(window, {
-        title: 'Selecione o manifest.json de um backup do Tandem',
-        defaultPath: directory, properties: ['openFile'],
-        filters: [{ name: 'Manifesto do backup', extensions: ['json'] }],
-      });
-      if (picked.canceled || !picked.filePaths[0]) return false;
+      let manifest = marker ? markerManifest(directory, marker) : undefined;
+      if (!manifest) {
+        const picked = await dialog.showOpenDialog(window, {
+          title: 'Selecione o manifest.json de um backup do Tandem',
+          defaultPath: directory, properties: ['openFile'],
+          filters: [{ name: 'Manifesto do backup', extensions: ['json'] }],
+        });
+        if (picked.canceled || !picked.filePaths[0]) return false;
+        manifest = picked.filePaths[0];
+      }
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Restaurar save'], cancelId: 0, defaultId: 0,
         message: 'Restaurar o progresso salvo neste backup?',
         detail: 'Feche o jogo antes de continuar. A restauração troca os slots deste jogo pelos do backup e guarda uma cópia do estado atual.',
       });
       if (answer.response !== 1 || active) return false;
-      await restoreSaveTree(home, saveTree.directory, directory, picked.filePaths[0]);
+      await restoreSaveTree(home, saveTree.directory, directory, manifest);
       log.add('Backup do progresso restaurado para ' + saveTree.key + '.');
       return true;
     }
@@ -725,7 +797,9 @@ export function registerWorkflow(
   });
 
   registerSaveOperation('launchSession', async (...args) => {
-    const [avatar, preferredMode] = z.tuple([avatarChoice.optional(), avatarMode.optional()]).parse(args);
+    const [avatar, preferredMode, hostOptions] = z.tuple([avatarChoice.optional(), avatarMode.optional(),
+      z.strictObject({ disposable: z.boolean(), readonlyGuest: z.boolean() }).optional(),
+    ]).parse(args);
     if (platform !== 'win32') throw new Error('A sessão do jogo é iniciada pelo Tandem para Windows.');
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
     if (active || solo) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
@@ -734,6 +808,9 @@ export function registerWorkflow(
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
     }
     const installation = await installer.installedPackage(root);
+    const canUseHostOptions = role === 'host' && installation.version === '1.5.0';
+    const disposable = canUseHostOptions && hostOptions?.disposable === true;
+    const readonlyGuest = canUseHostOptions && hostOptions?.readonlyGuest === true;
     const { executable, saveDirectory, progressFile, guestPreservesSave, observation, saveTree } = await lifecycle(slug, installation.version);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
     if (installation.slug !== slug) throw new Error('O pacote instalado mudou.');
@@ -759,13 +836,15 @@ export function registerWorkflow(
     if (saveTree && await recoverInterruptedSaveRestore(home, saveTree.directory)) {
       log.add('Save recuperado após restauração interrompida de ' + saveTree.key + '.');
     }
-    if (saveTree && role === 'host') {
+    if (saveTree && role === 'host' && !disposable) {
       if (await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key))) {
         log.add('Backup verificado antes da sessão de ' + saveTree.key + '.');
       }
     }
     const observe = await observeSession(root, acceptance.logPath, observation, role);
     const launchArgs = [argument, observation.flag];
+    if (saveTree && disposable) launchArgs.push('--tandem-disposable-save');
+    if (saveTree && readonlyGuest) launchArgs.push('--tandem-guest-readonly');
     if (avatarSelection) launchArgs.push('--tandem-avatar=' + (avatar ?? 'scout'));
     if (avatarModeSelection && preferredMode === 'forced') launchArgs.push('--tandem-avatar-mode=forced');
     const child = spawn(program, launchArgs, { cwd: root, shell: false, detached: true, stdio: 'ignore' });
@@ -784,7 +863,7 @@ export function registerWorkflow(
         active = undefined;
         lastStatus = 'closed';
         log.add('Jogo encerrado. Sessão finalizada.');
-        if (role === 'host' && saveTree && code === 0 && signal === null) {
+        if (role === 'host' && saveTree && !disposable && code === 0 && signal === null) {
           postSessionSnapshot = snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key)).then((saved) => {
             if (saved) log.add('Backup verificado após a sessão de ' + saveTree.key + '.');
           }).catch(() => log.add('Falha ao copiar o save após a sessão de ' + saveTree.key + '.'));
@@ -869,7 +948,9 @@ export function registerWorkflow(
     nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
       endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
       archaeologistAvatar: session.archaeologistAvatar };
-    return { address, argument, version: installation.version, participants: null, ...(session.avatarSelection ? { avatarSelection: true } : {}),
+    return { address, argument, version: installation.version, participants: null,
+      hostOptions: choice.role === 'host' && installation.version === '1.5.0'
+        && Boolean((await authoring.find(installation.slug))?.save), ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
       ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),
       ...(session.kaykitAvatars ? { kaykitAvatars: true } : {}),

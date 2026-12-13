@@ -77,11 +77,19 @@
             <p>Registro do jogo no catálogo. A instalação verifica o build deste PC.</p>
           </details>
           <p id="recent-session" hidden></p>
+          <details id="save-marker-panel" class="workflow-panel stack" hidden>
+            <summary>Marcar ponto do progresso</summary>
+            <label for="save-marker-name">Nome do ponto</label>
+            <input id="save-marker-name" maxlength="80" placeholder="Antes da missão">
+            <button type="button" class="button" id="save-marker">Salvar marcador</button>
+            <ul id="save-marker-list" aria-label="Marcadores de progresso"></ul>
+          </details>
           <p id="package-state" role="status"></p>
           <div class="workflow-controls">
             <button type="button" class="button accent" id="plan-package" hidden>Revisar pacote</button>
             <button type="button" class="button" id="import-package" hidden>Importar pacote do catálogo</button>
             <button type="button" class="button" id="export-installed-mod" hidden>Exportar mod para outro PC</button>
+            <button type="button" class="button" id="upgrade-avatar-mod" hidden>Atualizar mod para os novos avatares</button>
             <button type="button" class="button" id="change-game-avatar" hidden>Trocar personagem</button>
             <button type="button" class="button" id="launch-solo" hidden>Jogar solo</button>
             <button type="button" class="button" id="resume-session" hidden>Continuar última partida</button>
@@ -197,6 +205,11 @@
       <button type="button" class="button" id="close-session">Fechar painel</button>
       <p id="session-status" role="status"></p>
       <div id="session-result" hidden>
+        <fieldset id="host-gameplay-options" hidden>
+          <legend>Opções do anfitrião</legend>
+          <label><input type="checkbox" id="host-disposable"> Usar cópia descartável do save</label>
+          <label><input type="checkbox" id="host-readonly"> Bloquear a colocação de livros pelo convidado</label>
+        </fieldset>
         <button type="button" class="button accent" id="launch-session">Abrir jogo</button>
         <label>Endereço da partida<input id="session-address" readonly></label>
         <button type="button" class="button" id="copy-prepared-address" hidden>Copiar convite</button>
@@ -366,6 +379,19 @@
       <div><button class="button accent" type="submit">Fechar</button></div>
     </form>
   </dialog>
+  <dialog class="avatar-dialog" id="mod-choice-dialog" aria-labelledby="mod-choice-title">
+    <div class="stack">
+      <h2 id="mod-choice-title">Escolher mod multiplayer</h2>
+      <p id="mod-choice-summary" role="status"></p>
+      <fieldset id="mod-choice-field"><legend>Pacotes aprovados para este build</legend><div id="mod-choice-list" class="stack"></div></fieldset>
+      <p id="mod-choice-status" role="status"></p>
+      <div class="workflow-controls">
+        <button type="button" class="button" id="cancel-mod-choice">Cancelar</button>
+        <button type="button" class="button" id="new-mod-choice">Criar do zero com IA</button>
+        <button type="button" class="button accent" id="confirm-mod-choice">Revisar mod selecionado</button>
+      </div>
+    </div>
+  </dialog>
   <dialog class="avatar-dialog" id="avatar-dialog" aria-labelledby="avatar-title" aria-describedby="avatar-explanation">
     <form id="avatar-form" class="stack">
       <h2 id="avatar-title">Escolher avatar</h2>
@@ -380,10 +406,10 @@
       </div>
       <fieldset class="avatar-options">
         <legend class="sr-only">Avatar padrão</legend>
-        <label class="avatar-option"><input type="radio" name="avatar" value="scout" checked><img class="avatar-image" src="avatars/scout.png" alt="" width="112" height="106"><span data-legacy="Explorador">Cavaleiro</span></label>
-        <label class="avatar-option"><input type="radio" name="avatar" value="robot"><img class="avatar-image" src="avatars/robot.png" alt="" width="112" height="106"><span data-legacy="Robô">Bárbaro</span></label>
-        <label class="avatar-option"><input type="radio" name="avatar" value="orb"><img class="avatar-image" src="avatars/orb.png" alt="" width="112" height="106"><span data-legacy="Orbe">Ladino</span></label>
-        <label class="avatar-option" id="archaeologist-option" hidden><input type="radio" name="avatar" value="archaeologist" disabled><img class="avatar-image" src="avatars/archaeologist.png" alt="" width="112" height="106"><span data-legacy="Arqueólogo">Mago</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="scout" checked><img class="avatar-image" src="avatars/scout.png" alt="" width="112" height="106"><span>Cavaleiro</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="robot"><img class="avatar-image" src="avatars/robot.png" alt="" width="112" height="106"><span>Bárbaro</span></label>
+        <label class="avatar-option"><input type="radio" name="avatar" value="orb"><img class="avatar-image" src="avatars/orb.png" alt="" width="112" height="106"><span>Ladino</span></label>
+        <label class="avatar-option" id="archaeologist-option" hidden><input type="radio" name="avatar" value="archaeologist" disabled><img class="avatar-image" src="avatars/archaeologist.png" alt="" width="112" height="106"><span>Mago</span></label>
       </fieldset>
       <p id="avatar-status" role="status"></p>
       <div class="workflow-controls">

@@ -42,12 +42,14 @@ export async function readPackage(file: string, pins: Awaited<ReturnType<typeof 
   return { pkg, payload: join(dirname(file), 'payload') };
 }
 
-export async function selectPackage(target: string, installer: Installer, catalog: string, roots: string[]) {
+export async function listMatchingPackages(target: string, installer: Installer, catalog: string, roots: string[],
+  stopAfterFirst = false) {
   const pins = await catalogPins(catalog);
   const present = new Set((await readdir(target)).map((name) => name.toLowerCase()));
   let mismatch: GameBuildMismatch | undefined;
   const [packages, ...legacy] = roots;
   const files = [];
+  const matches: Awaited<ReturnType<typeof readPackage>>[] = [];
   for (const slug of (await directories(packages!)).sort()) {
     if (!Object.hasOwn(pins, slug)) continue;
     const versions = (await directories(join(packages!, slug))).filter((version) => versionPattern.test(version))
@@ -65,14 +67,23 @@ export async function selectPackage(target: string, installer: Installer, catalo
     }
     const checks = candidate.pkg.buildCandidate.files;
     const belongsToGame = checks.some(({ path }) => /\.exe$/i.test(path) && present.has(basename(path).toLowerCase()));
+    if (!belongsToGame && checks.some(({ path }) => /\.exe$/i.test(path))) continue;
     try {
       await installer.verifyBuild(target, checks);
-      return candidate;
+      if (!matches.some(({ pkg }) => pkg.slug === candidate.pkg.slug && pkg.release.version === candidate.pkg.release.version)) {
+        matches.push(candidate);
+      }
+      if (stopAfterFirst) return { matches, mismatch };
     } catch (error) {
       if (!(error instanceof GameBuildMismatch)) throw error;
       if (belongsToGame) mismatch ??= error;
     }
   }
-  if (mismatch) throw mismatch;
-  return null;
+  return { matches, mismatch };
+}
+
+export async function selectPackage(target: string, installer: Installer, catalog: string, roots: string[]) {
+  const { matches, mismatch } = await listMatchingPackages(target, installer, catalog, roots, true);
+  if (!matches.length && mismatch) throw mismatch;
+  return matches[0] ?? null;
 }

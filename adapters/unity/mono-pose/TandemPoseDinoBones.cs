@@ -16,22 +16,25 @@ namespace Tandem.MonoAdapter
                 "8A3959ACF4EA44F934B8D095471158539108350B5A75F4C2B81F14C85D617F6E");
             CheckAssembly(Path.Combine(managed, "IndieSouls.Runtime.dll"),
                 "A3188EA4830D1FFC37606BF14030BB38B0B1642DE2E01ECBA0C7672F0E045D76");
-            var world = new MuseumBooks(host);
-            if (!host)
+            var args = Environment.GetCommandLineArgs();
+            bool trial = host && Array.IndexOf(args, "--tandem-disposable-save") >= 0;
+            bool readonlyGuest = host && Array.IndexOf(args, "--tandem-guest-readonly") >= 0;
+            var world = new MuseumBooks(host, readonlyGuest);
+            if (!host || trial)
             {
-                try { IsolateGuestSave(); }
+                try { IsolateSave(trial ? "TandemTrial-" : "TandemGuest-"); }
                 catch { world.Dispose(); throw; }
-                report("Tandem guest save isolated");
+                report(trial ? "Tandem host trial save isolated" : "Tandem guest save isolated");
             }
             return world;
         }
 
-        static void IsolateGuestSave()
+        static void IsolateSave(string prefix)
         {
             var savePaths = Type.GetType("IndieSouls.Save.SavePaths, IndieSouls.Runtime", true);
             var root = savePaths.GetProperty("Root", BindingFlags.Public | BindingFlags.Static);
             var original = (string)root.GetValue(null, null);
-            var guest = Path.Combine(Path.GetTempPath(), "TandemGuest-" + Guid.NewGuid().ToString("N"));
+            var guest = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(guest);
             long budget = 128L * 1024 * 1024;
             int entries = 4096;
@@ -84,7 +87,7 @@ namespace Tandem.MonoAdapter
     {
         static MuseumBooks guest;
         public override int ProtocolOffset { get { return 1; } }
-        readonly bool host;
+        readonly bool host, readonlyGuest;
         readonly Type standType, itemType;
         readonly MethodInfo canPlace, beginPlace, restore, placeHeld;
         readonly PropertyInfo speciesIndex, hasBook, held, isHeld, interactable;
@@ -96,9 +99,10 @@ namespace Tandem.MonoAdapter
         float until, discoverAt, retryAt;
         bool applying, disabled;
 
-        public MuseumBooks(bool host)
+        public MuseumBooks(bool host, bool readonlyGuest)
         {
             this.host = host;
+            this.readonlyGuest = readonlyGuest;
             standType = Type.GetType("DinoMuseum.Books.BookStand, DinoMuseum", true);
             itemType = Type.GetType("DinoMuseum.Photo.HandItem, DinoMuseum", true);
             var handType = Type.GetType("DinoMuseum.Photo.PlayerHand, DinoMuseum", true);
@@ -192,7 +196,7 @@ namespace Tandem.MonoAdapter
             }
             if (host)
             {
-                if (peer.Available && peer.WorldRequest > 0 && peer.WorldRequest <= stands.Length
+                if (!readonlyGuest && peer.Available && peer.WorldRequest > 0 && peer.WorldRequest <= stands.Length
                     && Time.unscaledTime >= retryAt)
                 {
                     retryAt = Time.unscaledTime + .25f;

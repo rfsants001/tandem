@@ -4,7 +4,7 @@ import { basename, dirname, join, relative } from 'node:path';
 import { z } from 'zod';
 import { checkedSavePath, saveBytes, writeVerified } from './save-profile.js';
 
-export async function snapshotSaveTree(home: string, directory: string, destination: string) {
+export async function snapshotSaveTree(home: string, directory: string, destination: string, label?: string) {
   const source = await checkedSavePath(home, directory);
   const stat = await readdir(source, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return null;
@@ -40,7 +40,7 @@ export async function snapshotSaveTree(home: string, directory: string, destinat
   try {
     await visit([]);
     if (!files.length) return false;
-    await writeVerified(join(temporary, 'manifest.json'), Buffer.from(JSON.stringify({ schema: 1, files }, null, 2)));
+    await writeVerified(join(temporary, 'manifest.json'), Buffer.from(JSON.stringify({ schema: 1, files, ...(label ? { label } : {}) }, null, 2)));
     const name = new Date().toISOString().replaceAll(':', '-') + '-' + randomUUID();
     await rename(temporary, join(destination, name));
     return true;
@@ -52,11 +52,35 @@ export async function snapshotSaveTree(home: string, directory: string, destinat
 const snapshotName = /^\d{4}-[0-9TZ.-]+-[a-f0-9-]{36}$/;
 const snapshotManifest = z.strictObject({
   schema: z.literal(1),
+  label: z.string().trim().min(1).max(80).optional(),
   files: z.array(z.strictObject({
     path: z.string().min(1).max(512),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
   })).min(1).max(4096),
 });
+
+export async function listSaveMarkers(destination: string) {
+  const entries = await readdir(destination, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const folders = entries.filter((entry) => entry.isDirectory() && snapshotName.test(entry.name))
+    .map(({ name }) => name).sort().reverse().slice(0, 50);
+  const records = await Promise.all(folders.map(async (name) => {
+    try {
+      const path = join(destination, name, 'manifest.json');
+      if ((await lstat(path)).size > 4 * 1024 * 1024) return null;
+      const data = snapshotManifest.parse(JSON.parse((await saveBytes(path)).toString('utf8')));
+      return data.label ? { id: name, label: data.label } : null;
+    } catch { return null; }
+  }));
+  return records.filter((record) => record !== null);
+}
+
+export function markerManifest(destination: string, id: string) {
+  if (!snapshotName.test(id)) throw new Error('Marcador de progresso inválido.');
+  return join(destination, id, 'manifest.json');
+}
 
 const restorePrefix = (directory: string) => '.tandem-restore-' + directory + '-';
 
