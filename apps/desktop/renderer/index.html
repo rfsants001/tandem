@@ -99,6 +99,32 @@
             <button type="button" class="button" id="game-diagnostic" hidden>Ver diagnóstico do jogo</button>
             <button type="button" class="button accent" id="create-mod" aria-controls="mod-authoring" aria-expanded="false" hidden>Criar mod multiplayer</button>
           </div>
+          <section class="workflow-panel stack" id="skyrim-panel" aria-labelledby="skyrim-title" hidden>
+            <h3 id="skyrim-title">Skyrim Together Reborn</h3>
+            <p id="skyrim-status" role="status"></p>
+            <div class="workflow-controls">
+              <a href="https://www.nexusmods.com/skyrimspecialedition/mods/69993?tab=files" target="_blank" rel="noopener noreferrer">Página oficial do mod</a>
+              <a href="https://github.com/tiltedphoques/TiltedEvolution/releases/tag/v1.8.4" target="_blank" rel="noopener noreferrer">ZIP oficial 1.8.4</a>
+              <a href="https://skse.org/" target="_blank" rel="noopener noreferrer">SKSE</a>
+              <a href="https://www.nexusmods.com/skyrimspecialedition/mods/32444" target="_blank" rel="noopener noreferrer">Address Library</a>
+              <button type="button" class="button" id="skyrim-recheck">Conferir instalação</button>
+              <button type="button" class="button" id="skyrim-install" hidden>Revisar ZIP oficial</button>
+            </div>
+            <fieldset id="skyrim-play" class="stack" hidden>
+              <legend>Jogar junto</legend>
+              <label for="skyrim-route">Rede do anfitrião</label>
+              <select id="skyrim-route"></select>
+              <div class="workflow-controls">
+                <button type="button" class="button" id="skyrim-host">Hospedar e copiar convite</button>
+                <button type="button" class="button" id="skyrim-stop" hidden>Fechar servidor</button>
+                <button type="button" class="button" id="skyrim-open">Abrir Skyrim Together</button>
+              </div>
+              <label for="skyrim-invite">Convite Skyrim Together</label>
+              <input id="skyrim-invite" maxlength="517" autocomplete="off" spellcheck="false">
+              <button type="button" class="button" id="skyrim-join">Entrar com convite</button>
+            </fieldset>
+            <p id="skyrim-feedback" role="status"></p>
+          </section>
           <section class="workflow-panel" id="mod-authoring" aria-labelledby="mod-authoring-title" hidden>
             <h3 id="mod-authoring-title" tabindex="-1">Criar mod multiplayer</h3>
             <p>Analise a instalação para descobrir se o Tandem pode compilar um mod ou oferecer um pacote compatível.</p>

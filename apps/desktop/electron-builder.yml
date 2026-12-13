@@ -16,6 +16,7 @@ extraResources:
     filter:
       - "discovery.json"
       - "mod-recommendations.json"
+      - "skyrim-together-pins.json"
       - "*/profile.yaml"
       - "*/compatibility.json"
       - "*/package-pin.json"

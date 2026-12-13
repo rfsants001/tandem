@@ -319,6 +319,66 @@
     at('authoring-status').textContent = 'Pacote experimental compilado. Revise, instale e teste o marcador em dois PCs.';
   }, 'authoring-status');
 
+  function isSkyrim(entry) {
+    return /^(?:The Elder Scrolls V:\s*)?Skyrim(?:$|[:\s])/i.test(entry?.name || '')
+      || /(?:^|[\\/])(?:skyrimse|tesv)\.exe$/i.test(entry?.executable?.path || '');
+  }
+  async function refreshSkyrim(entry) {
+    const revision = gameRevision;
+    at('skyrim-panel').hidden = !isSkyrim(entry) || !api.skyrimStatus;
+    at('skyrim-play').hidden = at('skyrim-install').hidden = true;
+    if (at('skyrim-panel').hidden) return;
+    at('skyrim-status').textContent = 'Conferindo edição, build e dependências…';
+    try {
+      const state = await api.skyrimStatus(entry.id);
+      if (revision !== gameRevision) return;
+      if (!state.supported) {
+        at('skyrim-status').textContent = 'Este build não corresponde a uma edição x64 compatível com Skyrim Together Reborn.';
+      } else if (state.missing.length) {
+        at('skyrim-status').textContent = 'Build ' + state.build + ' · Dependências ausentes: ' + state.missing.join(', ');
+      } else if (!state.ready) {
+        at('skyrim-status').textContent = 'Build ' + state.build + ' · Dependências encontradas. Selecione o ZIP oficial da variante correspondente.';
+        at('skyrim-install').hidden = false;
+      } else {
+        at('skyrim-status').textContent = 'Build ' + state.build + ' · Skyrim Together Reborn 1.8.4 validado.';
+        const network = await api.routes();
+        if (revision !== gameRevision) return;
+        const field = at('skyrim-route');
+        field.replaceChildren(...network.available.map(({ mode, name, address }) => new Option(name + ' · ' + address, mode + '|' + address)));
+        at('skyrim-host').disabled = network.available.length === 0;
+        at('skyrim-play').hidden = false;
+      }
+    } catch (error) {
+      if (revision === gameRevision) at('skyrim-status').textContent = displayError(error);
+    }
+  }
+  on('skyrim-recheck', () => refreshSkyrim(game), 'skyrim-feedback');
+  on('skyrim-install', async () => {
+    const revision = gameRevision;
+    const plan = await api.planSkyrim(packageTarget());
+    if (plan && revision === gameRevision) showInstallPlan(plan);
+  }, 'skyrim-feedback');
+  on('skyrim-host', async () => {
+    const [mode, address] = at('skyrim-route').value.split('|');
+    const { endpoint } = await api.hostSkyrim(packageTarget(), mode, address);
+    at('skyrim-stop').hidden = false;
+    at('skyrim-feedback').textContent = 'Servidor iniciado e convite copiado. No jogo, use o menu do mod para conectar em ' + endpoint + '.';
+  }, 'skyrim-feedback');
+  on('skyrim-stop', async () => {
+    if (await api.stopSkyrimServer()) at('skyrim-feedback').textContent = 'Servidor encerrado.';
+    at('skyrim-stop').hidden = true;
+  }, 'skyrim-feedback');
+  async function openSkyrim(withInvite) {
+    const code = withInvite ? at('skyrim-invite').value.trim() : undefined;
+    if (withInvite && !code) throw new Error('Cole o convite do Skyrim Together.');
+    const result = await api.openSkyrim(packageTarget(), code);
+    at('skyrim-feedback').textContent = result.endpoint
+      ? 'Endereço copiado. No Skyrim Together, abra F2 → Connect e cole ' + result.endpoint + '.'
+      : 'Carregue um save após Helgen e abra F2 → Connect no jogo.';
+  }
+  on('skyrim-open', () => openSkyrim(false), 'skyrim-feedback');
+  on('skyrim-join', () => openSkyrim(true), 'skyrim-feedback');
+
   async function refreshPackageState() {
     const entry = game;
     const request = ++packageRequest;
@@ -346,9 +406,9 @@
       at('plan-package').textContent = supported ? 'Revisar pacote' : 'Buscar pacote compatível';
       at('import-package').hidden = phase !== null;
       at('restore-package').hidden = phase === null;
-      at('open-session').hidden = phase !== 'installed';
+      at('open-session').hidden = phase !== 'installed' || isSkyrim(entry);
       showPreviousSession(entry.id, phase === 'installed');
-      at('restore-save').hidden = phase !== 'installed';
+      at('restore-save').hidden = phase !== 'installed' || isSkyrim(entry);
       at('variant-tools').hidden = !supported || phase !== null;
       at('create-mod').hidden = phase !== null;
       if (phase !== null) resetAuthoring();
@@ -464,7 +524,10 @@
         'publisher-supported': 'Build listado pelo publicador. ' + (mod.release
           ? mod.release.variant + ' · ' + mod.release.dependency + '.' : ''),
       };
-      details.textContent = build + ' · ' + labels[mod.compatibility] + ' Pacote ainda sem aprovação para instalação pelo Tandem.';
+      const install = mod.id === 'skyrim-together-reborn'
+        ? ' Use o painel Skyrim Together na Biblioteca para conferir as dependências e revisar o ZIP.'
+        : ' A instalação exige um pacote aprovado para este build.';
+      details.textContent = build + ' · ' + labels[mod.compatibility] + install;
       item.append(name, details, officialModLink(mod.source));
       return item;
     }));
@@ -589,7 +652,8 @@
     clearReview();
     at('install-status').textContent = 'Pacote aplicado.';
     await refreshPackageState();
-    if (revision === gameRevision) at('open-session').focus();
+    await refreshSkyrim(game);
+    if (revision === gameRevision) (isSkyrim(game) ? at('skyrim-open') : at('open-session')).focus();
   });
   on('restore-package', async () => {
     const revision = gameRevision;
@@ -717,6 +781,7 @@
       if (!sessionContext) at('screen-play').hidden = true;
     }
     void refreshPackageState();
+    void refreshSkyrim(game);
   });
 
   async function openSession() {

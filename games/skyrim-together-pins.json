@@ -1,0 +1,36 @@
+{
+  "official": {
+    "SkyrimTogetherReborn/chrome_elf.dll": "9c4d5aa01141e984854c3ecc837cf80fe3987230c3ffaa5474dfdf77ba6d95fd",
+    "SkyrimTogetherReborn/d3dcompiler_47.dll": "c8e25abd3d45dfb55966a74613258c39b4a83ea2ac77f2f80903499f4d5c03f0",
+    "SkyrimTogetherReborn/discord_game_sdk.dll": "a6b6d7df00a58dc50248d91048578d0fe52182286b487ef89a961fd10467dbd1",
+    "SkyrimTogetherReborn/dxcompiler.dll": "ef7b3e6d6c77badb6a59ef1c092cea19a9565582c0edebc4574ae431656904ad",
+    "SkyrimTogetherReborn/dxil.dll": "436f128f22050ae27323da61321a469de0678def7a4e6d86f9ccad4858724f0a",
+    "SkyrimTogetherReborn/EarlyLoad.dll": "d1df19bde14555242b00ed4149443a4be1cfe7711f310ac69cd285801fd301d6",
+    "SkyrimTogetherReborn/libcef.dll": "c1aa5b698de3f82c5cd130f58cc4b6d6309a3a14225d3b2c40e40ae89bfbc683",
+    "SkyrimTogetherReborn/libEGL.dll": "c86c108ededfb623baa8b9f415263dd138ed7c1d03a6dc7d292ee94292e1a5b5",
+    "SkyrimTogetherReborn/libGLESv2.dll": "b52f96401cf71c4e78e266ae0695ab3e76a68828aec88c8bf99a21674a51bc94",
+    "SkyrimTogetherReborn/SkyrimTogether.exe": "942730bf771cecfedff938b0a7a2e5e1e8f2bcef0ed76a3ba48da6cddb23465a",
+    "SkyrimTogetherReborn/SkyrimTogetherServer.exe": "319902dc28d990222345d39f97bd53647f3f0d6f0d8948f9908cb8a3fd608156",
+    "SkyrimTogetherReborn/STServer.dll": "1542aac1fd2f6f667db932b27d20f005b4b1959012012f25b785cf3540f7383b",
+    "SkyrimTogetherReborn/TPProcess.exe": "dea30c5da1582a677161e133d3f79267af51d58f76f66527633030ff65d047bd",
+    "SkyrimTogetherReborn/vk_swiftshader.dll": "a388930ec518b3a518630155f12f6a8bb1e748914dcea1c1680e3494a22b2bde",
+    "SkyrimTogetherReborn/vulkan-1.dll": "9b2d9689bd90b47353aa34a2ce7f1b271bfba1dcb007061acf2fe4a90c76be74"
+  },
+  "1170": {
+    "SkyrimTogetherReborn/chrome_elf.dll": "9c4d5aa01141e984854c3ecc837cf80fe3987230c3ffaa5474dfdf77ba6d95fd",
+    "SkyrimTogetherReborn/d3dcompiler_47.dll": "c8e25abd3d45dfb55966a74613258c39b4a83ea2ac77f2f80903499f4d5c03f0",
+    "SkyrimTogetherReborn/discord_game_sdk.dll": "a6b6d7df00a58dc50248d91048578d0fe52182286b487ef89a961fd10467dbd1",
+    "SkyrimTogetherReborn/dxcompiler.dll": "ef7b3e6d6c77badb6a59ef1c092cea19a9565582c0edebc4574ae431656904ad",
+    "SkyrimTogetherReborn/dxil.dll": "436f128f22050ae27323da61321a469de0678def7a4e6d86f9ccad4858724f0a",
+    "SkyrimTogetherReborn/EarlyLoad.dll": "595c41628f9f4f308001e38bbe0c736d7ac9c691cac30b6e5f27e7098c95cd0e",
+    "SkyrimTogetherReborn/libcef.dll": "c1aa5b698de3f82c5cd130f58cc4b6d6309a3a14225d3b2c40e40ae89bfbc683",
+    "SkyrimTogetherReborn/libEGL.dll": "c86c108ededfb623baa8b9f415263dd138ed7c1d03a6dc7d292ee94292e1a5b5",
+    "SkyrimTogetherReborn/libGLESv2.dll": "b52f96401cf71c4e78e266ae0695ab3e76a68828aec88c8bf99a21674a51bc94",
+    "SkyrimTogetherReborn/SkyrimTogether.exe": "4af87465410309f8f20ea32399a13ccacb657958560ac41092fb3675a91cc5c4",
+    "SkyrimTogetherReborn/SkyrimTogetherServer.exe": "b72e61c5f030d32d4ec387aa241cf678ded23796ea8a8752520f888c97a1344b",
+    "SkyrimTogetherReborn/STServer.dll": "f1a6ce356225d009d34205b7c6b79eff31ad029f6da6e8e865f9f7f4505f409e",
+    "SkyrimTogetherReborn/TPProcess.exe": "012660cfc6d1765411d43b3c4fa2ab3838cc24a23170ea7b37df52fe007dbd69",
+    "SkyrimTogetherReborn/vk_swiftshader.dll": "a388930ec518b3a518630155f12f6a8bb1e748914dcea1c1680e3494a22b2bde",
+    "SkyrimTogetherReborn/vulkan-1.dll": "9b2d9689bd90b47353aa34a2ce7f1b271bfba1dcb007061acf2fe4a90c76be74"
+  }
+}

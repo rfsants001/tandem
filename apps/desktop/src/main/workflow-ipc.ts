@@ -20,6 +20,8 @@ import { analyzeIl2Cpp } from '../authoring/il2cpp.js';
 import { ChatGPTPlan } from '../authoring/chatgpt-plan.js';
 import { modRecommendations } from '../library/mod-recommendations.js';
 import { lookupGame, LookupTerm, searchGames, StoreAppId } from '../library/game-lookup.js';
+import { skyrimBuild, skyrimLauncher, skyrimPort, skyrimServer, skyrimSlug,
+  skyrimVersion, stageSkyrimArchive, verifySkyrimRuntime } from '../online/skyrim-together.js';
 import { compileHud, HudOptions, readHudOptions } from '../installer/hud-config.js';
 import { createRouteFinder, Mode, validPeer } from '../online/routes.js';
 import { DiagnosticLog } from '../online/diagnostics.js';
@@ -100,6 +102,15 @@ function decodeInvite(code: string) {
 }
 function buildDigest(files: Package['buildCandidate']['files']) {
   return createHash('sha256').update(JSON.stringify([...files].sort((a, b) => a.path.localeCompare(b.path, 'en')))).digest('hex');
+}
+const skyrimInvite = z.strictObject({
+  version: z.literal(skyrimVersion), build: z.string().regex(/^\d+\.\d+\.\d+$/),
+  mode: Mode, address: z.ipv4(), port: z.int().min(1).max(65535),
+});
+const skyrimInviteCode = z.string().trim().regex(/^STR1\.[A-Za-z0-9_-]{1,512}$/);
+function decodeSkyrimInvite(value: string) {
+  try { return skyrimInvite.parse(JSON.parse(Buffer.from(value.slice(5), 'base64url').toString('utf8'))); }
+  catch { throw new Error('O convite do Skyrim Together é inválido.'); }
 }
 const request = z.strictObject({
   role: z.enum(['host', 'client']),
@@ -626,6 +637,84 @@ export function registerWorkflow(
   }
 
   register('modChoices', (...args) => modChoicesForGame(z.tuple([LibraryIdSchema]).parse(args)[0]));
+
+  let runningSkyrimServer: ChildProcess | undefined;
+  async function checkedSkyrim(id: string) {
+    if (platform !== 'win32') throw new Error('A integração Skyrim Together requer Windows.');
+    const target = await selectedTarget(id);
+    const build = await skyrimBuild(target);
+    if (!build) throw new Error('Este executável não é um build x64 compatível de Skyrim Special Edition.');
+    if ((await detectEngine(target)).signals.anticheat.length) throw new Error('Anticheat detectado no jogo.');
+    return { target, build };
+  }
+  async function spawnSkyrim(path: string, cwd: string) {
+    const child = spawn(path, [], { cwd, shell: false, detached: true, stdio: 'ignore' });
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', resolve);
+      child.once('error', () => reject(new Error('Não foi possível abrir este executável do Skyrim Together.')));
+    });
+    child.unref();
+    return child;
+  }
+  register('skyrimStatus', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const target = await selectedTarget(id);
+    const build = await skyrimBuild(target);
+    if (!build) return { supported: false, ready: false };
+    const ready = build.missing.length === 0 && await verifySkyrimRuntime(target, build, catalog);
+    return { supported: true, ready, build: build.version, missing: build.missing };
+  });
+  registerSaveOperation('planSkyrim', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const { target, build } = await checkedSkyrim(id);
+    if (build.missing.length) throw new Error('Instale SKSE e Address Library para este build antes de instalar o pacote do Tandem.');
+    if (active || solo || runningSkyrimServer || await installer.status(target)) {
+      throw new Error('Feche a sessão e restaure a instalação gerenciada anterior antes de continuar.');
+    }
+    const pick = await dialog.showOpenDialog(window, {
+      title: 'Escolha o ZIP oficial de Skyrim Together Reborn 1.8.4', properties: ['openFile'],
+      filters: [{ name: 'Arquivo oficial', extensions: ['zip'] }],
+    });
+    if (pick.canceled || !pick.filePaths[0]) return null;
+    const staged = await stageSkyrimArchive(target, build, pick.filePaths[0], join(userData, 'external-staging'));
+    return prepareReview({ ...staged, gameId: id });
+  });
+  registerSaveOperation('hostSkyrim', async (...args) => {
+    const [id, mode, address] = z.tuple([LibraryIdSchema, Mode, z.ipv4()]).parse(args);
+    const { target, build } = await checkedSkyrim(id);
+    if (runningSkyrimServer || active || solo) throw new Error('Já existe uma sessão em andamento.');
+    if (build.missing.length || !await verifySkyrimRuntime(target, build, catalog)) throw new Error('Valide as dependências e o pacote antes de hospedar.');
+    if (!await routeExists(mode, address)) throw new Error('A rota de rede selecionada não está mais disponível.');
+    const port = await skyrimPort(target);
+    const path = await realpath(join(target, skyrimServer));
+    const child = await spawnSkyrim(path, join(target, 'Data', 'SkyrimTogetherReborn'));
+    runningSkyrimServer = child;
+    child.once('exit', () => { if (runningSkyrimServer === child) runningSkyrimServer = undefined; });
+    const code = 'STR1.' + Buffer.from(JSON.stringify({ version: skyrimVersion, build: build.version, mode, address, port })).toString('base64url');
+    clipboard.writeText(code);
+    return { endpoint: address + ':' + port };
+  });
+  registerSaveOperation('openSkyrim', async (...args) => {
+    const [id, code] = z.tuple([LibraryIdSchema, skyrimInviteCode.optional()]).parse(args);
+    const { target, build } = await checkedSkyrim(id);
+    if (active || solo) throw new Error('Feche a partida atual antes de abrir Skyrim.');
+    if (build.missing.length || !await verifySkyrimRuntime(target, build, catalog)) throw new Error('Valide as dependências e o pacote antes de jogar.');
+    const invite = code ? decodeSkyrimInvite(code) : undefined;
+    if (invite && invite.build !== build.version) throw new Error('O build deste Skyrim é diferente do host.');
+    if (invite && !(await findRoutes()).available.some((route) => route.mode === invite.mode
+      && (validPeer(invite.mode, route, invite.address) || invite.address === route.address))) {
+      throw new Error('A rede do convite não está disponível neste PC.');
+    }
+    const path = await realpath(join(target, skyrimLauncher));
+    await spawnSkyrim(path, join(target, 'Data', 'SkyrimTogetherReborn'));
+    if (invite) clipboard.writeText(invite.address + ':' + invite.port);
+    return { endpoint: invite ? invite.address + ':' + invite.port : null };
+  });
+  register('stopSkyrimServer', (...args) => {
+    z.tuple([]).parse(args);
+    if (!runningSkyrimServer) return false;
+    return runningSkyrimServer.kill();
+  });
 
   register('draftPilot', async (...args) => {
     const [id, model, choice] = z.tuple([LibraryIdSchema, z.string().min(1).max(160), packageChoice.optional()]).parse(args);
