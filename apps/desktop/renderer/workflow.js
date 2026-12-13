@@ -509,6 +509,53 @@
     link.rel = 'noopener noreferrer';
     return link;
   }
+  function appendModEvidence(item, mod) {
+    const build = mod.executable ? [mod.executable, mod.build].filter(Boolean).join(' · ') : 'Build local não identificado';
+    const labels = {
+      'build-verified': 'Arquivos do build conferidos contra o manifesto aprovado.',
+      incompatible: 'Build incompatível segundo o publicador.',
+      unknown: 'Compatibilidade com o build não confirmada.',
+      'publisher-supported': 'Build listado pelo publicador. ' + (mod.release?.variant ?? ''),
+    };
+    const dependencies = (mod.dependencies || []).map(({ name, delivery }) =>
+      name + (delivery === 'bundled' ? ' (incluído)' : ' (instalação separada)'));
+    if (mod.release?.dependency) dependencies.push(mod.release.dependency + ' (instalação separada)');
+    const details = document.createElement('p');
+    details.textContent = build + ' · ' + labels[mod.compatibility];
+    item.append(details);
+    if (dependencies.length) {
+      const line = document.createElement('p');
+      line.textContent = 'Dependências · ' + dependencies.join(' · ');
+      item.append(line);
+    }
+    if (mod.connection) {
+      const line = document.createElement('p');
+      line.textContent = (mod.connection.mode === 'direct' ? 'Conexão direta' : 'Servidor dedicado')
+        + ' · ' + mod.connection.port + '/' + mod.connection.transport.toUpperCase() + ' · ' + mod.connection.join;
+      item.append(line);
+    }
+    item.append(officialModLink(mod.source));
+    if (mod.official?.available && mod.official.releases.length) {
+      const releases = document.createElement('details');
+      const heading = document.createElement('summary');
+      heading.textContent = 'Versões publicadas na fonte oficial';
+      const list = document.createElement('ul');
+      list.append(...mod.official.releases.map(({ version, prerelease, source }) => {
+        const row = document.createElement('li');
+        const link = officialModLink(source);
+        link.textContent = version + (prerelease ? ' · Prévia' : '')
+          + (version === mod.version ? ' · Versão analisada' : ' · Compatibilidade pendente');
+        row.append(link);
+        return row;
+      }));
+      releases.append(heading, list);
+      item.append(releases);
+    } else if (mod.official && !mod.official.available) {
+      const line = document.createElement('p');
+      line.textContent = 'A fonte está indisponível agora. Exibindo o registro do catálogo.';
+      item.append(line);
+    }
+  }
   function showExternalMods(mods) {
     const list = at('external-mod-evidence');
     list.hidden = mods.length === 0;
@@ -516,19 +563,13 @@
       const item = document.createElement('li');
       const name = document.createElement('strong');
       name.textContent = mod.name + ' · versão ' + mod.version;
-      const build = mod.executable ? [mod.executable, mod.build].filter(Boolean).join(' · ') : 'Build local não identificado';
-      const details = document.createElement('p');
-      const labels = {
-        incompatible: 'Build incompatível segundo o publicador.',
-        unknown: 'Compatibilidade com o build não confirmada.',
-        'publisher-supported': 'Build listado pelo publicador. ' + (mod.release
-          ? mod.release.variant + ' · ' + mod.release.dependency + '.' : ''),
-      };
-      const install = mod.id === 'skyrim-together-reborn'
-        ? ' Use o painel Skyrim Together na Biblioteca para conferir as dependências e revisar o ZIP.'
-        : ' A instalação exige um pacote aprovado para este build.';
-      details.textContent = build + ' · ' + labels[mod.compatibility] + install;
-      item.append(name, details, officialModLink(mod.source));
+      item.append(name);
+      appendModEvidence(item, mod);
+      const install = document.createElement('p');
+      install.textContent = mod.id === 'skyrim-together-reborn'
+        ? 'Use o painel Skyrim Together na Biblioteca para conferir as dependências e revisar o ZIP.'
+        : 'A instalação exige um pacote aprovado para este build.';
+      item.append(install);
       return item;
     }));
   }
@@ -556,9 +597,10 @@
     if (revision !== gameRevision) return;
     modChoices = { revision, action, mods: result.mods, external: result.external || [] };
     at('mod-ai-result').textContent = '';
-    showExternalMods(modChoices.external);
+    showExternalMods(modChoices.external.filter((item) =>
+      !result.mods.some((mod) => mod.slug === item.packageSlug && mod.version === item.version)));
     const list = at('mod-choice-list');
-    list.replaceChildren(...result.mods.map(({ name, version, source }, index) => {
+    list.replaceChildren(...result.mods.map(({ name, version, source, slug }, index) => {
       const label = document.createElement('label');
       const input = document.createElement('input');
       input.type = 'radio';
@@ -568,7 +610,9 @@
       label.append(input, document.createTextNode(' ' + name + ' · versão ' + version + ' · build verificado'));
       const option = document.createElement('div');
       option.append(label);
-      if (source) option.append(officialModLink(source));
+      const evidence = modChoices.external.find((item) => item.packageSlug === slug && item.version === version);
+      if (evidence) appendModEvidence(option, evidence);
+      else if (source) option.append(officialModLink(source));
       return option;
     }));
     const found = result.mods.length > 0;

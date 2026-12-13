@@ -5,13 +5,72 @@
       "name": "Skyrim Together Reborn",
       "version": "1.8.4",
       "source": "https://www.nexusmods.com/skyrimspecialedition/mods/69993?tab=files",
-      "steamIds": ["489830", "72850"],
-      "executables": ["SkyrimSE.exe", "TESV.exe"],
+      "steamIds": [
+        "489830",
+        "72850"
+      ],
+      "executables": [
+        "SkyrimSE.exe",
+        "TESV.exe"
+      ],
       "supportedExecutable": "SkyrimSE.exe",
       "releases": [
-        { "build": "1.7.104", "variant": "Arquivo principal", "dependency": "SKSE 2.3.1" },
-        { "build": "1.6.1170", "variant": "Arquivo opcional para 1.6.1170", "dependency": "SKSE 2.2.6" },
-        { "build": "1.6.1179", "variant": "Arquivo opcional para 1.6.1170", "dependency": "SKSE 2.2.6" }
+        {
+          "build": "1.7.104",
+          "variant": "Arquivo principal",
+          "dependency": "SKSE 2.3.1"
+        },
+        {
+          "build": "1.6.1170",
+          "variant": "Arquivo opcional para 1.6.1170",
+          "dependency": "SKSE 2.2.6"
+        },
+        {
+          "build": "1.6.1179",
+          "variant": "Arquivo opcional para 1.6.1170",
+          "dependency": "SKSE 2.2.6"
+        }
+      ],
+      "github": "tiltedphoques/TiltedEvolution",
+      "connection": {
+        "mode": "dedicated-server",
+        "transport": "udp",
+        "port": 10578,
+        "join": "F2 → Connect no jogo"
+      },
+      "dependencies": [
+        {
+          "name": "Address Library",
+          "delivery": "separate"
+        }
+      ]
+    },
+    {
+      "id": "can-em-all-coop",
+      "name": "CanEmAll-Coop",
+      "version": "0.1.3",
+      "github": "erencivril/CanEmAll-Coop",
+      "source": "https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3",
+      "steamIds": [
+        "5133900"
+      ],
+      "executables": [
+        "Can 'Em All.exe"
+      ],
+      "supportedExecutable": "Can 'Em All.exe",
+      "packageSlug": "can-em-all",
+      "releases": [],
+      "connection": {
+        "mode": "direct",
+        "transport": "tcp",
+        "port": 27555,
+        "join": "Convite do Tandem por IP privado"
+      },
+      "dependencies": [
+        {
+          "name": "BepInEx IL2CPP 6.0.0-be.791 e runtime .NET",
+          "delivery": "bundled"
+        }
       ]
     }
   ]

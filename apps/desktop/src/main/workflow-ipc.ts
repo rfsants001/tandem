@@ -465,7 +465,8 @@ export function registerWorkflow(
     const [id, title] = z.tuple([LibraryIdSchema, z.string().trim().min(1).max(200)]).parse(args);
     const selection = await modChoicesForGame(id);
     const verified = [...selection.mods.map((mod) => ({ id: mod.slug + '@' + mod.version, name: mod.name,
-      version: mod.version, compatibility: 'build-verified' })), ...selection.external];
+      version: mod.version, compatibility: 'build-verified' })), ...selection.external.filter((item) =>
+        !selection.mods.some((mod) => mod.slug === item.packageSlug && mod.version === item.version))];
     const schema = z.strictObject({
       id: z.string().max(140).nullable(),
       suggestion: z.string().trim().min(1).max(100).nullable(),
@@ -631,7 +632,8 @@ export function registerWorkflow(
       return { slug: pkg.slug, version: pkg.release.version, name: title.success ? title.data.displayName : pkg.slug,
         source: z.object({ release: z.object({ source: z.url({ protocol: /^https$/ }) }) }).safeParse(descriptor).data?.release.source };
     }));
-    const external = await modRecommendations(catalog, target, id);
+    const verifiedPackages = new Set(mods.map(({ slug, version }) => slug + '@' + version));
+    const external = await modRecommendations(catalog, target, id, { verifiedPackages });
     return { mods, external, canCreate: engine.suggestedRuntime === 'bepinex-mono',
       projectKit: Boolean(integrationKit(engine.engine.name)), hasOtherBuild: Boolean(mismatch) };
   }

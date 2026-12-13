@@ -8,11 +8,42 @@ const entry = z.strictObject({
   source: z.url({ protocol: /^https$/ }), steamIds: z.array(z.string().regex(/^\d+$/)),
   executables: z.array(z.string().regex(/^[\w .'-]+\.exe$/i)),
   supportedExecutable: z.string().regex(/^[\w .'-]+\.exe$/i),
+  github: z.string().regex(/^[\w.-]+\/[\w.-]+$/),
+  packageSlug: z.string().regex(/^[a-z0-9-]+$/).optional(),
+  connection: z.strictObject({
+    mode: z.enum(['direct', 'dedicated-server']), transport: z.enum(['tcp', 'udp']),
+    port: z.int().min(1).max(65535), join: z.string().min(1).max(100),
+  }),
+  dependencies: z.array(z.strictObject({ name: z.string().min(1).max(100), delivery: z.enum(['bundled', 'separate']) })),
   releases: z.array(z.strictObject({ build: z.string().regex(/^\d+\.\d+\.\d+$/),
     variant: z.string(), dependency: z.string() })),
 });
 
-export async function modRecommendations(catalog: string, target: string, id: string) {
+const releaseDetails = z.array(z.object({
+  tag_name: z.string().regex(/^v?\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?$/i),
+  prerelease: z.boolean(), draft: z.boolean(),
+}));
+
+async function officialReleases(repository: string, fetcher: typeof fetch) {
+  try {
+    const response = await fetcher('https://api.github.com/repos/' + repository + '/releases?per_page=12', {
+      redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'Tandem' },
+    });
+    if (!response.ok) throw new Error('GitHub');
+    const values = z.array(z.unknown()).parse(await response.json());
+    return { available: true, releases: values.slice(0, 12).flatMap((value) => {
+      const parsed = releaseDetails.element.safeParse(value);
+      if (!parsed.success || parsed.data.draft) return [];
+      const { tag_name: tag, prerelease } = parsed.data;
+      return [{ version: tag.replace(/^v/i, ''), prerelease,
+        source: 'https://github.com/' + repository + '/releases/tag/' + encodeURIComponent(tag) }];
+    }) };
+  } catch { return { available: false, releases: [] }; }
+}
+
+export async function modRecommendations(catalog: string, target: string, id: string,
+  options: { verifiedPackages?: ReadonlySet<string>; fetcher?: typeof fetch } = {}) {
   const { entries } = z.strictObject({ entries: z.array(entry) }).parse(
     JSON.parse(await readFile(join(catalog, 'mod-recommendations.json'), 'utf8')));
   const children = await readdir(target, { withFileTypes: true });
@@ -21,13 +52,20 @@ export async function modRecommendations(catalog: string, target: string, id: st
     || candidate.executables.some((name) => files.has(name.toLowerCase()))).map(async (candidate) => {
     const supported = files.get(candidate.supportedExecutable.toLowerCase());
     const executable = supported ?? candidate.executables.map((name) => files.get(name.toLowerCase())).find(Boolean);
-    const identity = executable ? await readPeIdentity(join(target, executable)).catch(() => undefined) : undefined;
+    const [identity, official] = await Promise.all([
+      executable ? readPeIdentity(join(target, executable)).catch(() => undefined) : undefined,
+      officialReleases(candidate.github, options.fetcher ?? fetch),
+    ]);
     const full = identity?.fileVersion ?? identity?.productVersion;
     const build = full?.replace(/^(\d+\.\d+\.\d+)\.0$/, '$1');
     const release = candidate.releases.find((variant) => variant.build === build);
-    const compatibility = !executable || !identity || !build ? 'unknown'
-      : !supported || identity.machine !== 'x64' || !release ? 'incompatible' : 'publisher-supported';
+    const packageVerified = candidate.packageSlug
+      && options.verifiedPackages?.has(candidate.packageSlug + '@' + candidate.version);
+    const compatibility = packageVerified ? 'build-verified' : !executable || !identity ? 'unknown'
+      : !supported || identity.machine !== 'x64' ? 'incompatible'
+        : !candidate.releases.length || !build ? 'unknown' : !release ? 'incompatible' : 'publisher-supported';
     return { id: candidate.id, name: candidate.name, version: candidate.version, source: candidate.source,
-      executable, build, compatibility, ...(compatibility === 'publisher-supported' ? { release } : {}) };
+      packageSlug: candidate.packageSlug, executable, build, compatibility, connection: candidate.connection,
+      dependencies: candidate.dependencies, official, ...(compatibility === 'publisher-supported' ? { release } : {}) };
   }));
 }
