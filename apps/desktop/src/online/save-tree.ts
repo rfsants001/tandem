@@ -58,6 +58,37 @@ const snapshotManifest = z.strictObject({
   })).min(1).max(4096),
 });
 
+const restorePrefix = (directory: string) => '.tandem-restore-' + directory + '-';
+
+export async function recoverInterruptedSaveRestore(home: string, directory: string) {
+  const current = await checkedSavePath(home, directory);
+  const present = await lstat(current).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (present) return false;
+  const prefix = restorePrefix(basename(current));
+  const parent = dirname(current);
+  const entries = await readdir(parent, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const candidates: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith(prefix)) continue;
+    const previous = await checkedSavePath(parent, entry.name + '/previous');
+    const info = await lstat(previous).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (info?.isDirectory()) candidates.push(previous);
+  }
+  if (!candidates.length) return false;
+  if (candidates.length > 1) throw new Error('Há mais de uma restauração interrompida. Confira os backups antes de continuar.');
+  await rename(candidates[0]!, current);
+  return true;
+}
+
 export async function restoreSaveTree(home: string, directory: string, destination: string, manifest: string) {
   const backupRoot = await realpath(destination);
   const selected = await realpath(manifest);
@@ -69,10 +100,11 @@ export async function restoreSaveTree(home: string, directory: string, destinati
   const raw = await saveBytes(selected);
   if (raw.length > 4 * 1024 * 1024) throw new Error('Manifesto de backup maior que 4 MiB.');
   const { files } = snapshotManifest.parse(JSON.parse(raw.toString('utf8')));
+  await recoverInterruptedSaveRestore(home, directory);
   const current = await checkedSavePath(home, directory);
   const parent = dirname(current);
   await mkdir(parent, { recursive: true });
-  const staging = await mkdtemp(join(parent, '.tandem-restore-'));
+  const staging = await mkdtemp(join(parent, restorePrefix(basename(current))));
   const replacement = join(staging, 'replacement');
   const previous = join(staging, 'previous');
   const seen = new Set<string>();

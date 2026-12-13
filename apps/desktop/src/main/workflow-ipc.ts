@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
-import { restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
+import { recoverInterruptedSaveRestore, restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
 import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
@@ -737,6 +737,9 @@ export function registerWorkflow(
       const backup = await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug));
       if (!backup) throw new Error('O save deixou de estar disponível. Confira o progresso antes de iniciar a sessão.');
       log.add('Backup verificado antes da sessão de ' + slug + '.');
+    }
+    if (saveTree && await recoverInterruptedSaveRestore(home, saveTree.directory)) {
+      log.add('Save recuperado após restauração interrompida de ' + saveTree.key + '.');
     }
     if (saveTree && role === 'host') {
       if (await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key))) {
