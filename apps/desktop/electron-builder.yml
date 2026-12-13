@@ -15,6 +15,7 @@ extraResources:
     to: catalog
     filter:
       - "discovery.json"
+      - "mod-recommendations.json"
       - "*/profile.yaml"
       - "*/compatibility.json"
       - "*/package-pin.json"

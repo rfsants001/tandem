@@ -9,6 +9,7 @@ export const workflow = {
   removeAiKey: (provider: string) => ipcRenderer.invoke('tandem:workflow.removeAiKey', provider),
   detectAi: () => ipcRenderer.invoke('tandem:workflow.detectAi'),
   exportEngineKit: (id: string) => ipcRenderer.invoke('tandem:workflow.exportEngineKit', id),
+  recommendMod: (id: string, title: string) => ipcRenderer.invoke('tandem:workflow.recommendMod', id, title),
   modChoices: (id: string) => ipcRenderer.invoke('tandem:workflow.modChoices', id),
   draftPilot: (id: string, model: string, choice?: unknown) => ipcRenderer.invoke('tandem:workflow.draftPilot', id, model, choice),
   createVariant: (id: string, model: string, prompt: string) => ipcRenderer.invoke('tandem:workflow.createVariant', id, model, prompt),

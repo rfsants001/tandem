@@ -1,0 +1,18 @@
+{
+  "entries": [
+    {
+      "id": "skyrim-together-reborn",
+      "name": "Skyrim Together Reborn",
+      "version": "1.8.4",
+      "source": "https://www.nexusmods.com/skyrimspecialedition/mods/69993?tab=files",
+      "steamIds": ["489830", "72850"],
+      "executables": ["SkyrimSE.exe", "TESV.exe"],
+      "supportedExecutable": "SkyrimSE.exe",
+      "releases": [
+        { "build": "1.7.104", "variant": "Arquivo principal", "dependency": "SKSE 2.3.1" },
+        { "build": "1.6.1170", "variant": "Arquivo opcional para 1.6.1170", "dependency": "SKSE 2.2.6" },
+        { "build": "1.6.1179", "variant": "Arquivo opcional para 1.6.1170", "dependency": "SKSE 2.2.6" }
+      ]
+    }
+  ]
+}

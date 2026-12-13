@@ -441,22 +441,72 @@
   }
   const modDialog = at('mod-choice-dialog');
   let modChoices;
+  function officialModLink(source) {
+    const link = document.createElement('a');
+    link.href = source;
+    link.textContent = 'Fonte oficial';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    return link;
+  }
+  function showExternalMods(mods) {
+    const list = at('external-mod-evidence');
+    list.hidden = mods.length === 0;
+    list.replaceChildren(...mods.map((mod) => {
+      const item = document.createElement('li');
+      const name = document.createElement('strong');
+      name.textContent = mod.name + ' · versão ' + mod.version;
+      const build = mod.executable ? [mod.executable, mod.build].filter(Boolean).join(' · ') : 'Build local não identificado';
+      const details = document.createElement('p');
+      const labels = {
+        incompatible: 'Build incompatível segundo o publicador.',
+        unknown: 'Compatibilidade com o build não confirmada.',
+        'publisher-supported': 'Build listado pelo publicador. ' + (mod.release
+          ? mod.release.variant + ' · ' + mod.release.dependency + '.' : ''),
+      };
+      details.textContent = build + ' · ' + labels[mod.compatibility] + ' Pacote ainda sem aprovação para instalação pelo Tandem.';
+      item.append(name, details, officialModLink(mod.source));
+      return item;
+    }));
+  }
+  on('recommend-mod', async () => {
+    const choice = modChoices;
+    if (!choice || choice.revision !== gameRevision) return;
+    at('mod-ai-result').textContent = 'Consultando o provedor de IA…';
+    try {
+      const result = await api.recommendMod(packageTarget(), game.name);
+      if (choice !== modChoices || !modDialog.open || choice.revision !== gameRevision) return;
+      const index = choice.mods.findIndex(({ slug, version }) => slug + '@' + version === result.id);
+      const recommendation = index >= 0 ? choice.mods[index] : choice.external.find((mod) => mod.id === result.id);
+      if (index >= 0) at('mod-choice-list').querySelectorAll('input')[index].checked = true;
+      const text = recommendation ? 'A IA indicou ' + recommendation.name + '. '
+        : result.suggestion ? 'Sugestão sem verificação: ' + result.suggestion + '. ' : '';
+      at('mod-ai-result').textContent = text + result.explanation;
+    } catch (error) {
+      if (choice === modChoices && modDialog.open) at('mod-ai-result').textContent = displayError(error);
+    }
+  }, 'mod-ai-result');
   async function chooseMod(action) {
     if (!api.modChoices) return action === 'draft' ? draftPilot() : reviewPackage(false);
     const revision = gameRevision;
     const result = await api.modChoices(packageTarget());
     if (revision !== gameRevision) return;
-    modChoices = { revision, action, mods: result.mods };
+    modChoices = { revision, action, mods: result.mods, external: result.external || [] };
+    at('mod-ai-result').textContent = '';
+    showExternalMods(modChoices.external);
     const list = at('mod-choice-list');
-    list.replaceChildren(...result.mods.map(({ name, version }, index) => {
+    list.replaceChildren(...result.mods.map(({ name, version, source }, index) => {
       const label = document.createElement('label');
       const input = document.createElement('input');
       input.type = 'radio';
       input.name = 'catalog-mod';
       input.value = String(index);
       input.checked = index === 0;
-      label.append(input, document.createTextNode(' ' + name + ' · versão ' + version));
-      return label;
+      label.append(input, document.createTextNode(' ' + name + ' · versão ' + version + ' · build verificado'));
+      const option = document.createElement('div');
+      option.append(label);
+      if (source) option.append(officialModLink(source));
+      return option;
     }));
     const found = result.mods.length > 0;
     at('mod-choice-field').hidden = at('confirm-mod-choice').hidden = !found;
