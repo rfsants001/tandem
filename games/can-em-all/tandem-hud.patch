@@ -1,3 +1,80 @@
+diff --git a/mod/CanEmAllCoop/Avatar/AvatarModule.cs b/mod/CanEmAllCoop/Avatar/AvatarModule.cs
+index 3161334..a6a56ce 100644
+--- a/mod/CanEmAllCoop/Avatar/AvatarModule.cs
++++ b/mod/CanEmAllCoop/Avatar/AvatarModule.cs
+@@ -19,7 +19,7 @@ public sealed class AvatarModule : ICoopModule
+     public string Name => "Avatar";
+
+     /// <summary>Render delay of remote poses in seconds.</summary>
+-    public const double InterpDelay = 0.1;
++    public const double InterpDelay = 0.05;
+     const double StaleSeconds = 3.0;
+
+     /// <summary>
+@@ -272,7 +272,7 @@ public sealed class AvatarModule : ICoopModule
+             if (!a.EnsureBuilt(lp)) continue;
+             if (!wasBuilt) _ignoresDirty = true;
+
+-            double renderTime = a.Clock.ToSender(now) - InterpDelay;
++            double renderTime = a.Clock.RenderTime(now, InterpDelay);
+             if (a.Buffer.Sample(renderTime, out var s)) a.Apply(lp, s, dt);
+         }
+
+diff --git a/mod/CanEmAllCoop/Avatar/PoseInterpolation.Pure.cs b/mod/CanEmAllCoop/Avatar/PoseInterpolation.Pure.cs
+index 32d8498..85ebe33 100644
+--- a/mod/CanEmAllCoop/Avatar/PoseInterpolation.Pure.cs
++++ b/mod/CanEmAllCoop/Avatar/PoseInterpolation.Pure.cs
+@@ -61,7 +61,7 @@ public sealed class PoseBuffer
+     readonly List<AvPose> _s = new(Capacity + 1);
+
+     /// <summary>Seconds of velocity extrapolation allowed past the newest sample.</summary>
+-    public double MaxExtrapolation = 0.25;
++    public double MaxExtrapolation = 0.05;
+
+     /// <summary>Position jumps larger than this are teleports (respawn, elevator): no sliding across the map.</summary>
+     public float TeleportDistance = 15f;
+@@ -93,7 +93,7 @@ public sealed class PoseBuffer
+             return true;
+         }
+
+-        for (int i = n - 2; i >= 0; i--)
++        for (int i = n - 2; i >= 0 && t <= _s[n - 1].Time; i--)
+         {
+             var a = _s[i];
+             if (a.Time > t) continue;
+@@ -151,7 +151,14 @@ public sealed class ClockSync
+ {
+     public double LeakPerSample = 0.01;
+
++    double _jitter, _previous, _render = double.NegativeInfinity;
+     double _offset;
++
++    public double RenderTime(double now, double delay)
++    {
++        _render = Math.Max(_render, ToSender(now) - delay - Math.Min(.075, 2 * _jitter));
++        return _render;
++    }
+     bool _init;
+
+     public bool Ready => _init;
+@@ -159,6 +166,8 @@ public sealed class ClockSync
+     public void Observe(double localArrival, double senderTime)
+     {
+         double d = localArrival - senderTime;
++        if (_init) _jitter += (Math.Abs(d - _previous) - _jitter) * .15;
++        _previous = d;
+         if (!_init) { _offset = d; _init = true; }
+         else if (d < _offset) _offset = d;
+         else _offset += (d - _offset) * LeakPerSample;
+@@ -167,7 +176,7 @@ public sealed class ClockSync
+     /// <summary>The sender's clock value that corresponds to the local time <paramref name="localNow"/>.</summary>
+     public double ToSender(double localNow) => localNow - _offset;
+
+-    public void Reset() { _init = false; _offset = 0; }
++    public void Reset() { _init = false; _offset = _jitter = 0; _render = double.NegativeInfinity; }
+ }
+
+ /// <summary>Rate limiter for the pose stream; an urgent change (fire, weapon swap, down) may go out early.</summary>
 diff --git a/mod/CanEmAllCoop/Avatar/RemoteAvatar.cs b/mod/CanEmAllCoop/Avatar/RemoteAvatar.cs
 index 712bcfc..500f3a3 100644
 --- a/mod/CanEmAllCoop/Avatar/RemoteAvatar.cs
@@ -30,7 +107,7 @@ index 712bcfc..500f3a3 100644
          var headPivot = NewChild("Head", _visual, visLayer).transform;
          headPivot.localPosition = new Vector3(center.x, _headY, center.z);
 diff --git a/mod/CanEmAllCoop/CoopConfig.cs b/mod/CanEmAllCoop/CoopConfig.cs
-index 6ed5b59..30556c4 100644
+index 6ed5b59..730cbdc 100644
 --- a/mod/CanEmAllCoop/CoopConfig.cs
 +++ b/mod/CanEmAllCoop/CoopConfig.cs
 @@ -1,5 +1,6 @@
@@ -40,7 +117,16 @@ index 6ed5b59..30556c4 100644
  using UnityEngine;
 
  namespace CanEmAllCoop;
-@@ -31,6 +32,15 @@ public static class CoopConfig
+@@ -13,6 +14,8 @@ public enum ReadyPolicy { All, Majority, AllWithTimeout }
+ /// </summary>
+ public static class CoopConfig
+ {
++    static ConfigEntry<bool> _scaleWithPlayers;
++    public static bool ScaleWithPlayers => _scaleWithPlayers?.Value ?? false;
+     static ConfigEntry<float> _workloadExponent;
+     static ConfigEntry<PaceMode> _paceMode;
+     static ConfigEntry<int> _perfCap;
+@@ -31,6 +34,15 @@ public static class CoopConfig
      static ConfigEntry<float> _steamConnectTimeoutSeconds;
      static ConfigEntry<bool> _steamFriendsOnly;
      static ConfigEntry<float> _stateLogSeconds;
@@ -56,7 +142,34 @@ index 6ed5b59..30556c4 100644
 
      // [Balance]
      public static float WorkloadExponent => _workloadExponent?.Value ?? 0.8f;
-@@ -113,6 +123,15 @@ public static class CoopConfig
+@@ -55,7 +67,7 @@ public static class CoopConfig
+         }
+     }
+     public static int DirectPort => _directPort?.Value ?? 27555;
+-    public static int PoseRateHz => _poseRateHz?.Value ?? 20;
++    public static int PoseRateHz => _poseRateHz?.Value ?? 30;
+     public static int EnemyRateHz => _enemyRateHz?.Value ?? 12;
+     public static int CanRateHz => _canRateHz?.Value ?? 8;
+     public static float PeerTimeoutSeconds => _peerTimeoutSeconds?.Value ?? 30f;
+@@ -68,6 +80,8 @@ public static class CoopConfig
+
+     internal static void Init(ConfigFile cfg)
+     {
++        _scaleWithPlayers = cfg.Bind("Balance", "ScaleWithPlayers", false,
++            "Increase deliveries with the player count. Off preserves the original solo economy and population.");
+         _workloadExponent = cfg.Bind("Balance", "WorkloadExponent", 0.8f,
+             new ConfigDescription("Exponent a of the player-count workload w(N) = N^a. 1.0 = linear (hardest to keep up), lower = easier. Enemies per truck, field cap and grinder speed are scaled by about w(N).",
+                 new AcceptableValueRange<float>(0.3f, 1.5f)));
+@@ -98,7 +112,7 @@ public static class CoopConfig
+         _directPort = cfg.Bind("Network", "DirectPort", 27555,
+             new ConfigDescription("TCP port used by Direct host / Direct join (LAN, VPN or port-forwarded play, and local two-instance testing).",
+                 new AcceptableValueRange<int>(1024, 65535)));
+-        _poseRateHz = cfg.Bind("Network", "PoseRateHz", 20,
++        _poseRateHz = cfg.Bind("Network", "PoseRateHz", 30,
+             new ConfigDescription("Player pose updates per second sent to the other players.", new AcceptableValueRange<int>(5, 60)));
+         _enemyRateHz = cfg.Bind("Network", "EnemyRateHz", 12,
+             new ConfigDescription("Enemy transform updates per second the host sends.", new AcceptableValueRange<int>(2, 30)));
+@@ -113,6 +127,15 @@ public static class CoopConfig
          _steamFriendsOnly = cfg.Bind("Network", "SteamFriendsOnly", false,
              "Host (Steam): only accept session requests from users on your Steam friends list. Off by default so joining by SteamID64 also works for someone you have not added yet.");
 
@@ -167,6 +280,20 @@ index 794eaad..33118cc 100644
          if (_t != null && _t.Kind == "Steam")
              sb.Append(" relay=").Append(SteamStates.Availability(SteamNative.RelayAvailability()));
          string d = _t?.StatusDetail;
+diff --git a/mod/CanEmAllCoop/Scaling/Pace.cs b/mod/CanEmAllCoop/Scaling/Pace.cs
+index 205aa9f..a1e7dca 100644
+--- a/mod/CanEmAllCoop/Scaling/Pace.cs
++++ b/mod/CanEmAllCoop/Scaling/Pace.cs
+@@ -116,7 +116,8 @@ public static class Pace
+         try
+         {
+             truck ??= Truck.Instance;
+-            bool scale = Net.IsHost && !Disabled;
++            // Keep the original workload even with an older config that set a nonzero exponent.
++            bool scale = Net.IsHost && !Disabled && CoopConfig.ScaleWithPlayers;
+             int n = scale ? N : 1;
+
+             if (truck != null)
 diff --git a/mod/CanEmAllCoop/UI/CoopMenu.cs b/mod/CanEmAllCoop/UI/CoopMenu.cs
 index b28dfbf..8a275f0 100644
 --- a/mod/CanEmAllCoop/UI/CoopMenu.cs

@@ -72,13 +72,16 @@
     if (!Number.isSafeInteger(switchId) || switchId <= 0 || !$gameMap || !$gamePlayer) return;
     if (!Number.isInteger(x) || !Number.isInteger(y) || $gameMap.distance($gamePlayer.x, $gamePlayer.y, x, y) > 1) return;
     if (!host) { pending = true; return; }
-    $gameSwitches.setValue(switchId, true);
+    if (!$gameSwitches.value(switchId)) $gameSwitches.setValue(switchId, true);
   };
   // The host project calls this every update for its one configured interaction.
   window.TandemAcceptSharedSwitch = (x, y) => {
-    if (!host || !ready || (!remote || !remote.request) || remote.map !== localMap || Date.now() - receivedAt > 600
+    if (!host || !ready || (!remote || remote.request !== true) || remote.map !== localMap || Date.now() - receivedAt > 600
       || !Number.isSafeInteger(switchId) || switchId <= 0 || !Number.isInteger(x) || !Number.isInteger(y)) return;
-    if ($gameMap.distance(Math.round(remote.x), Math.round(remote.y), x, y) <= 1) $gameSwitches.setValue(switchId, true);
+    if ($gameMap.distance(Math.round(remote.x), Math.round(remote.y), x, y) <= 1) {
+      remote.request = false;
+      if (!$gameSwitches.value(switchId)) $gameSwitches.setValue(switchId, true);
+    }
   };
   // Guest sessions may read the player's local save but never write it.
   if (!host) DataManager.saveGame = () => Utils.RPGMAKER_NAME === 'MZ' ? Promise.resolve(false) : false;
@@ -86,8 +89,9 @@
   Scene_Map.prototype.update = function() {
     update.apply(this, arguments);
     if (!$gameMap || !$gamePlayer) return;
+    if (localMap !== $gameMap.mapId()) pending = false;
     localMap = $gameMap.mapId();
-    if (ready && Date.now() - lastSend >= 67) {
+    if (ready && Date.now() - lastSend >= 33) {
       lastSend = Date.now();
       write({ map: localMap, x: $gamePlayer._realX, y: $gamePlayer._realY, direction: $gamePlayer.direction(),
         ...(host ? { shared: switchId > 0 && $gameSwitches.value(switchId) } : { request: pending }) });
@@ -109,6 +113,7 @@
     actor._realY = remote.y;
     actor.setDirection(remote.direction);
     this._tandemSprite.visible = true;
-    if (!host && switchId > 0 && remote.shared === true) $gameSwitches.setValue(switchId, true);
+    if (!host && switchId > 0 && typeof remote.shared === 'boolean' && $gameSwitches.value(switchId) !== remote.shared)
+      $gameSwitches.setValue(switchId, remote.shared);
   };
 })();

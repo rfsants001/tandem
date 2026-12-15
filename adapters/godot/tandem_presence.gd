@@ -41,14 +41,14 @@ func publish_position(position: Vector2) -> void:
 		_receive_guest_pose.rpc_id(1, map_id, position)
 
 func request_interaction() -> void:
-	if _connected() and not multiplayer.is_server() and not multiplayer.get_peers().is_empty():
+	if not shared_open and _connected() and not multiplayer.is_server() and not multiplayer.get_peers().is_empty():
 		_request_interaction.rpc_id(1)
 
 func may_open_shared_object(anchor: Vector2, radius: float) -> bool:
 	return multiplayer.is_server() and _guest_map == map_id and _last_guest_pose > 0 		and Time.get_ticks_msec() - _last_guest_pose < 500 and _guest_position.distance_to(anchor) <= radius
 
 func set_host_state(opened: bool) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or shared_open == opened:
 		return
 	shared_open = opened
 	shared_changed.emit(shared_open)
@@ -78,7 +78,7 @@ func _receive_host_pose(scene: StringName, position: Vector2) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _request_interaction() -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or shared_open or _guest_map != map_id or _last_guest_pose == 0 or Time.get_ticks_msec() - _last_guest_pose >= 500:
 		return
 	# The project subscribes to this request and checks may_open_shared_object.
 	interaction_requested.emit()
@@ -87,5 +87,7 @@ signal interaction_requested
 
 @rpc("authority", "call_remote", "reliable")
 func _sync_state(opened: bool) -> void:
+	if shared_open == opened:
+		return
 	shared_open = opened
 	shared_changed.emit(opened)
