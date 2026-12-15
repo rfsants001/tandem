@@ -27,10 +27,14 @@ async function sha256(path: string) {
   return hash.digest('hex');
 }
 
+export function skyrimVersionForBuild(version?: string) {
+  return version?.replace(/^(\d+\.\d+\.\d+)\.0$/, '$1');
+}
+
 export async function skyrimBuild(root: string) {
   const local = await safeFile(root, executable).catch(() => null);
   const identity = local ? await readPeIdentity(local).catch(() => null) : null;
-  const version = (identity?.fileVersion ?? identity?.productVersion)?.replace(/^(d+.d+.d+).0$/, '$1');
+  const version = skyrimVersionForBuild(identity?.fileVersion ?? identity?.productVersion);
   const variant: keyof typeof archives | null = version === '1.7.104' ? 'official' : version === '1.6.1170' || version === '1.6.1179' ? '1170' : null;
   if (!version || !variant || identity?.machine !== 'x64') return null;
   const required = ['skse64_loader.exe', 'skse64_' + version.replaceAll('.', '_') + '.dll',
@@ -100,7 +104,9 @@ export async function skyrimPort(root: string) {
   const directory = dirname(skyrimServer);
   const file = await safeFile(root, directory + '/config/STServer.ini');
   const contents = await readFile(file, 'utf8');
-  const port = Number(contents.match(/^uPorts*=s*(d+)s*$/m)?.[1] ?? '10578');
+  const setting = contents.split(/\r?\n/).filter(line => /^\s*uPort\b/i.test(line));
+  if (!setting.length) return 10578;
+  const port = setting.length === 1 ? Number(setting[0]!.match(/^\s*uPort\s*=\s*(\d+)\s*(?:[;#].*)?$/i)?.[1]) : NaN;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('A porta configurada no servidor é inválida.');
   return port;
 }

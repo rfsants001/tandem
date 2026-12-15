@@ -2,7 +2,7 @@ import { AiUsage, limits, type ReportUsage } from '../authoring/ai-usage.js';
 import { tmpdir } from 'node:os';
 import { cleanProfiles, GameMarker, isRunning, type TrackedGame } from '../online/session-guard.js';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
@@ -159,7 +159,7 @@ export function registerWorkflow(
   const log = new DiagnosticLog();
   const findRoutes = createRouteFinder();
   type Draft = { upgradeFrom?: string; target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer> };
-  let prepared: { draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
+  let prepared: { reviewId: string; draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
   let nextLaunch: { revision: string; root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; invite?: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
   let solo: ChildProcess | undefined;
   let active: {
@@ -173,7 +173,7 @@ export function registerWorkflow(
   let aiQueue: Promise<unknown> = Promise.resolve();
   let aiWaiting = 0;
   const aiOperations = new Set(['generateNewMod', 'recipeModels', 'chatgptAccount', 'adviseCatalogGame',
-    'recommendMod', 'testAiProvider', 'removeAiKey', 'draftPilot', 'createVariant', 'aiUsage', 'detectAi']);
+    'recommendMod', 'testAiProvider', 'removeAiKey', 'draftPilot', 'createVariant', 'aiUsage', 'recoverUsage', 'detectAi']);
   const liveOperations = new Set(['sessionStatus', 'leaveSession', 'copySessionAddress', 'copyInvite', 'routes']);
   log.add('Tandem ' + app.getVersion() + ' iniciado.');
 
@@ -369,8 +369,9 @@ export function registerWorkflow(
       const expected = original ? createHash('sha256').update(original).digest('hex') : null;
       if (prior !== expected) throw new Error('A configuração do mod mudou. Revise o pacote novamente.');
     }
-    prepared = { draft, pkg, plan, ...(generated ? { generated } : {}) };
-    return { ...plan, replacing: Boolean(draft.upgradeFrom), ...(options ? { hud: options } : {}), ...(draft.pkg.slug.startsWith('lab-') ? { shareable: true } : {}) };
+    const reviewId = randomUUID();
+    prepared = { reviewId, draft, pkg, plan, ...(generated ? { generated } : {}) };
+    return { ...plan, reviewId, replacing: Boolean(draft.upgradeFrom), ...(options ? { hud: options } : {}), ...(draft.pkg.slug.startsWith('lab-') ? { shareable: true } : {}) };
   }
 
   register('exportEngineKit', async (...args) => {
@@ -417,6 +418,17 @@ export function registerWorkflow(
       worldCompatibility: Boolean(analysis.world),
       recipe: { schema: 'tandem.mono-pose/1', build: analysis.build, options: defaultMonoOptions },
     };
+  });
+  register('recoverUsage', async (...args) => {
+    z.tuple([]).parse(args);
+    const answer = await dialog.showMessageBox(window, {
+      type: 'warning', defaultId: 0, cancelId: 0, buttons: ['Cancelar', 'Arquivar e recuperar'],
+      message: 'Guardar o contador inválido e iniciar um novo?',
+      detail: 'Só o registro de uso e as preferências de consumo deste PC serão reiniciados. O limite ficará ativo e as gerações serão pausadas por hoje.',
+    });
+    if (answer.response !== 1) return false;
+    await usage.archiveUnreadable();
+    return true;
   });
   register('aiUsage', async (...args) => {
     const [update] = z.tuple([limits.optional()]).parse(args);
@@ -692,6 +704,7 @@ export function registerWorkflow(
   register('modChoices', (...args) => modChoicesForGame(z.tuple([LibraryIdSchema]).parse(args)[0]));
 
   let runningSkyrimServer: ChildProcess | undefined;
+  let skyrimLauncherProcess: ChildProcess | undefined;
   async function checkedSkyrim(id: string) {
     if (platform !== 'win32') throw new Error('A integração Skyrim Together requer Windows.');
     const target = await selectedTarget(id);
@@ -759,7 +772,10 @@ export function registerWorkflow(
       throw new Error('A rede do convite não está disponível neste PC.');
     }
     const path = await realpath(join(target, skyrimLauncher));
-    await spawnSkyrim(path, join(target, 'Data', 'SkyrimTogetherReborn'));
+    if (skyrimLauncherProcess) throw new Error('O inicializador do Skyrim já está aberto.');
+    const launcher = await spawnSkyrim(path, join(target, 'Data', 'SkyrimTogetherReborn'));
+    skyrimLauncherProcess = launcher;
+    launcher.once('exit', () => { if (skyrimLauncherProcess === launcher) skyrimLauncherProcess = undefined; });
     if (invite) clipboard.writeText(invite.address + ':' + invite.port);
     return { endpoint: invite ? invite.address + ':' + invite.port : null };
   });
@@ -841,10 +857,10 @@ export function registerWorkflow(
     return prepareReview(prepared.draft, options);
   });
   registerSaveOperation('apply', async (...args) => {
-    z.tuple([]).parse(args);
-    if (!prepared) throw new Error('Revise o plano antes de aplicar.');
+    const [reviewId] = z.tuple([z.uuid()]).parse(args);
+    if (!prepared || prepared.reviewId !== reviewId) throw new Error('A revisão mudou. Confira o pacote novamente antes de aplicar.');
     const { draft: { target, payload, gameId, upgradeFrom }, pkg, plan, generated } = prepared;
-    if (solo || active?.root === target) throw new Error('Feche o jogo antes de aplicar o pacote.');
+    if (solo || runningSkyrimServer || skyrimLauncherProcess || active?.root === target) throw new Error('Feche o jogo antes de aplicar o pacote.');
     if (gameId) {
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Aplicar no jogo'], defaultId: 0, cancelId: 0,
@@ -853,6 +869,7 @@ export function registerWorkflow(
       });
       if (answer.response !== 1) return false;
     }
+    if (prepared?.reviewId !== reviewId) throw new Error('A revisão mudou. Confira novamente.');
     prepared = undefined;
     if ((gameId ? await selectedTarget(gameId) : await testCopy(target)) !== target) throw new Error('O destino mudou depois da revisão.');
     if (nextLaunch?.root === target) nextLaunch = undefined;
@@ -866,7 +883,7 @@ export function registerWorkflow(
     const [gameId] = z.tuple([LibraryIdSchema.optional()]).parse(args);
     const target = gameId ? await selectedTarget(gameId) : await pickCopy();
     if (!target) return null;
-    if (solo || active?.root === target) throw new Error('Feche o jogo antes de restaurar o pacote.');
+    if (solo || runningSkyrimServer || skyrimLauncherProcess || active?.root === target) throw new Error('Feche o jogo antes de restaurar o pacote.');
     if (!await installer.status(target)) throw new Error('A cópia selecionada não tem uma instalação gerenciada.');
     if (nextLaunch?.root === target) nextLaunch = undefined;
     const result = await installer.restore(target);
@@ -985,7 +1002,22 @@ export function registerWorkflow(
       saveOperation = true;
       try {
         await postSessionSnapshot;
-        if (recovering || recoveryFailed) throw new Error('Confira o jogo e o backup da sessão anterior antes de continuar.');
+        if (recovering) throw new Error('Aguarde o encerramento do jogo e a verificação do backup.');
+        if (recoveryFailed) {
+          let unreadable = false;
+          try { await marker.load(); } catch { unreadable = true; }
+          if (!unreadable) throw new Error('Confira o espaço para o backup e reinicie o Tandem para tentar novamente.');
+          const choice = await dialog.showMessageBox(window, {
+            type: 'warning', defaultId: 0, cancelId: 0, buttons: ['Cancelar', 'Já fechei o jogo · Arquivar registro'],
+            message: 'O registro da última partida está ilegível.',
+            detail: 'Feche o jogo nos dois PCs antes de prosseguir. O Tandem vai guardar o registro inválido sem alterar os saves. Confira os backups e repita a ação.',
+          });
+          if (choice.response !== 1) throw new Error('Operação cancelada. O registro foi preservado.');
+          await marker.archiveUnreadable();
+          recoveryFailed = false;
+          log.add('Registro ilegível arquivado por confirmação local. Saves preservados.');
+          throw new Error('Registro arquivado. Confira o backup anterior e repita a ação.');
+        }
         return await handler(...args);
       } finally {
         saveOperation = false;
@@ -1067,7 +1099,7 @@ export function registerWorkflow(
     ]).parse(args);
     if (platform !== 'win32') throw new Error('A sessão do jogo é iniciada pelo Tandem para Windows.');
     if (!nextLaunch) throw new Error('Prepare a conexão primeiro.');
-    if (active || solo) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
+    if (active || solo || runningSkyrimServer || skyrimLauncherProcess) throw new Error('Feche o jogo aberto pelo Tandem antes de iniciar outra sessão.');
     const { root, slug, argument, mode, address, role, endpoint, invite, avatarSelection, avatarModeSelection } = nextLaunch;
     if (avatar === 'archaeologist' && !nextLaunch.archaeologistAvatar) {
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
@@ -1188,7 +1220,7 @@ export function registerWorkflow(
     await installer.verifyBuild(target, buildFiles);
     const build = buildDigest(buildFiles);
     if (invite && (invite.slug !== installation.slug || invite.version !== installation.version || invite.build !== build || invite.revision !== installation.revision)) {
-      throw new Error('O mod ou o build instalado é diferente do anfitrião. Peça o mesmo pacote ou a receita exportada.');
+      throw new Error('O mod ou o build instalado é diferente do anfitrião. Confira também as regras de partida. Peça o mesmo pacote ou a receita exportada.');
     }
     const remote = invite?.remote ?? choice.remote;
     const remotePort = invite?.port ?? choice.remotePort;
@@ -1232,7 +1264,7 @@ export function registerWorkflow(
   });
   registerSaveOperation('launchSolo', async (...args) => {
     const [id] = z.tuple([LibraryIdSchema]).parse(args);
-    if (platform !== 'win32' || active || solo) throw new Error('Feche o jogo atual antes de abrir o modo solo.');
+    if (platform !== 'win32' || active || solo || runningSkyrimServer || skyrimLauncherProcess) throw new Error('Feche o jogo atual antes de abrir o modo solo.');
     const target = await selectedTarget(id);
     const installation = await installer.installedPackage(target);
     const generated = await authoring.find(installation.slug);
@@ -1310,5 +1342,5 @@ export function registerWorkflow(
     log.add('Não foi possível verificar a última partida. Confira os backups antes de reiniciar o Tandem.');
   }).finally(() => { recovering = false; });
   if (process.platform === 'win32') void cleanProfiles(tmpdir()).catch(() => {});
-  return () => Boolean(active || solo || saveOperation || postSessionSnapshot || recovering);
+  return () => Boolean(active || solo || runningSkyrimServer || skyrimLauncherProcess || saveOperation || postSessionSnapshot || recovering);
 }

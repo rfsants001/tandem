@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 
 export const workflow = {
+  recoverUsage: () => ipcRenderer.invoke('tandem:workflow.recoverUsage'),
   aiUsage: (limits?: unknown) => ipcRenderer.invoke('tandem:workflow.aiUsage', limits),
   customOutfit: (code?: number) => ipcRenderer.invoke('tandem:workflow.customOutfit', code),
   avatarModel: (avatar: string) => ipcRenderer.invoke('tandem:workflow.avatarModel', avatar),
@@ -38,7 +39,7 @@ export const workflow = {
   copyModRecipe: (recipe: unknown) => ipcRenderer.invoke('tandem:workflow.copyModRecipe', recipe),
   compileNewMod: (id: string, recipe: string) => ipcRenderer.invoke('tandem:workflow.compileNewMod', id, recipe),
   packageStatus: (id: string) => ipcRenderer.invoke('tandem:workflow.packageStatus', id),
-  apply: () => ipcRenderer.invoke('tandem:workflow.apply'),
+  apply: (reviewId: string) => ipcRenderer.invoke('tandem:workflow.apply', reviewId),
   restore: (id?: string) => ipcRenderer.invoke('tandem:workflow.restore', id),
   saveMarkers: (id: string) => ipcRenderer.invoke('tandem:workflow.saveMarkers', id),
   restoreSave: (id: string, marker?: string) => ipcRenderer.invoke('tandem:workflow.restoreSave', id, marker),

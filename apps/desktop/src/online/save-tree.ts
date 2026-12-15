@@ -65,16 +65,23 @@ export async function listSaveMarkers(destination: string) {
     throw error;
   });
   const folders = entries.filter((entry) => entry.isDirectory() && snapshotName.test(entry.name))
-    .map(({ name }) => name).sort().reverse().slice(0, 50);
-  const records = await Promise.all(folders.map(async (name) => {
+    .map(({ name }) => name).sort().reverse();
+  // A long sequence of automatic snapshots must not displace every manual marker.
+  const manual: { id: string; label: string }[] = [];
+  const automatic: typeof manual = [];
+  for (const name of folders) {
     try {
       const path = join(destination, name, 'manifest.json');
-      if ((await lstat(path)).size > 4 * 1024 * 1024) return null;
+      if ((await lstat(path)).size > 4 * 1024 * 1024) continue;
       const data = snapshotManifest.parse(JSON.parse((await saveBytes(path)).toString('utf8')));
-      return data.label ? { id: name, label: data.label } : null;
-    } catch { return null; }
-  }));
-  return records.filter((record) => record !== null);
+      if (!data.label) continue;
+      const isAutomatic = ['Antes da sessão', 'Após a sessão', 'Após interrupção · conferir antes de restaurar'].includes(data.label);
+      const target = isAutomatic ? automatic : manual;
+      if (target.length < 50) target.push({ id: name, label: data.label });
+      if (manual.length === 50 && automatic.length === 50) break;
+    } catch { continue; }
+  }
+  return [...manual, ...automatic];
 }
 
 export function markerManifest(destination: string, id: string) {

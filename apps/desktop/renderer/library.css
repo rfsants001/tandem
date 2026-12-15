@@ -367,3 +367,66 @@ dialog::backdrop { background: #090515b8; }
   .studio-tools { padding: 12px; }
   #studio-canvas { height: 40vh; }
 }
+
+/* Shared arcade controls. Keep UI text and long instructions in the system font. */
+:root {
+  --font-code: "Cascadia Mono", Consolas, monospace;
+  --font-pixel: Pixelify, var(--font-code);
+  --space-unit: 4px;
+  --control-height: 44px;
+  --pixel-edge: color-mix(in srgb, var(--accent) 52%, var(--panel));
+}
+.library-views { align-items: center; }
+.library-views .retro-studio { margin-inline-start: auto; color: var(--violet); }
+.retro-studio span, #game-count, .app-version, .status, #session-network { font-family: var(--font-code); }
+.retro-studio span { font-weight: 700; margin-inline-end: var(--space-unit); }
+#game-count { color: var(--muted); font-size: .93rem; margin: 0; }
+#game-count::before { content: ""; display: inline-block; margin-right: 9px; width: 6px; height: 6px; background: var(--accent); box-shadow: 3px 3px var(--ambient); }
+:is(.library-views, .library, .workflow-controls) .button { border-radius: 5px; min-height: var(--control-height); }
+.button.accent { border-radius: 4px; box-shadow: 0 3px var(--pixel-edge); }
+.button.accent:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.button.accent:hover:not(:disabled) { color: var(--ink); background: var(--accent); }
+.library { gap: calc(3 * var(--space-unit)); align-content: start; }
+.library .quick-invite { padding: 0 14px; border-radius: 7px; }
+.quick-invite[open] { padding-bottom: 12px; }
+.quick-invite summary { cursor: pointer; min-height: var(--control-height); }
+.game[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.game { border-radius: 6px; }
+.game .status { font-weight: 600; }
+.hero h2 { letter-spacing: -.02em; }
+.workflow-hero h1, .library-heading h1 { font: 700 clamp(2.15rem, 4vw, 3.25rem)/1.1 var(--font-pixel); }
+.workspace { row-gap: 16px; }
+#lookup-heading { font-size: 1.05rem; }
+.compatibility-table :is(th, td) { padding: 10px 8px; }
+.compatibility-table tbody th { min-width: 186px; }
+.compatibility-table td { min-width: 90px; }
+.compatibility-table small { overflow-wrap: anywhere; }
+.settings-grid { align-items: start; margin-bottom: 18px; }
+#usage-recent { overflow-wrap: anywhere; }
+#save-marker-list { max-height: 280px; overflow: auto; padding: 7px; }
+@media (min-width: 1000px) {
+  .workspace { grid-template-columns: minmax(294px, .93fr) minmax(0, 1.6fr); }
+  .toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .library-views .retro-studio { margin-inline-start: 0; }
+  .library-views .button { flex: 1 1 auto; }
+  .app-bar { padding-block: 10px; }
+}
+
+#screen-play { min-width: 0; grid-template-columns: minmax(0, 1fr); scroll-margin-top: 20px; }
+#screen-play header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#session-game { color: var(--accent); font-weight: 600; }
+#session-form, #session-result { grid-template-columns: minmax(0, 1fr); }
+#session-form > .workflow-controls, #peer-field, .session-invite { width: 100%; }
+#session-form label:has(#session-route), #session-result .session-invite label { flex: 1 1 210px; }
+#host-gameplay-options {
+  margin: 0; padding: 8px 14px; width: 100%; min-width: 0;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--raised);
+}
+#host-gameplay-options legend { color: var(--accent); padding: 0 6px; font-weight: 600; }
+#host-gameplay-options label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+#host-gameplay-options input { flex: none; padding: 0; margin: 0; min-height: 0; width: 20px; height: 20px; accent-color: var(--accent); }
+#session-instruction { line-height: 1.6; }
+#session-result details { width: 100%; min-width: 0; }
+#session-result #launch-session { min-width: min(100%, 180px); }

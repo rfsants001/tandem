@@ -63,6 +63,21 @@ export class AiUsage {
     await rename(this.file + '.tmp', this.file);
   }
 
+  async archiveUnreadable() {
+    const text = await readFile(this.file, 'utf8');
+    let data: unknown;
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (ledger.safeParse(data).success) throw new Error('O contador já está disponível.');
+    await rename(this.file, this.file + '.' + Date.now() + '.invalid');
+    this.clear();
+    // A damaged local meter must never silently remove an existing limit.
+    const state = await this.read();
+    state.limits.daily = 1;
+    state.partial = 1;
+    await this.save(state);
+    return state;
+  }
+
   async settings(update?: z.infer<typeof limits>) {
     const state = await this.read();
     if (update) {
@@ -91,6 +106,9 @@ export class AiUsage {
       state.hits++;
       await this.save(state);
       return hit.value as T;
+    }
+    if (state.limits.daily && state.partial) {
+      throw new Error('Contagem de tokens incompleta. Aguarde o próximo dia ou desative o limite em Configurações.');
     }
     if (state.limits.daily && state.input + state.output >= state.limits.daily) {
       throw new Error('Limite diário de tokens informados atingido. Ajuste em Configurações.');

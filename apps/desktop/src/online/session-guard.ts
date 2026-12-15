@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -31,6 +31,15 @@ export class GameMarker {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw new Error('Não foi possível verificar a sessão anterior. Confira se o jogo foi encerrado.');
     }
+  }
+
+  async archiveUnreadable() {
+    // An intact marker, including a still-running game, must always use the recovery path.
+    const data = await readFile(this.path, 'utf8');
+    let parsed: unknown;
+    try { parsed = JSON.parse(data); } catch { parsed = null; }
+    if (session.safeParse(parsed).success) throw new Error('A sessão está identificada. Reinicie para recuperar o backup.');
+    await rename(this.path, this.path + '.' + Date.now() + '.invalid');
   }
 
   async clear() { await rm(this.path, { force: true }); }

@@ -165,13 +165,15 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(await invoke('plan', secondId)).toMatchObject({ slug: 'second-game', version: '3.0.0' });
   const otherHud = { corner: 'TopLeft', palette: 'Mono', size: 'Compact', language: 'English' };
   await expect(invoke('configureHud', gameId, otherHud)).rejects.toThrow('suporte a HUD');
-  expect(await invoke('configureHud', secondId, otherHud)).toMatchObject({ hud: otherHud });
+  const firstReview = await invoke('configureHud', secondId, otherHud) as { reviewId: string };
+  expect(firstReview).toMatchObject({ hud: otherHud });
   scan.mockRejectedValueOnce(new Error('Pacote bloqueado pelo antivírus.'));
-  await expect(invoke('apply')).rejects.toThrow('bloqueado pelo antivírus');
+  await expect(invoke('apply', firstReview.reviewId)).rejects.toThrow('bloqueado pelo antivírus');
   expect(await invoke('packageStatus', secondId)).toBeNull();
   expect(await invoke('plan', secondId)).toMatchObject({ slug: 'second-game' });
-  await invoke('configureHud', secondId, otherHud);
-  expect(await invoke('apply')).toBe(true);
+  const secondReview = await invoke('configureHud', secondId, otherHud) as { reviewId: string };
+  await expect(invoke('apply', firstReview.reviewId)).rejects.toThrow('revisão mudou');
+  expect(await invoke('apply', secondReview.reviewId)).toBe(true);
   expect(await readFile(join(secondGame, configPath), 'utf8')).toContain('Palette = Mono');
   await writeFile(join(secondGame, configPath), '[Interface]\nCorner = TopLeft\nPalette = Mono\n# rewritten by runtime\n');
   expect(await invoke('restore', secondId)).toEqual({ conflicts: [], preserved: [configPath] });
@@ -203,9 +205,10 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
     preview: '[Rules]\nReadyTimeout = 12\n', plan: { hud: { language: 'English', palette: 'Neon' } },
   });
   const localHud = { corner: 'BottomLeft', palette: 'Amber', size: 'Large', language: 'Portuguese' };
-  expect(await invoke('configureHud', gameId, localHud)).toMatchObject({ hud: localHud });
+  const appliedReview = await invoke('configureHud', gameId, localHud) as { reviewId: string };
+  expect(appliedReview).toMatchObject({ hud: localHud });
   expect(webContents.send).toHaveBeenCalledTimes(3);
-  expect(await invoke('apply')).toBe(true);
+  expect(await invoke('apply', appliedReview.reviewId)).toBe(true);
   const config = await readFile(join(game, configPath), 'utf8');
   expect(config).toContain('[Audio]\nVolume = 6');
   expect(config).toContain('[Rules]\nReadyTimeout = 12');

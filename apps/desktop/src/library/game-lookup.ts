@@ -16,7 +16,7 @@ async function json(endpoint: string, params: Record<string, string>, fetcher: t
   const url = new URL(endpoint);
   url.search = new URLSearchParams(params).toString();
   const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(6500),
-    headers: { accept: 'application/json', 'user-agent': 'Tandem/0.0.6 (https://github.com/rfsants001/tandem)' } });
+    headers: { accept: 'application/json', 'user-agent': 'Tandem/0.0.8 (https://github.com/rfsants001/tandem)' } });
   if (!response.ok) throw new Error('Não foi possível consultar a fonte pública agora.');
   return response.json() as Promise<unknown>;
 }

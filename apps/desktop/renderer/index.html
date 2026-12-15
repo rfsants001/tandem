@@ -32,9 +32,9 @@
     <div class="library-views" role="group" aria-label="Visualização da Biblioteca">
       <button type="button" class="button" id="library-installed-view" aria-pressed="true">Meus jogos</button>
       <button type="button" class="button" id="library-compatibility-view" aria-pressed="false" aria-controls="library-compatibility">Compatibilidade</button>
+      <button type="button" class="button retro-studio" id="open-avatar-studio"><span aria-hidden="true">[+]</span> Provador 3D</button>
     </div>
     <section class="library" id="installed-list" aria-label="Jogos da biblioteca">
-      <button type="button" class="button" id="open-avatar-studio">Provador 3D</button>
       <div class="toolbar">
         <label class="search-label">Buscar jogos<input type="search" id="search" placeholder="Buscar jogos"></label>
         <label>Situação<select id="game-filter">
@@ -43,7 +43,7 @@
           <option value="unavailable">Indisponível</option>
         </select></label>
       </div>
-      <details class="workflow-panel stack">
+      <details class="workflow-panel stack quick-invite">
         <summary>Recebi um convite</summary>
         <label for="inspect-invite">Código Tandem</label>
         <input id="inspect-invite" maxlength="1029" autocomplete="off" spellcheck="false">
@@ -56,6 +56,57 @@
       <button type="button" class="button" id="refresh">Atualizar biblioteca</button>
     </section>
     <div class="detail-column" id="installed-detail">
+    <section class="session-panel" id="screen-play" aria-labelledby="session-title" hidden>
+    <header><h2 id="session-title" tabindex="-1">Jogar junto</h2><p id="session-game"></p></header>
+    <form id="session-form" class="workflow-panel">
+      <div class="workflow-controls">
+        <label>Modo<select id="session-role"><option value="host">Hospedar</option><option value="join">Entrar</option></select></label>
+        <label>Interface de rede<select id="session-route" disabled><option value="">Verificando interfaces…</option></select></label>
+        <button type="button" class="button" id="refresh-routes">Atualizar rede</button>
+      </div>
+      <p id="route-status" role="status"></p>
+      <label id="peer-field" hidden>Endereço ou convite do anfitrião<input id="session-peer" maxlength="1029" placeholder="IPv4, IPv4:porta ou código Tandem" autocomplete="off" spellcheck="false"></label>
+      <div class="workflow-controls">
+        <button type="submit" class="button accent" id="prepare-session" disabled>Revisar sessão</button>
+        <button type="button" class="button" id="close-session">Fechar painel</button>
+      </div>
+      <p id="session-status" role="status"></p>
+      <div id="session-result" hidden>
+        <fieldset id="host-gameplay-options" hidden>
+          <legend>Opções do anfitrião</legend>
+          <label><input type="checkbox" id="host-disposable"> Usar cópia descartável do save</label>
+          <label><input type="checkbox" id="host-readonly"> Bloquear ações compartilhadas do convidado</label>
+        </fieldset>
+        <div class="workflow-controls session-invite">
+          <label>Endereço da partida<input id="session-address" readonly></label>
+          <button type="button" class="button" id="copy-prepared-address" hidden>Copiar convite</button>
+        </div>
+        <button type="button" class="button accent" id="launch-session">Abrir jogo</button>
+        <details><summary>Detalhes técnicos</summary><label>Argumento de inicialização<input id="session-argument" readonly></label></details>
+        <p id="session-instruction"></p>
+      </div>
+    </form>
+    <section id="active-session" class="workflow-panel" aria-label="Sessão atual" hidden>
+      <h3 id="active-session-title" tabindex="-1">Sessão atual</h3>
+      <p id="runtime-session-status" role="status"></p>
+      <p id="movement-proof" role="status" hidden></p>
+      <p id="session-network" hidden></p>
+      <ul id="session-players" aria-label="Participantes" hidden></ul>
+      <dl class="facts" id="active-session-facts"><div><dt>Interface de rede</dt><dd id="active-route"></dd></div><div><dt>Endereço</dt><dd id="active-address"></dd></div></dl>
+      <div class="workflow-controls">
+      <button type="button" class="button accent" id="copy-active-address" hidden>Copiar convite</button>
+      <button type="button" class="button" id="session-diagnostic">Ver diagnóstico</button>
+      <button type="button" class="button" id="dismiss-session" hidden>Fechar painel</button>
+      <button class="button" id="leave-session" type="button">Sair da sessão e fechar jogo</button>
+      </div>
+      <details id="session-report" hidden>
+        <summary>Relatório da partida</summary>
+        <pre id="session-report-text"></pre>
+        <button type="button" class="button" id="copy-session-report">Copiar relatório</button>
+      </details>
+      <p id="session-feedback" role="status"></p>
+    </section>
+    </section>
     <section class="detail" aria-label="Jogo selecionado">
       <div id="empty-detail" class="empty-detail">
         <h2 id="empty-title">Nenhum jogo selecionado</h2>
@@ -89,13 +140,13 @@
           <div class="workflow-controls">
             <button type="button" class="button accent" id="plan-package" hidden>Revisar pacote</button>
             <button type="button" class="button" id="import-package" hidden>Importar pacote do catálogo</button>
+            <button type="button" class="button accent" id="open-session" hidden>Jogar junto</button>
+            <button type="button" class="button" id="resume-session" hidden>Continuar última partida</button>
+            <button type="button" class="button" id="launch-solo" hidden>Jogar solo</button>
+            <button type="button" class="button" id="change-game-avatar" hidden>Trocar personagem</button>
+            <button type="button" class="button" id="upgrade-avatar-mod" hidden>Atualizar mod para 1.8.0</button>
             <button type="button" class="button" id="export-installed-mod" hidden>Exportar mod para outro PC</button>
             <button type="button" class="button" id="import-installed-recipe" hidden>Atualizar com receita de outro PC</button>
-            <button type="button" class="button" id="upgrade-avatar-mod" hidden>Atualizar mod para 1.8.0</button>
-            <button type="button" class="button" id="change-game-avatar" hidden>Trocar personagem</button>
-            <button type="button" class="button" id="launch-solo" hidden>Jogar solo</button>
-            <button type="button" class="button" id="resume-session" hidden>Continuar última partida</button>
-            <button type="button" class="button accent" id="open-session" hidden>Jogar junto</button>
             <button type="button" class="button" id="restore-package" hidden>Restaurar arquivos</button>
             <button type="button" class="button" id="restore-save" hidden>Backups do save</button>
             <button type="button" class="button" id="game-diagnostic" hidden>Ver diagnóstico do jogo</button>
@@ -219,58 +270,31 @@
         </div>
       </article>
     </section>
-    <section class="session-panel" id="screen-play" aria-labelledby="session-title" hidden>
-    <header><h2 id="session-title" tabindex="-1">Jogar junto</h2><p id="session-game"></p></header>
-    <form id="session-form" class="workflow-panel">
-      <div class="workflow-controls">
-        <label>Modo<select id="session-role"><option value="host">Hospedar</option><option value="join">Entrar</option></select></label>
-        <label>Interface de rede<select id="session-route" disabled><option value="">Verificando interfaces…</option></select></label>
-        <button type="button" class="button" id="refresh-routes">Atualizar rede</button>
-      </div>
-      <p id="route-status" role="status"></p>
-      <label id="peer-field" hidden>Endereço ou convite do anfitrião<input id="session-peer" maxlength="1029" placeholder="IPv4, IPv4:porta ou código Tandem" autocomplete="off" spellcheck="false"></label>
-      <button type="submit" class="button accent" id="prepare-session" disabled>Revisar sessão</button>
-      <button type="button" class="button" id="close-session">Fechar painel</button>
-      <p id="session-status" role="status"></p>
-      <div id="session-result" hidden>
-        <fieldset id="host-gameplay-options" hidden>
-          <legend>Opções do anfitrião</legend>
-          <label><input type="checkbox" id="host-disposable"> Usar cópia descartável do save</label>
-          <label><input type="checkbox" id="host-readonly"> Bloquear ações compartilhadas do convidado</label>
-        </fieldset>
-        <button type="button" class="button accent" id="launch-session">Abrir jogo</button>
-        <label>Endereço da partida<input id="session-address" readonly></label>
-        <button type="button" class="button" id="copy-prepared-address" hidden>Copiar convite</button>
-        <details><summary>Detalhes técnicos</summary><label>Argumento de inicialização<input id="session-argument" readonly></label></details>
-        <p id="session-instruction"></p>
-      </div>
-    </form>
-    <section id="active-session" class="workflow-panel" aria-label="Sessão atual" hidden>
-      <h3 id="active-session-title" tabindex="-1">Sessão atual</h3>
-      <p id="runtime-session-status" role="status"></p>
-      <p id="movement-proof" role="status" hidden></p>
-      <p id="session-network" hidden></p>
-      <ul id="session-players" aria-label="Participantes" hidden></ul>
-      <dl class="facts" id="active-session-facts"><div><dt>Interface de rede</dt><dd id="active-route"></dd></div><div><dt>Endereço</dt><dd id="active-address"></dd></div></dl>
-      <div class="workflow-controls">
-      <button type="button" class="button accent" id="copy-active-address" hidden>Copiar convite</button>
-      <button type="button" class="button" id="session-diagnostic">Ver diagnóstico</button>
-      <button type="button" class="button" id="dismiss-session" hidden>Fechar painel</button>
-      <button class="button" id="leave-session" type="button">Sair da sessão e fechar jogo</button>
-      </div>
-      <details id="session-report" hidden>
-        <summary>Relatório da partida</summary>
-        <pre id="session-report-text"></pre>
-        <button type="button" class="button" id="copy-session-report">Copiar relatório</button>
-      </details>
-      <p id="session-feedback" role="status"></p>
-    </section>
-    </section>
     </div>
   <section class="catalog-page" id="library-compatibility" aria-labelledby="compatibility-heading" hidden>
     <header><h2 id="compatibility-heading">Compatibilidade por mecânica</h2><p>Compare o que já funciona, o que está em validação e o que ainda falta em cada jogo.</p></header>
+    <section class="workflow-panel stack" aria-labelledby="lookup-heading">
+      <h3 id="lookup-heading">Pesquisar na Steam sem instalar o jogo</h3>
+      <form class="catalog-lookup" id="lookup-form">
+        <label for="lookup-name">Nome do jogo</label>
+        <input type="search" id="lookup-name" maxlength="96" minlength="2" required autocomplete="off">
+        <button type="submit" class="button accent" id="lookup-search">Pesquisar</button>
+      </form>
+      <div class="workflow-controls" id="lookup-picker" hidden>
+        <label for="lookup-game">Resultado da Steam</label>
+        <select id="lookup-game"></select>
+        <button type="button" class="button" id="lookup-check">Consultar evidências</button>
+      </div>
+      <p id="lookup-feedback" role="status"></p>
+      <div id="lookup-details" hidden>
+        <dl id="lookup-facts" class="facts"></dl>
+        <div class="workflow-controls" id="lookup-sources"></div>
+        <button type="button" class="button" id="lookup-ai">Analisar com IA</button>
+        <p id="lookup-advice" role="status"></p>
+      </div>
+    </section>
     <div class="catalog-filters">
-      <label><span id="catalog-search-label">Buscar jogo</span><input type="search" id="catalog-search" aria-labelledby="catalog-search-label" autocomplete="off"></label>
+      <label><span id="catalog-search-label">Filtrar catálogo</span><input type="search" id="catalog-search" aria-labelledby="catalog-search-label" autocomplete="off"></label>
       <label><span id="catalog-engine-label">Engine</span><select id="catalog-engine" aria-labelledby="catalog-engine-label"><option value="">Todas</option></select></label>
       <label><span id="catalog-feature-label">Com suporte a</span><select id="catalog-feature" aria-labelledby="catalog-feature-label"><option value="">Qualquer mecânica</option></select></label>
     </div>
@@ -291,26 +315,6 @@
         <li><strong>Unreal, Godot e outras engines</strong> · identificação na Biblioteca. A criação e a validação de mods dependem do runtime e do jogo.</li>
       </ul>
     </details>
-    <section class="workflow-panel stack" aria-labelledby="lookup-heading">
-      <h3 id="lookup-heading">Dá para adaptar este jogo?</h3>
-      <form class="catalog-lookup" id="lookup-form">
-        <label for="lookup-name">Nome do jogo</label>
-        <input type="search" id="lookup-name" maxlength="96" minlength="2" required autocomplete="off">
-        <button type="submit" class="button accent" id="lookup-search">Pesquisar</button>
-      </form>
-      <div class="workflow-controls" id="lookup-picker" hidden>
-        <label for="lookup-game">Resultado da Steam</label>
-        <select id="lookup-game"></select>
-        <button type="button" class="button" id="lookup-check">Consultar evidências</button>
-      </div>
-      <p id="lookup-feedback" role="status"></p>
-      <div id="lookup-details" hidden>
-        <dl id="lookup-facts" class="facts"></dl>
-        <div class="workflow-controls" id="lookup-sources"></div>
-        <button type="button" class="button" id="lookup-ai">Analisar com IA</button>
-        <p id="lookup-advice" role="status"></p>
-      </div>
-    </section>
   </section>
   </main>
   <main class="workflow-page" id="screen-diagnostics" hidden>
@@ -357,7 +361,7 @@
       <section class="workflow-panel settings-card" aria-labelledby="settings-ai-title">
         <header>
           <h2 id="settings-ai-title">Autoria assistida</h2>
-          <p>Configure o Ollama para gerar variantes de mods existentes.</p>
+          <p>Escolha o provedor para receitas e análises. Variantes de pacotes usam o Ollama.</p>
         </header>
         <div class="settings-group">
           <h3>Variantes com Ollama</h3>
@@ -401,9 +405,10 @@
         <label>Modelo do catálogo<input id="usage-model" maxlength="160" placeholder="Automático · priorizar leves"></label>
         <button class="button" type="button" id="usage-save">Salvar limites</button>
         <button class="button" type="button" id="usage-refresh">Atualizar</button>
+        <button class="button" type="button" id="usage-recover" hidden>Recuperar contador</button>
       </div>
       <p>Zero desativa o limite. O Tandem pausa as próximas gerações quando o total informado atinge o limite.
-        O provedor pode omitir dados. O total pode ultrapassar o limite na última chamada e não representa a cobrança.
+        Se faltarem contadores, o limite ativo também pausa as gerações até o próximo dia ou até você desativá-lo. O total pode ultrapassar o limite na última chamada e não representa a cobrança.
         O catálogo usa o modelo indicado quando disponível.</p>
       <details class="settings-help"><summary>Últimas chamadas de hoje</summary><ol id="usage-recent"></ol></details>
     </section>

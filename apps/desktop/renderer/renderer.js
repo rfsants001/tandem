@@ -60,6 +60,9 @@ function renderList() {
   const visible = entries.filter((entry) => (filter === 'all' || entry.status === filter)
     && [entry.name, entry.engine, statusLabels[entry.status]]
       .some((text) => text.toLocaleLowerCase('pt-BR').includes(query)));
+  const previousSelection = selectedId;
+  if (!visible.some(entry => entry.id === selectedId)) selectedId = visible[0]?.id;
+  if (previousSelection !== selectedId) renderDetails();
   coverObserver.disconnect();
   const previousFocus = document.activeElement?.dataset.id;
   const selected = [];

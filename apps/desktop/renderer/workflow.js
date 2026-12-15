@@ -9,8 +9,10 @@
   let game;
   let gameRevision = 0;
   let packagePhase;
+  let packageReady = Promise.resolve();
   let packageRequest = 0;
   let reviewRevision;
+  let reviewId;
   let authoringAnalysis;
   let modelRequest = 0;
   let sessionContext;
@@ -155,12 +157,15 @@
     if (invite.detected && game?.id !== invite.gameId) {
       document.dispatchEvent(new CustomEvent('tandem:select-library-game', { detail: invite.gameId }));
     }
+    await packageReady;
     if (game && packagePhase === 'installed' && (game.id === invite.gameId || !invite.detected)) {
       await openSession();
       at('session-role').value = 'join';
       at('session-role').dispatchEvent(new Event('change'));
       at('session-peer').value = code;
       at('session-peer').focus();
+      at('invite-feedback').textContent = 'Convite preenchido. Confira a rede e revise a sessão.';
+      return;
     }
     at('invite-feedback').textContent = invite.detected
       ? 'Jogo encontrado. Selecione-o e use o convite em Jogar junto para conferir o pacote e a rede.'
@@ -453,6 +458,7 @@
   }
   function showInstallPlan(plan, focus = true) {
     reviewRevision = gameRevision;
+    reviewId = plan.reviewId;
     at('review-title').textContent = (plan.replacing ? 'Revisar atualização · ' : 'Revisar pacote · ') + plan.version;
     at('review-files').replaceChildren(...plan.changes.map((change) => {
       const item = document.createElement('li');
@@ -695,7 +701,7 @@
     if (reviewRevision !== gameRevision) return;
     const revision = gameRevision;
     at('install-status').textContent = 'Confirme a instalação. O pacote será verificado pelo antivírus antes de copiar arquivos.';
-    if (!await api.apply()) {
+    if (!await api.apply(reviewId)) {
       if (revision === gameRevision) at('install-status').textContent = 'Instalação cancelada.';
       return;
     }
@@ -733,7 +739,8 @@
       const button = document.createElement('button');
       button.className = 'button';
       button.type = 'button';
-      button.textContent = 'Restaurar · ' + marker.label;
+      const when = new Date(marker.id.slice(0, 23).replace(/T(\d\d)-(\d\d)-(\d\d)\./, 'T$1:$2:$3.') + 'Z');
+      button.textContent = 'Restaurar · ' + marker.label + (Number.isFinite(when.getTime()) ? ' · ' + when.toLocaleString('pt-BR') : '');
       button.addEventListener('click', async () => {
         try {
           if (await api.restoreSave(id, marker.id) && revision === gameRevision) {
@@ -831,7 +838,7 @@
       at('session-peer').value = '';
       if (!sessionContext) at('screen-play').hidden = true;
     }
-    void refreshPackageState();
+    packageReady = refreshPackageState();
     void refreshSkyrim(game);
   });
 
@@ -841,7 +848,8 @@
     at('library-installed-view').click();
     at('screen-play').hidden = false;
     at('session-game').textContent = sessionContext?.name ?? game.name;
-    at('session-title').focus();
+    at('session-title').focus({ preventScroll: true });
+    at('screen-play').scrollIntoView({ block: 'nearest' });
     if (!sessionContext) await loadRoutes();
   }
 
@@ -1267,7 +1275,13 @@
         : zeroTierMessages[network.zeroTierIssue] ?? 'Nenhum adaptador de VPN com IPv4 foi encontrado. Use os guias abaixo.';
   }, 'settings-network-status');
   async function refreshUsage(update) {
-    const usage = await api.aiUsage(update);
+    let usage;
+    try { usage = await api.aiUsage(update); }
+    catch (error) {
+      at('usage-recover').hidden = !displayError(error).includes('consumo local');
+      throw error;
+    }
+    at('usage-recover').hidden = true;
     at('usage-limit').value = usage.limits.daily;
     at('usage-model').value = usage.limits.preferred;
     at('usage-totals').textContent = 'Hoje · ' + usage.calls + ' chamadas · ' + usage.hits + ' reutilizadas localmente · '
@@ -1281,6 +1295,9 @@
       return item;
     }));
   }
+  on('usage-recover', async () => {
+    if (await api.recoverUsage()) await refreshUsage();
+  }, 'usage-totals');
   on('usage-refresh', () => refreshUsage(), 'usage-totals');
   on('usage-save', async () => {
     if (!at('usage-limit').reportValidity()) return;

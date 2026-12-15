@@ -108,6 +108,26 @@ export function trustedManifest(data: Buffer, pins: Record<string, string | stri
   return pkg;
 }
 
+// Match shared BepInEx settings. Missing entries in the pinned Can package use its shipped defaults.
+export function sessionRules(text: string, canEmAll: boolean) {
+  const values = new Map<string, string>();
+  if (canEmAll) {
+    values.set('rules.respawnseconds', '5');
+    values.set('rules.readypolicy', 'all');
+    values.set('rules.readytimeoutseconds', '60');
+    values.set('balance.scalewithplayers', 'false');
+  }
+  let section = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('[')) { section = line.match(/^\[([\w-]+)\]$/)?.[1]?.toLowerCase() ?? ''; continue; }
+    if (section !== 'rules' && section !== 'balance') continue;
+    const pair = line.match(/^([\w-]+)\s*=\s*(.*)$/);
+    if (pair) values.set(section + '.' + pair[1]!.toLowerCase(), pair[2]!.trim().toLowerCase());
+  }
+  return [...values].sort();
+}
+
 export class Installer {
   constructor(private readonly journalRoot: string, private readonly beforeWrite: (path: string) => void = () => {}) {}
 
@@ -315,7 +335,13 @@ export class Installer {
     const immutable = files.filter(file => !file.runtimeConfig)
       .map(file => [file.path.toLowerCase(), file.sha256]).sort();
     if (!immutable.length) throw new Error('O pacote não tem conteúdo fixo verificável.');
-    const revision = createHash('sha256').update(JSON.stringify(immutable)).digest('hex');
+    for (const file of files.filter(file => file.runtimeConfig)) {
+      const config = await this.readConfig(root, file.path);
+      if (!config) throw new Error('A configuração do mod desapareceu.');
+      const rules = sessionRules(config.toString('utf8'), journal.slug === 'can-em-all');
+      if (rules.length) immutable.push([file.path.toLowerCase(), JSON.stringify(rules)]);
+    }
+    const revision = createHash('sha256').update(JSON.stringify(immutable.sort())).digest('hex');
     return { slug: journal.slug, version: journal.releaseVersion, buildFiles: journal.buildFiles, revision };
   }
 
