@@ -53,6 +53,8 @@ class Stage {
     this.interactive = interactive;
     this.assets = [];
     this.revision = 0;
+    this.resize = new ResizeObserver(() => this.invalidate());
+    document.addEventListener('visibilitychange', () => this.invalidate());
   }
 
   async open() {
@@ -64,6 +66,7 @@ class Stage {
       this.scene = new THREE.Scene();
       this.camera = new THREE.PerspectiveCamera(38, 1, .01, 100);
       if (this.interactive) this.controls = new OrbitControls(this.camera, this.canvas);
+      this.controls?.addEventListener('change', () => this.invalidate());
       const light = new THREE.DirectionalLight(0xffffff, 2);
       light.position.set(3, 5, 4);
       this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8292b0, 2), light);
@@ -91,9 +94,10 @@ class Stage {
       throw error;
     }
     if (token !== this.revision) return false;
-    this.reset();
+    this.active = true;
+    this.resize.observe(this.canvas);
     this.previous = performance.now();
-    this.frame = requestAnimationFrame((now) => this.render(now));
+    this.reset();
     return true;
   }
 
@@ -104,9 +108,11 @@ class Stage {
     this.camera.lookAt(center);
     this.controls?.target.copy(center);
     this.controls?.update();
+    this.invalidate();
   }
 
   dress(value) {
+    this.invalidate();
     const bits = value - 1;
     this.assets.forEach(({ pieces, gltf }, index) => {
       gltf.scene.visible = false;
@@ -119,6 +125,7 @@ class Stage {
   }
 
   play(name) {
+    this.invalidate();
     for (const { mixer, gltf } of this.assets) {
       mixer.stopAllAction();
       const clip = gltf.animations.find((item) => item.name === name);
@@ -127,8 +134,14 @@ class Stage {
     }
   }
 
-  render(now) {
+  invalidate() {
+    if (!this.active || this.frame != null || document.hidden) return;
     this.frame = requestAnimationFrame((time) => this.render(time));
+  }
+
+  render(now) {
+    this.frame = undefined;
+    if (!this.active || document.hidden) return;
     const { clientWidth: width, clientHeight: height } = this.canvas;
     if (!width || !height || (!this.interactive && dialog.open)) return;
     if (width !== this.width || height !== this.height) {
@@ -145,11 +158,15 @@ class Stage {
     if (animate) for (const { mixer } of this.assets) mixer.update(delta);
     this.controls?.update();
     this.renderer.render(this.scene, this.camera);
+    if (animate) this.invalidate();
   }
 
   close() {
+    this.active = false;
     this.revision++;
+    this.resize.disconnect();
     cancelAnimationFrame(this.frame);
+    this.frame = undefined;
     this.assets.forEach(({ gltf, mixer }) => {
       mixer.stopAllAction();
       this.scene.remove(gltf.scene);
@@ -175,6 +192,7 @@ function refresh() {
 
 function setPaused(value) {
   studio.paused = value;
+  studio.invalidate();
   playback.textContent = value ? 'Reproduzir' : 'Pausar';
 }
 
@@ -231,6 +249,14 @@ async function preview() {
 
 at('open-avatar-studio').addEventListener('click', () => openStudio(false));
 at('edit-outfit').addEventListener('click', () => openStudio(true));
+reduced.addEventListener('change', () => {
+  setPaused(reduced.matches);
+  card.invalidate();
+});
+for (const event of ['pointerenter', 'pointerleave', 'focusin', 'focusout']) {
+  at('custom-option').addEventListener(event, () => card.invalidate());
+}
+picker.addEventListener('change', () => card.invalidate());
 picker.addEventListener('preview-outfit', preview);
 picker.addEventListener('close', () => card.close());
 at('close-avatar-studio').addEventListener('click', () => dialog.close());
@@ -267,4 +293,5 @@ playback.addEventListener('click', () => setPaused(!studio.paused));
 dialog.addEventListener('close', () => {
   loaded = false;
   studio.close();
+  card.invalidate();
 });
