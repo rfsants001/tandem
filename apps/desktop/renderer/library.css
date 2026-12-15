@@ -345,5 +345,25 @@ dialog::backdrop { background: #090515b8; }
 #session-report-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 #installed-mechanics-facts { margin-block: .75rem; }
 
-#avatar-studio { width: min(94vw, 38rem); max-height: 90vh; overflow: auto; }
-#studio-canvas { width: 100%; height: clamp(180px, 38vh, 350px); border-radius: 8px; background: var(--raised); touch-action: none; }
+#avatar-studio { width: min(94vw, 58rem); max-height: 92vh; overflow: auto; }
+.studio-heading { display: flex; justify-content: space-between; align-items: center; }
+#studio-title { font: 700 2rem Pixelify, sans-serif; color: var(--accent); }
+.studio-layout, .studio-parts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.studio-layout { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: start; gap: 24px; }
+.studio-tools { padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); }
+.studio-tools p, #studio-status { font-size: .9rem; }
+#studio-canvas { width: 100%; height: clamp(220px, 43vh, 420px); border-radius: 14px; touch-action: none;
+  background: radial-gradient(ellipse at 50% 85%, var(--ambient), var(--raised) 70%); }
+#custom-option { grid-column: 1 / -1; grid-template-columns: 92px auto; align-items: center; justify-content: center; }
+#custom-preview { width: 88px; height: 88px; }
+@media (max-width: 720px) {
+  .studio-layout { grid-template-columns: minmax(0, 1fr); }
+  #studio-canvas { height: 32vh; }
+}
+@media (max-height: 760px) and (min-width: 721px) {
+  #avatar-studio { padding: 14px 18px; }
+  #avatar-studio .stack { gap: 8px; }
+  .studio-parts { gap: 8px 12px; }
+  .studio-tools { padding: 12px; }
+  #studio-canvas { height: 40vh; }
+}

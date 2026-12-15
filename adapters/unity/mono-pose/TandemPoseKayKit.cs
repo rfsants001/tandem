@@ -57,7 +57,34 @@ namespace Tandem.MonoAdapter
             return new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
         }
 
-        public KayKitAvatar(Transform root, Material material, AvatarKind avatar)
+        // Index counts in convert.py order: both arms, torso, head, both legs.
+        static readonly int[,] ranges = {
+            { 3564, 3156, 2868, 2856 },
+            { 3384, 3012, 3099, 2640 },
+            { 3480, 3516, 2319, 2448 },
+            { 2808, 3690, 3081, 2508 }
+        };
+
+        static int[] SelectParts(AvatarKind avatar, int parts, int[] indices)
+        {
+            if (parts == 15) return indices;
+            int read = 0, write = 0;
+            for (int part = 0; part < 4; part++)
+            {
+                int count = ranges[(int)avatar, part];
+                if ((parts & (1 << part)) != 0)
+                {
+                    Array.Copy(indices, read, indices, write, count);
+                    write += count;
+                }
+                read += count;
+            }
+            if (read != indices.Length || write == 0) throw new InvalidDataException("Unexpected KayKit mesh layout.");
+            Array.Resize(ref indices, write);
+            return indices;
+        }
+
+        public KayKitAvatar(Transform root, Material material, AvatarKind avatar, int parts)
         {
             string resource = avatar.ToString().ToLowerInvariant() + ".bin";
             using (var reader = new BinaryReader(typeof(KayKitAvatar).Assembly.GetManifestResourceStream(resource)))
@@ -107,7 +134,7 @@ namespace Tandem.MonoAdapter
                     bind[i] = matrix;
                 }
 
-                mesh = new Mesh { vertices = positions, normals = normals, uv = uv, triangles = indices,
+                mesh = new Mesh { vertices = positions, normals = normals, uv = uv, triangles = SelectParts(avatar, parts, indices),
                     boneWeights = weights, bindposes = bind };
                 var renderer = body.AddComponent<SkinnedMeshRenderer>();
                 renderer.sharedMesh = mesh;

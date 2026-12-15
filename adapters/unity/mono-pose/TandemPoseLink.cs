@@ -19,7 +19,13 @@ namespace Tandem.MonoAdapter
         public AvatarKind Avatar;
         public bool UsesGameModel;
         public ushort WorldState;
-        public byte WorldRequest;
+        public ushort WorldRequest;
+        public ushort Outfit, HeldObject;
+        public uint WorldEpoch, ActionId, ConnectionId;
+        public ulong ObjectMap;
+        public byte[] Placed, Inventory;
+        public ObjectPoint[] Objects;
+
         public bool Ready;
         public byte Emote;
         public uint EmoteId;
@@ -33,16 +39,55 @@ namespace Tandem.MonoAdapter
         }
     }
 
+    internal struct ObjectPoint
+    {
+        public const int Batch = 8, Bytes = 14;
+        public ushort Id;
+        public float X, Y, Z;
+
+        public bool Valid()
+        {
+            return Id <= WorldAuthority.Capacity && Pose.Valid(X) && Pose.Valid(Y) && Pose.Valid(Z);
+        }
+    }
+
+    // A request is scoped to a host-issued epoch. Retransmission only repeats its receipt.
+    internal sealed class WorldAuthority
+    {
+        public const int Capacity = 4096, Bytes = Capacity / 8;
+        public uint Epoch { get; private set; } = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0);
+        public uint Last { get; private set; }
+        public void Reset()
+        {
+            if (++Epoch == 0) ++Epoch;
+            Last = 0;
+        }
+
+        public bool Consume(Pose request)
+        {
+            if (!request.Available || Epoch == 0 || request.WorldEpoch != Epoch
+                || request.WorldRequest == 0 || request.ActionId <= Last) return false;
+            Last = request.ActionId;
+            return true;
+        }
+
+        public static bool Contains(byte[] states, int index)
+        {
+            return states != null && index >= 0 && index < Capacity && (states[index / 8] & (1 << (index % 8))) != 0;
+        }
+    }
+
     internal sealed class PoseBuffer
     {
         readonly Pose[] poses = new Pose[16];
         readonly double[] stamps = new double[16];
-        readonly double interval;
+        double interval;
         double jitter, renderTime;
         int start, count;
 
-        public PoseBuffer(double interval) { this.interval = interval; }
-        public double Delay { get { return interval * 1.5 + Math.Min(interval * 1.5, jitter * 2); } }
+        public PoseBuffer(double interval) { Configure(interval); }
+        public void Configure(double milliseconds) { interval = milliseconds; Clear(); }
+        public double Delay { get { return interval * 1.1 + Math.Min(interval * 1.9, jitter * 2.5); } }
 
         public void Clear() { start = count = 0; jitter = 0; renderTime = double.NegativeInfinity; }
         public bool Fresh(double now) { return count > 0 && now - stamps[(start + count - 1) % poses.Length] <= 500; }
@@ -56,7 +101,7 @@ namespace Tandem.MonoAdapter
                 var previous = poses[last];
                 float x = pose.X - previous.X, y = pose.Y - previous.Y, z = pose.Z - previous.Z;
                 if (previous.Scene != pose.Scene || previous.Avatar != pose.Avatar
-                    || previous.UsesGameModel != pose.UsesGameModel
+                    || previous.UsesGameModel != pose.UsesGameModel || previous.Outfit != pose.Outfit
                     || now - stamps[last] > 500 || x * x + y * y + z * z > 16f) Clear();
                 else
                     jitter += (Math.Abs((now - stamps[last]) - interval) - jitter) * .15;
@@ -96,7 +141,20 @@ namespace Tandem.MonoAdapter
                 a.Yaw += turn * t;
                 return a;
             }
-            return poses[last];
+            // Bridge a short late frame only for visuals. Never predict an interaction or a teleport.
+            var latest = poses[last];
+            if (count < 2) return latest;
+            int before = (last + poses.Length - 1) % poses.Length;
+            double elapsed = stamps[last] - stamps[before];
+            if (elapsed < interval * .5 || elapsed > interval * 2) return latest;
+            var previous = poses[before];
+            float dx = latest.X - previous.X, dz = latest.Z - previous.Z;
+            double distance = Math.Sqrt(dx * dx + dz * dz);
+            if (distance <= .0001 || distance > elapsed * .015) return latest;
+            float ahead = (float)Math.Min(.12 / distance, Math.Min(25, target - stamps[last]) / elapsed);
+            latest.X += dx * ahead;
+            latest.Z += dz * ahead;
+            return latest;
         }
     }
 
@@ -109,7 +167,9 @@ namespace Tandem.MonoAdapter
         readonly bool host;
         readonly int interval;
         readonly int worldProtocol;
-        readonly bool signals, emotes;
+        readonly bool signals, emotes, enhanced;
+        uint connectionId;
+        static readonly byte[] emptyState = new byte[WorldAuthority.Bytes];
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly PoseBuffer poses;
         volatile bool stopped;
@@ -119,7 +179,7 @@ namespace Tandem.MonoAdapter
         bool connected, observedMovement;
         int sent, received;
 
-        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0, bool signals = false, bool emotes = false)
+        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0, bool signals = false, bool emotes = false, bool enhanced = false)
         {
             this.endpoint = endpoint;
             this.build = build;
@@ -127,6 +187,7 @@ namespace Tandem.MonoAdapter
             this.worldProtocol = worldProtocol;
             this.signals = signals;
             this.emotes = emotes;
+            this.enhanced = enhanced;
             interval = 1000 / hz;
             poses = new PoseBuffer(interval);
         }
@@ -136,7 +197,28 @@ namespace Tandem.MonoAdapter
             new Thread(Run) { IsBackground = true, Name = "Tandem pose" }.Start();
         }
 
-        public void Publish(Pose value) { lock (gate) local = value; }
+        public void Publish(Pose value)
+        {
+            lock (gate)
+            {
+                // The game thread reuses its bitsets. The sender never reads a mutable Unity buffer.
+                value.Placed = Snapshot(value.Placed, local.Placed);
+                value.Inventory = Snapshot(value.Inventory, local.Inventory);
+                local = value;
+            }
+        }
+
+        static byte[] Snapshot(byte[] source, byte[] current)
+        {
+            if (source == null) return null;
+            if (current != null)
+            {
+                int i = 0;
+                while (i < source.Length && source[i] == current[i]) i++;
+                if (i == source.Length) return current;
+            }
+            return (byte[])source.Clone();
+        }
 
         public Pose Read(out bool online, out bool movement, out SceneState scene, out int tx, out int rx)
         {
@@ -246,15 +328,24 @@ namespace Tandem.MonoAdapter
             var stream = peer.GetStream();
             var input = new BinaryReader(stream);
             var handshake = new BinaryWriter(stream);
-            int protocol = Protocol + worldProtocol + (signals ? 16 : 0) + (emotes ? 32 : 0);
+            int protocol = Protocol + worldProtocol + (signals ? 16 : 0) + (emotes ? 32 : 0) + (enhanced ? 64 : 0);
             handshake.Write(protocol);
             handshake.Write(build);
+            if (enhanced) handshake.Write((byte)interval);
             handshake.Flush();
             if (input.ReadInt32() != protocol) return;
             var identity = input.ReadBytes(build.Length);
             if (identity.Length != build.Length) return;
             for (var i = 0; i < build.Length; i++) if (identity[i] != build[i]) return;
-            lock (gate) { connected = true; observedMovement = false; }
+            int cadence = enhanced ? input.ReadByte() : interval;
+            if (cadence < 16 || cadence > 100) return;
+            lock (gate)
+            {
+                if (++connectionId == 0) ++connectionId;
+                poses.Configure(cadence);
+                connected = true;
+                observedMovement = false;
+            }
             var writer = new Thread(() => SendPoses(peer, stream)) { IsBackground = true, Name = "Tandem pose sender" };
             writer.Start();
             try { ReceivePoses(input); }
@@ -267,7 +358,9 @@ namespace Tandem.MonoAdapter
 
         void SendPoses(TcpClient peer, NetworkStream stream)
         {
-            var packet = new byte[(worldProtocol != 0 ? 30 : 27) + (signals ? 18 : 0) + (emotes ? 5 : 0)];
+            int worldBytes = worldProtocol == 0 ? 0 : !enhanced ? 3 : 22 + WorldAuthority.Bytes
+                + (host ? WorldAuthority.Bytes : 0) + ObjectPoint.Bytes * (host ? ObjectPoint.Batch : 1);
+            var packet = new byte[27 + worldBytes + (signals ? 18 : 0) + (emotes ? 5 : 0) + (enhanced ? 2 : 0)];
             using (var frame = new MemoryStream(packet))
             using (var output = new BinaryWriter(frame))
             {
@@ -287,10 +380,27 @@ namespace Tandem.MonoAdapter
                         output.Write(sample.Scene);
                         output.Write((byte)(archaeology ? AvatarKind.Scout : sample.Avatar));
                         output.Write(sample.UsesGameModel);
+                        if (enhanced) output.Write(sample.Outfit);
                         if (worldProtocol != 0)
                         {
                             output.Write(host ? sample.WorldState : (ushort)0);
-                            output.Write(host ? (byte)0 : sample.WorldRequest);
+                            if (!enhanced) output.Write(host ? (byte)0 : (byte)sample.WorldRequest);
+                            else
+                            {
+                                output.Write(host ? (ushort)0 : sample.WorldRequest);
+                                output.Write(sample.WorldEpoch);
+                                output.Write(sample.ActionId);
+                                output.Write(sample.ObjectMap);
+                                output.Write(sample.HeldObject);
+                                for (int i = 0; i < (host ? ObjectPoint.Batch : 1); i++)
+                                {
+                                    var point = sample.Objects == null ? default(ObjectPoint) : sample.Objects[i];
+                                    output.Write(point.Id);
+                                    output.Write(point.X); output.Write(point.Y); output.Write(point.Z);
+                                }
+                                output.Write(sample.Inventory ?? emptyState, 0, WorldAuthority.Bytes);
+                                if (host) output.Write(sample.Placed ?? emptyState, 0, WorldAuthority.Bytes);
+                            }
                         }
                         if (signals)
                         {
@@ -328,10 +438,42 @@ namespace Tandem.MonoAdapter
                     Yaw = input.ReadSingle(), Scene = input.ReadUInt64(), Avatar = (AvatarKind)input.ReadByte(),
                     UsesGameModel = input.ReadBoolean(),
                 };
+                value.ConnectionId = connectionId;
+                if (enhanced)
+                {
+                    value.Outfit = input.ReadUInt16();
+                    if (value.Outfit > 1536 || (value.Outfit != 0 && value.UsesGameModel)) return;
+                }
                 if (worldProtocol != 0)
                 {
                     value.WorldState = input.ReadUInt16();
-                    value.WorldRequest = input.ReadByte();
+                    value.WorldRequest = enhanced ? input.ReadUInt16() : input.ReadByte();
+                    if (enhanced)
+                    {
+                        value.WorldEpoch = input.ReadUInt32();
+                        value.ActionId = input.ReadUInt32();
+                        value.ObjectMap = input.ReadUInt64();
+                        value.HeldObject = input.ReadUInt16();
+                        if (value.HeldObject > WorldAuthority.Capacity) return;
+                        value.Objects = new ObjectPoint[host ? 1 : ObjectPoint.Batch];
+                        for (int i = 0; i < value.Objects.Length; i++)
+                        {
+                            value.Objects[i] = new ObjectPoint { Id = input.ReadUInt16(),
+                                X = input.ReadSingle(), Y = input.ReadSingle(), Z = input.ReadSingle() };
+                            if (!value.Objects[i].Valid()) return;
+                        }
+                        value.Inventory = input.ReadBytes(WorldAuthority.Bytes);
+                        if (value.Inventory.Length != WorldAuthority.Bytes) return;
+                        int items = 0;
+                        foreach (int bits in value.Inventory)
+                            for (int remaining = bits; remaining != 0; remaining &= remaining - 1)
+                                if (++items > 64) return;
+                        if (!host)
+                        {
+                            value.Placed = input.ReadBytes(WorldAuthority.Bytes);
+                            if (value.Placed.Length != WorldAuthority.Bytes) return;
+                        }
+                    }
                     if (host ? value.WorldState != 0 : value.WorldRequest != 0) return;
                 }
                 if (signals)

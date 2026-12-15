@@ -9,7 +9,7 @@ if (args.Length != 2 || !int.TryParse(args[1], out int port))
 var timeline = new PoseBuffer(50);
 timeline.Add(new Pose { Available = true, Scene = 1, X = 0, Yaw = 350 }, 0);
 timeline.Add(new Pose { Available = true, Scene = 1, X = 3, Yaw = 10 }, 80);
-if (timeline.Delay <= 75 || timeline.Delay > 150)
+if (timeline.Delay <= 55 || timeline.Delay > 150)
     throw new InvalidOperationException("Jitter buffer must adapt within the delay budget");
 var interpolated = timeline.Sample(timeline.Delay + 40);
 if (interpolated.X != 1.5f || interpolated.Yaw != 360f)
@@ -19,13 +19,42 @@ timeline.Add(new Pose { Available = true, Scene = 2, X = 20 }, 610);
 if (timeline.Sample(610).X != 20) throw new InvalidOperationException("Scene changes must start a fresh timeline");
 timeline.Clear();
 if (timeline.Sample(610).Available) throw new InvalidOperationException("Disconnected avatar was still visible");
+var smooth = new PoseBuffer(33);
+for (int i = 0; i < 80; i++)
+    smooth.Add(new Pose { Available = true, Scene = 1, X = i * .1f }, i * 33);
+if (smooth.Delay > 37 || smooth.Sample(79 * 33 + 80).X > 8.021f)
+    throw new InvalidOperationException("Stable LAN interpolation budget exceeded");
+Console.WriteLine($"Stable 30 Hz interpolation delay {smooth.Delay:F1} ms");
+var guard = new WorldAuthority();
+guard.Reset();
+var attempt = new Pose { Available = true, WorldEpoch = guard.Epoch, ActionId = 1, WorldRequest = 101 };
+int applied = 0;
+for (int retry = 0; retry < 120; retry++)
+    if (guard.Consume(attempt)) applied++;
+if (applied != 1) throw new InvalidOperationException("Duplicate effect from repeated action");
+attempt.ActionId = 2;
+if (!guard.Consume(attempt)) throw new InvalidOperationException("Next action lost");
+attempt.ActionId = 1;
+if (guard.Consume(attempt)) throw new InvalidOperationException("Older request replayed");
+guard.Reset();
+if (guard.Consume(attempt)) throw new InvalidOperationException("Previous world request replayed");
+attempt.WorldEpoch = guard.Epoch;
+if (!guard.Consume(attempt)) throw new InvalidOperationException("New connection not accepted");
+if (new ObjectPoint { Id = 4097 }.Valid() || new ObjectPoint { X = float.NaN }.Valid())
+    throw new InvalidOperationException("Invalid object position accepted");
+var slots = new byte[WorldAuthority.Bytes];
+slots[0] = 1;
+slots[slots.Length - 1] = 128;
+if (!WorldAuthority.Contains(slots, 0) || !WorldAuthority.Contains(slots, 4095)
+    || WorldAuthority.Contains(slots, 1) || WorldAuthority.Contains(slots, 4096))
+    throw new InvalidOperationException("Placement index outside the verified map");
 bool host = args[0].StartsWith("host", StringComparison.Ordinal);
 bool sceneTest = args[0].EndsWith("-scene", StringComparison.Ordinal);
 bool wrongBuild = args[0] == "wrong-build";
 bool museum = args[0].Contains("museum", StringComparison.Ordinal);
 var identity = new byte[32];
 if (wrongBuild) identity[0] = 1;
-using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, host ? 20 : 15, museum ? 1 : 0);
+using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, host ? 30 : 15, museum ? 1 : 0, true, true, true);
 if (!PoseLink.PrivateAddress(IPAddress.Loopback) || PoseLink.PrivateAddress(IPAddress.Parse("8.8.8.8")))
     throw new InvalidOperationException("Private address boundary");
 link.Start();
@@ -34,13 +63,17 @@ bool mismatchObserved = false;
 while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
 {
     var scene = sceneTest && !host && clock.ElapsedMilliseconds < 1200 ? 2UL : 1UL;
+    var objects = new ObjectPoint[host ? ObjectPoint.Batch : 1];
+    objects[0] = new ObjectPoint { Id = 25, X = host ? 8.5f : 10 };
     link.Publish(new Pose { Available = true, Scene = scene, Avatar = host ? AvatarKind.Robot : AvatarKind.Archaeologist,
         UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (clock.ElapsedMilliseconds < 2500 ? 0 : 5),
-        WorldState = host ? (ushort)4 : (ushort)0, WorldRequest = host ? (byte)0 : (byte)3 });
+        WorldState = host ? (ushort)4 : (ushort)0, WorldRequest = host ? (ushort)0 : (ushort)1101,
+        Objects = objects, ActionId = 3, WorldEpoch = 12, ObjectMap = 87, Inventory = slots, Placed = host ? slots : null,
+        Outfit = host ? (ushort)0 : (ushort)1536, Emote = host ? (byte)1 : (byte)2, EmoteId = 99 });
     var received = link.Read(out bool online, out bool moved, out SceneState comparison, out int sent, out int packets);
     if (comparison == SceneState.Different)
     {
-        if (received.Available || moved || link.ReadWorld().Available)
+        if (received.Available || moved || link.ReadWorld().Available || link.ReadSignals().Emote != 0)
             throw new InvalidOperationException("Remote avatar or interaction escaped the scene boundary");
         mismatchObserved = true;
     }
@@ -51,8 +84,14 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
         if (received.Avatar != (host ? AvatarKind.Archaeologist : AvatarKind.Robot) || received.UsesGameModel == host
             || received.Yaw != (host ? 135f : 45f)) throw new InvalidOperationException("Remote avatar identity was not preserved");
         var world = link.ReadWorld();
-        if (museum && (!world.Available || world.WorldState != (host ? 0 : 4) || world.WorldRequest != (host ? 3 : 0)))
+        if (museum && (!world.Available || world.WorldState != (host ? 0 : 4) || world.WorldRequest != (host ? 1101 : 0)
+            || world.ActionId != 3 || world.WorldEpoch != 12 || world.ObjectMap != 87
+            || world.Objects[0].Id != 25 || world.Objects[0].X != (host ? 10 : 8.5f)
+            || !WorldAuthority.Contains(world.Inventory, 4095)
+            || WorldAuthority.Contains(world.Placed, 4095) != !host))
             throw new InvalidOperationException("Authoritative museum state was not exchanged");
+        if (received.Outfit != (host ? 1536 : 0) || link.ReadSignals().Emote != (host ? 2 : 1))
+            throw new InvalidOperationException("Outfit or emote was not synchronized");
         Thread.Sleep(800);
         Console.WriteLine((host ? "Host" : "Guest") + " received remote movement.");
         return;

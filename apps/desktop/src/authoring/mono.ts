@@ -29,10 +29,10 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const file = z.strictObject({ path: z.string().regex(/^[\w .'-]+(?:\/[\w .'-]+)*$/), sha256: digest });
 export const MonoOptions = z.strictObject({
   anchor: z.enum(['camera', 'player-tag']),
-  rate: z.enum(['10', '15', '20']),
+  rate: z.enum(['10', '15', '20', '30']),
   color: z.enum(['cyan', 'amber']),
 });
-export const defaultMonoOptions = { anchor: 'camera', rate: '15', color: 'cyan' } as const;
+export const defaultMonoOptions = { anchor: 'camera', rate: '30', color: 'cyan' } as const;
 export const MonoRecipe = z.strictObject({
   schema: z.literal('tandem.mono-pose/1'),
   build: digest,
@@ -116,7 +116,7 @@ export class MonoAuthoring {
 
   async propose(analysis: Analysis, model: string, generate?: (prompt: string) => Promise<string>): Promise<Recipe> {
     const prompt = 'Planeje um marcador visual da posição do outro jogador em um jogo Unity Mono x64. '
-      + 'Use camera por padrão e player-tag só se houver evidência. Escolha a frequência e a cor. '
+      + 'Use camera por padrão e player-tag só se houver evidência. Prefira 30 Hz para uma LAN fluida. Escolha a frequência e a cor. '
       + JSON.stringify({ engine: analysis.engine, mechanic: 'remote-position-marker' });
     if (!generate && !(await localModels()).includes(model)) throw new Error('Escolha um modelo local disponível no Ollama.');
     let answer: unknown;
@@ -179,6 +179,14 @@ export class MonoAuthoring {
       const output = join(payload, path);
       await mkdir(resolve(output, '..'), { recursive: true });
       const gameRefs = await Promise.all(analysis.gameReferences.map((name) => safeFile(analysis.root, analysis.managed + '/' + name)));
+      if (world) {
+        for (const file of world.files) {
+          const reference = await safeFile(analysis.root, analysis.managed + '/' + file.name);
+          if (sha(await readFile(reference)) !== file.sha256) throw new Error('O jogo mudou durante a compilação.');
+          gameRefs.push(reference);
+        }
+        gameRefs.push(await safeFile(payload, 'BepInEx/core/0Harmony.dll'));
+      }
       const loader = join(payload, 'BepInEx', 'core', 'BepInEx.dll');
       try {
         await exec(dotnet, [csc, '-nologo', '-noconfig', '-nostdlib+', '-target:library', '-deterministic+',
@@ -192,7 +200,7 @@ export class MonoAuthoring {
         throw new Error('Não foi possível compilar o adaptador Mono.' + (details ? '\n' + details : ' Confira o SDK .NET 8.'));
       }
       const pkg: Package = {
-        schema: 'tandem.external-package/1', slug, release: { version: '1.6.0', sha256: pinned.archive },
+        schema: 'tandem.external-package/1', slug, release: { version: '1.7.0', sha256: pinned.archive },
         buildCandidate: { files: analysis.files },
         files: [...pinned.files, { path, sha256: sha(await readFile(output)) }].map((item) => ({ ...item, bucket: 'payload' })),
         hud: {

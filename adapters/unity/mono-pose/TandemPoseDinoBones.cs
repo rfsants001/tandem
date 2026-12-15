@@ -1,3 +1,11 @@
+using System.Collections.Generic;
+using HarmonyLib;
+using DinoMuseum.Blueprint;
+using DinoMuseum.Books;
+using DinoMuseum.Crates;
+using DinoMuseum.Photo;
+using DinoMuseum.Satchel;
+using DinoMuseum.Save;
 using System;
 using System.IO;
 using System.Reflection;
@@ -19,7 +27,7 @@ namespace Tandem.MonoAdapter
             var args = Environment.GetCommandLineArgs();
             bool trial = host && Array.IndexOf(args, "--tandem-disposable-save") >= 0;
             bool readonlyGuest = host && Array.IndexOf(args, "--tandem-guest-readonly") >= 0;
-            var world = new MuseumBooks(host, readonlyGuest);
+            var world = new MuseumWorld(host, readonlyGuest);
             if (!host || trial)
             {
                 try { IsolateSave(trial ? "TandemTrial-" : "TandemGuest-"); }
@@ -83,170 +91,468 @@ namespace Tandem.MonoAdapter
         }
     }
 
-    internal sealed class MuseumBooks : SessionWorld
+    internal sealed class MuseumWorld : SessionWorld
     {
-        static MuseumBooks guest;
-        public override int ProtocolOffset { get { return 1; } }
+        const string PatchId = "org.tandem.pose.museum";
+        const int Books = 9;
+        static MuseumWorld instance;
+        readonly Harmony harmony = new Harmony(PatchId);
         readonly bool host, readonlyGuest;
-        readonly Type standType, itemType;
-        readonly MethodInfo canPlace, beginPlace, restore, placeHeld;
-        readonly PropertyInfo speciesIndex, hasBook, held, isHeld, interactable;
-        readonly object harmony;
-        readonly MethodInfo unpatch;
-        readonly Component[] stands = new Component[9];
-        Component pendingHand;
-        byte request;
-        float until, discoverAt, retryAt;
-        bool applying, disabled;
+        readonly WorldAuthority authority = new WorldAuthority();
+        readonly BookStand[] stands = new BookStand[Books];
+        readonly Dictionary<BoneBody, int> identities = new Dictionary<BoneBody, int>();
+        readonly Dictionary<int, List<Renderer>> hidden = new Dictionary<int, List<Renderer>>();
+        readonly List<int> release = new List<int>();
+        readonly byte[] inventory = new byte[WorldAuthority.Bytes];
+        readonly byte[] completed = new byte[WorldAuthority.Bytes];
+        static readonly PropertyInfo satchelProperty = AccessTools.Property(typeof(BoneGrabber), "Satchel");
+        static readonly MethodInfo drop = AccessTools.Method(typeof(BoneGrabber), "Drop");
+        static readonly MethodInfo publish = AccessTools.Method(typeof(BoneGrabber), "PublishSatchel");
+        BoneBody[] bones = new BoneBody[0];
+        BonePlacer placer;
+        BoneGrabber grabber;
+        BoneSatchel satchel;
+        PlayerHand hand;
+        Pose other;
+        ulong objectMap;
+        uint connection, sequence, epoch;
+        ushort pending, lastHeld, previousGuestHand, priority;
+        int cursor;
+        float priorityUntil, nextBooks;
+        ObjectPoint[] points, lastReceived;
+        float until, discoverAt, refreshAt, nextAction;
+        bool disabled;
+        public override int ProtocolOffset { get { return 1; } }
 
-        public MuseumBooks(bool host, bool readonlyGuest)
+        public MuseumWorld(bool host, bool readonlyGuest)
         {
             this.host = host;
             this.readonlyGuest = readonlyGuest;
-            standType = Type.GetType("DinoMuseum.Books.BookStand, DinoMuseum", true);
-            itemType = Type.GetType("DinoMuseum.Photo.HandItem, DinoMuseum", true);
-            var handType = Type.GetType("DinoMuseum.Photo.PlayerHand, DinoMuseum", true);
-            canPlace = Required(standType.GetMethod("CanPlace", new[] { itemType }));
-            beginPlace = Required(standType.GetMethod("BeginPlace", new[] { itemType }));
-            restore = Required(standType.GetMethod("RestoreSilently", new[] { itemType }));
-            speciesIndex = Required(standType.GetProperty("SpeciesIndex"));
-            hasBook = Required(standType.GetProperty("HasBook"));
-            isHeld = Required(itemType.GetProperty("IsHeld"));
-            interactable = Required(itemType.GetProperty("Interactable"));
-            held = Required(handType.GetProperty("Held"));
-            placeHeld = Required(handType.GetMethod("PlaceHeldBook", BindingFlags.NonPublic | BindingFlags.Instance));
-            if (host) return;
-            var harmonyType = Type.GetType("HarmonyLib.Harmony, 0Harmony", true);
-            var methodType = Type.GetType("HarmonyLib.HarmonyMethod, 0Harmony", true);
-            harmony = Activator.CreateInstance(harmonyType, "org.tandem.pose.museum");
-            var patch = Required(harmonyType.GetMethod("Patch",
-                new[] { typeof(MethodBase), methodType, methodType, methodType, methodType, methodType }));
-            unpatch = Required(harmonyType.GetMethod("UnpatchAll", new[] { typeof(string) }));
-            var prefix = Activator.CreateInstance(methodType, typeof(MuseumBooks).GetMethod("RequestPlace",
-                BindingFlags.NonPublic | BindingFlags.Static));
-            patch.Invoke(harmony, new[] { placeHeld, prefix, null, null, null, null });
-            guest = this;
-        }
-
-        static T Required<T>(T member) where T : class
-        {
-            return member ?? throw new MissingMemberException("Unexpected museum interaction implementation.");
-        }
-
-        static bool RequestPlace(Component __instance, Component __0, ref bool __result)
-        {
-            var client = guest;
-            if (client == null || client.applying) return true;
-            int index = (int)client.speciesIndex.GetValue(__0, null);
-            if (!client.disabled && index >= 1 && index <= client.stands.Length
-                && client.stands[index - 1] == __0
-                && (bool)client.canPlace.Invoke(__0, new[] { client.held.GetValue(__instance, null) }))
+            try
             {
-                client.request = (byte)index;
-                client.pendingHand = __instance;
-                client.until = Time.unscaledTime + 3f;
+                Hook(typeof(BoneGrabber), "Pick", "CanTake");
+                Hook(typeof(BoneGrabber), "Collect", "CanTake");
+                if (!host)
+                {
+                    Hook(typeof(PlayerHand), "PlaceHeldBook", "RequestBook");
+                    Hook(typeof(BoneGrabber), "PlaceHeld", "RequestBone");
+                    Hook(typeof(BonePlacer), "StartFlight", "PreventLocalFlight");
+                }
+                instance = this;
             }
+            catch { harmony.UnpatchSelf(); throw; }
+        }
+
+        void Hook(Type type, string method, string prefix)
+        {
+            harmony.Patch(AccessTools.Method(type, method), new HarmonyMethod(typeof(MuseumWorld), prefix));
+        }
+
+        static bool CanTake(BoneBody __1)
+        {
+            var world = instance;
+            if (world == null || __1 == null) return true;
+            if (!world.host && (world.disabled || !world.SameObjects)) return false;
+            if (!world.identities.TryGetValue(__1, out var index)) return world.host;
+            return !world.Reserved(index) && (world.host || !world.SameObjects || !WorldAuthority.Contains(world.other.Placed, index));
+        }
+
+        static bool RequestBook(PlayerHand __instance, BookStand __0, ref bool __result)
+        {
+            if (instance == null) return true;
             __result = false;
+            int index = __0 == null ? 0 : __0.SpeciesIndex;
+            if (index >= 1 && index <= Books && instance.stands[index - 1] == __0 && __0.CanPlace(__instance.Held))
+                instance.Request((ushort)index);
             return false;
+        }
+
+        static bool RequestBone(BoneGrabber __instance)
+        {
+            var world = instance;
+            if (world == null) return true;
+            var bone = __instance.HeldBone;
+            var target = world.placer;
+            if (bone == null || target == null || !target.CanPlace) return true;
+            if (world.SameObjects && target.ActiveRig != null && target.ActiveRig.Species == bone.Species
+                && target.ActiveRig.IndexOf(bone.MeshName) == target.TargetIndex
+                && world.identities.TryGetValue(bone, out var index) && !world.Reserved(index))
+                world.Request((ushort)(Books + index + 1));
+            return false;
+        }
+
+        static bool PreventLocalFlight() { return instance == null; }
+
+        void Request(ushort id)
+        {
+            if (disabled || !other.Available || epoch == 0 || pending != 0) return;
+            if (++sequence == 0) ++sequence;
+            pending = id;
+            until = Time.unscaledTime + 3f;
         }
 
         public override void Reset()
         {
+            ReleaseAll();
             Array.Clear(stands, 0, stands.Length);
-            discoverAt = 0;
-            retryAt = 0;
-            request = 0;
-            pendingHand = null;
+            identities.Clear();
+            bones = new BoneBody[0];
+            objectMap = 0;
+            placer = null;
+            grabber = null;
+            satchel = null;
+            hand = null;
+            discoverAt = refreshAt = nextAction = 0;
+            pending = lastHeld = previousGuestHand = priority = 0;
+            points = null;
+            cursor = 0;
+            priorityUntil = nextBooks = 0;
+            Array.Clear(completed, 0, completed.Length);
+            connection = epoch = 0;
+            other = default(Pose);
+            authority.Reset();
         }
 
-        public override void Stop()
-        {
-            Reset();
-            disabled = true;
-            // Keep the guard active after a client error so placement cannot diverge locally.
-        }
-
+        public override void Stop() { Reset(); disabled = true; }
         public override void Dispose()
         {
-            if (guest == this)
+            ReleaseAll();
+            if (instance == this) instance = null;
+            harmony.UnpatchSelf();
+        }
+
+        void Discover(Scene scene)
+        {
+            if (grabber == null)
             {
-                guest = null;
-                unpatch.Invoke(harmony, new object[] { "org.tandem.pose.museum" });
+                grabber = UnityEngine.Object.FindObjectOfType<BoneGrabber>();
+                satchel = grabber == null ? null : (BoneSatchel)satchelProperty.GetValue(grabber, null);
             }
+            if (placer == null) placer = UnityEngine.Object.FindObjectOfType<BonePlacer>();
+            if (hand == null) hand = UnityEngine.Object.FindObjectOfType<PlayerHand>();
+            Array.Clear(stands, 0, Books);
+            int seen = 0;
+            foreach (var stand in UnityEngine.Object.FindObjectsOfType<BookStand>())
+            {
+                int i = stand.SpeciesIndex - 1;
+                if (stand.gameObject.scene != scene || i < 0 || i >= Books) continue;
+                stands[i] = (seen & (1 << i)) != 0 ? null : stand;
+                seen |= 1 << i;
+            }
+            if (placer == null || grabber == null || placer.gameObject.scene != scene) return;
+            var list = WorldBoneIndex.All;
+            if (list.Count == bones.Length && (list.Count == 0 || bones[0] == list[0])) return;
+            ReleaseAll();
+            identities.Clear();
+            objectMap = 0;
+            bones = new BoneBody[0];
+            pending = 0;
+            if (list.Count == 0 || list.Count > WorldAuthority.Capacity) return;
+            var next = new BoneBody[list.Count];
+            ulong signature = 14695981039346656037UL;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var bone = list[i];
+                if (bone == null || bone.gameObject.scene != scene) return;
+                next[i] = bone;
+                // WorldBoneIndex is sorted by species and mesh in the verified build.
+                foreach (char ch in bone.Species + "\0" + bone.MeshName + "\0")
+                    signature = unchecked((signature ^ ch) * 1099511628211UL);
+            }
+            bones = next;
+            for (int i = 0; i < bones.Length; i++) identities.Add(bones[i], i);
+            cursor = 0;
+            priority = lastHeld = previousGuestHand = 0;
+            points = null;
+            Array.Clear(completed, 0, completed.Length);
+            objectMap = signature;
+        }
+
+        bool SameObjects { get { return other.Available && objectMap != 0 && other.ObjectMap == objectMap; } }
+
+        bool Reserved(int index)
+        {
+            return SameObjects && (!host || (!readonlyGuest && other.WorldEpoch == authority.Epoch))
+                && WorldAuthority.Contains(other.Inventory, index);
+        }
+
+        void CaptureInventory(ref Pose local)
+        {
+            if (satchel == null || objectMap == 0) return;
+            Array.Clear(inventory, 0, inventory.Length);
+            foreach (var entry in satchel.Items)
+                if (entry.Bone != null && identities.TryGetValue(entry.Bone, out var i))
+                    inventory[i / 8] |= (byte)(1 << (i % 8));
+            if (grabber.HeldBone != null && identities.TryGetValue(grabber.HeldBone, out var held))
+            {
+                inventory[held / 8] |= (byte)(1 << (held % 8));
+                local.HeldObject = (ushort)(held + 1);
+            }
+            local.Inventory = inventory;
+        }
+
+        // Hide the existing remote-held mesh. Never spawn a second object or change the host's save flags.
+        void ReleaseAll()
+        {
+            foreach (var group in hidden.Values)
+                foreach (var part in group) if (part != null) part.forceRenderingOff = false;
+            hidden.Clear();
+        }
+
+        void Reconcile(Pose local)
+        {
+            release.Clear();
+            foreach (var pair in hidden)
+                if (!Reserved(pair.Key) || bones[pair.Key] == null || bones[pair.Key].IsPlaced
+                    || (host && WorldAuthority.Contains(local.Inventory, pair.Key))) release.Add(pair.Key);
+            foreach (int index in release)
+            {
+                foreach (var part in hidden[index]) if (part != null) part.forceRenderingOff = false;
+                hidden.Remove(index);
+            }
+            if (!SameObjects || placer == null || grabber == null) return;
+            int restored = 0;
+            for (int i = 0; i < bones.Length; i++)
+            {
+                bool placed = !host && WorldAuthority.Contains(other.Placed, i);
+                bool taken = Reserved(i);
+                if (!placed && !taken) continue;
+                var bone = bones[i];
+                if (bone == null || bone.IsPlaced) continue;
+                if (WorldAuthority.Contains(local.Inventory, i))
+                {
+                    if (host) continue; // host wins simultaneous pickups
+                    if (grabber.HeldBone == bone) drop.Invoke(grabber, new object[] { false, true, false, true });
+                    if (satchel.Remove(bone.GetComponent<Rigidbody>()))
+                    {
+                        bone.gameObject.SetActive(true);
+                        publish.Invoke(grabber, null);
+                    }
+                }
+                if (placed)
+                {
+                    // Silent restore skips rewards and progression callbacks on the guest.
+                    if (restored < 8)
+                    {
+                        restored++;
+                        placer.RestorePlaced(bone);
+                    }
+                }
+                else if (!hidden.ContainsKey(i) && !bone.IsSealed && bone.gameObject.activeInHierarchy)
+                {
+                    var parts = new List<Renderer>();
+                    foreach (var part in bone.GetComponentsInChildren<Renderer>())
+                        if (!part.forceRenderingOff) { parts.Add(part); part.forceRenderingOff = true; }
+                    hidden.Add(i, parts);
+                }
+            }
+        }
+
+        ObjectPoint Loose(int i)
+        {
+            var bone = bones[i];
+            if (bone == null || bone.IsPlaced || bone.IsSealed || !bone.gameObject.activeInHierarchy
+                || WorldAuthority.Contains(inventory, i)) return default(ObjectPoint);
+            var body = bone.GetComponent<Rigidbody>();
+            if (body == null || body.isKinematic) return default(ObjectPoint);
+            var p = body.position;
+            var point = new ObjectPoint { Id = (ushort)(i + 1), X = p.x, Y = p.y, Z = p.z };
+            return point.Valid() ? point : default(ObjectPoint);
+        }
+
+        void Prioritize(ushort id)
+        {
+            priority = id;
+            priorityUntil = Time.unscaledTime + 1.5f;
+        }
+
+        void CaptureLoose()
+        {
+            if (bones.Length == 0) return;
+            var update = new ObjectPoint[ObjectPoint.Batch];
+            int n = 0;
+            if (priority != 0 && priority <= bones.Length && Time.unscaledTime < priorityUntil)
+                update[n++] = Loose(priority - 1);
+            // Round robin for late joins, with a fixed main-thread budget even in a full museum.
+            for (int scanned = 0; scanned < Math.Min(32, bones.Length) && n < update.Length; scanned++)
+            {
+                int i = cursor;
+                cursor = (cursor + 1) % bones.Length;
+                var point = Loose(i);
+                if (point.Id != 0) update[n++] = point;
+            }
+            points = update;
+        }
+
+        void ReceiveLoose()
+        {
+            if (!SameObjects || other.Objects == null || other.Objects == lastReceived || placer == null) return;
+            lastReceived = other.Objects;
+            foreach (var point in other.Objects)
+            {
+                int i = point.Id - 1;
+                if (i < 0 || i >= bones.Length || WorldAuthority.Contains(other.Placed, i)
+                    || Reserved(i) || WorldAuthority.Contains(inventory, i)) continue;
+                var bone = bones[i];
+                if (bone == null) continue;
+                var target = new Vector3(point.X, point.Y, point.Z);
+                if (bone.IsPlaced)
+                {
+                    // A guest may have loaded a more advanced save. Change only its disposable scene.
+                    placer.Unplace(placer.RigOf(bone.Species), bone, target, bone.transform.rotation);
+                    continue;
+                }
+                if (bone.IsSealed || !bone.gameObject.activeInHierarchy) continue;
+                var body = bone.GetComponent<Rigidbody>();
+                if (body == null || body.isKinematic || (body.position - target).sqrMagnitude < .0025f) continue;
+                body.position = target;
+                body.linearVelocity = Vector3.zero;
+                body.angularVelocity = Vector3.zero;
+            }
+        }
+
+        void ReleaseOnHost(Pose peer, int index, Vector3 player)
+        {
+            if (!SameObjects || index >= bones.Length || previousGuestHand != index + 1
+                || peer.Objects == null || peer.Objects[0].Id != index + 1 || Reserved(index)
+                || Loose(index).Id == 0) return;
+            Prioritize((ushort)(index + 1));
+            var point = peer.Objects[0];
+            var desired = new Vector3(point.X, point.Y, point.Z);
+            var eye = player + Vector3.up * 1.5f;
+            if ((desired - eye).sqrMagnitude > 25f || Physics.Linecast(eye, desired,
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return;
+            var body = bones[index].GetComponent<Rigidbody>();
+            body.position = desired;
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            body.WakeUp();
+        }
+
+        void Accept(Pose peer)
+        {
+            if (!authority.Consume(peer) || readonlyGuest || Time.unscaledTime < nextAction) return;
+            nextAction = Time.unscaledTime + .08f;
+            var position = new Vector3(peer.X, peer.Y, peer.Z);
+            if (peer.WorldRequest <= Books)
+            {
+                var target = stands[peer.WorldRequest - 1];
+                if (target != null && (target.transform.position - position).sqrMagnitude <= 16f)
+                    ApplyBook(target);
+                return;
+            }
+            int i = peer.WorldRequest - Books - 1;
+            if (i >= WorldAuthority.Capacity)
+            {
+                ReleaseOnHost(peer, i - WorldAuthority.Capacity, position);
+                return;
+            }
+            if (!SameObjects || i >= bones.Length || peer.HeldObject != i + 1 || !Reserved(i)
+                || WorldAuthority.Contains(inventory, i) || placer == null || placer.Catalog == null) return;
+            var bone = bones[i];
+            if (bone == null || bone.IsPlaced || bone.IsSealed || !bone.gameObject.activeInHierarchy) return;
+            var rig = placer.RigOf(bone.Species);
+            if (rig == null || !rig.Straight || rig.IsPlaced(bone.MeshName)
+                || rig.DistanceTo(position) > placer.Catalog.gateDistance + 1f) return;
+            var body = bone.GetComponent<Rigidbody>();
+            if (body != null && !body.isKinematic) placer.TryPlaceInto(rig, body, bone);
+        }
+
+        void ApplyBook(BookStand stand)
+        {
+            if (stand.HasBook) return;
+            if (!host && hand != null && hand.Held != null && stand.CanPlace(hand.Held))
+            {
+                var book = hand.Held;
+                if (hand.ReleaseConsumed(book)) stand.RestoreSilently(book);
+                return;
+            }
+            HandItem match = null;
+            foreach (var item in UnityEngine.Object.FindObjectsOfType<HandItem>())
+            {
+                if (item.gameObject.scene != stand.gameObject.scene || item.IsHeld || !item.Interactable || !stand.CanPlace(item)) continue;
+                if (match != null) return;
+                match = item;
+            }
+            if (match == null) return;
+            if (host) stand.BeginPlace(match);
+            else stand.RestoreSilently(match);
         }
 
         public override void Update(ref Pose local, Pose peer, Scene scene)
         {
             if (disabled) return;
-            bool refresh = Time.unscaledTime >= discoverAt;
-            if (refresh)
+            if (connection != peer.ConnectionId)
+            {
+                connection = peer.ConnectionId;
+                pending = lastHeld = previousGuestHand = 0;
+                points = null;
+                authority.Reset();
+                ReleaseAll();
+            }
+            if (Time.unscaledTime >= discoverAt)
             {
                 discoverAt = Time.unscaledTime + 1f;
-                Array.Clear(stands, 0, stands.Length);
-                ushort duplicate = 0;
-                foreach (var candidate in UnityEngine.Object.FindObjectsOfType(standType))
+                Discover(scene);
+            }
+            if (!host && (epoch != peer.WorldEpoch || Time.unscaledTime >= until || peer.ActionId == sequence)) pending = 0;
+            other = peer;
+            epoch = host ? authority.Epoch : peer.WorldEpoch;
+            local.WorldEpoch = epoch;
+            local.ObjectMap = objectMap;
+            CaptureInventory(ref local);
+            if (lastHeld != 0 && lastHeld <= bones.Length && lastHeld != local.HeldObject
+                && !WorldAuthority.Contains(inventory, lastHeld - 1))
+            {
+                if (host) Prioritize(lastHeld);
+                else if (SameObjects && pending == 0 && !WorldAuthority.Contains(peer.Placed, lastHeld - 1)
+                    && !Reserved(lastHeld - 1))
                 {
-                    var stand = candidate as Component;
-                    if (stand == null || stand.gameObject.scene != scene) continue;
-                    int index = (int)speciesIndex.GetValue(stand, null) - 1;
-                    if (index < 0 || index >= stands.Length || (duplicate & (1 << index)) != 0) continue;
-                    if (stands[index] != null) { stands[index] = null; duplicate |= (ushort)(1 << index); }
-                    else stands[index] = stand;
+                    var point = Loose(lastHeld - 1);
+                    if (point.Id != 0)
+                    {
+                        points = new[] { point };
+                        Request((ushort)(Books + WorldAuthority.Capacity + point.Id));
+                    }
                 }
             }
+            lastHeld = local.HeldObject;
             if (host)
             {
-                if (!readonlyGuest && peer.Available && peer.WorldRequest > 0 && peer.WorldRequest <= stands.Length
-                    && Time.unscaledTime >= retryAt)
-                {
-                    retryAt = Time.unscaledTime + .25f;
-                    var target = stands[peer.WorldRequest - 1];
-                    var position = new Vector3(peer.X, peer.Y, peer.Z);
-                    if (target != null && (target.transform.position - position).sqrMagnitude <= 16f)
-                        ApplyMissing(target, scene, beginPlace);
-                }
-                for (int i = 0; i < stands.Length; i++)
-                    if (stands[i] != null && (bool)hasBook.GetValue(stands[i], null)) local.WorldState |= (ushort)(1 << i);
-                return;
+                Accept(peer);
+                previousGuestHand = SameObjects && peer.WorldEpoch == epoch && peer.HeldObject > 0
+                    && Reserved(peer.HeldObject - 1) ? peer.HeldObject : (ushort)0;
+                local.ActionId = authority.Last;
+                for (int i = 0; i < Books; i++)
+                    if (stands[i] != null && stands[i].HasBook) local.WorldState |= (ushort)(1 << i);
             }
-            if (!peer.Available || Time.unscaledTime >= until) { request = 0; pendingHand = null; }
-            if (peer.Available && peer.WorldState <= 511)
-                for (int i = 0; i < stands.Length; i++)
-                {
-                    var stand = stands[i];
-                    if (stand == null || (peer.WorldState & (1 << i)) == 0 || (bool)hasBook.GetValue(stand, null)) continue;
-                    if (request == i + 1 && pendingHand != null)
-                    {
-                        object book = held.GetValue(pendingHand, null);
-                        if ((bool)canPlace.Invoke(stand, new[] { book }))
-                        {
-                            applying = true;
-                            try { placeHeld.Invoke(pendingHand, new object[] { stand }); }
-                            finally { applying = false; }
-                            request = 0;
-                            pendingHand = null;
-                            continue;
-                        }
-                    }
-                    if (refresh) ApplyMissing(stand, scene, restore);
-                }
-            local.WorldRequest = request;
-        }
-
-        void ApplyMissing(Component stand, Scene scene, MethodInfo apply)
-        {
-            if ((bool)hasBook.GetValue(stand, null)) return;
-            Component match = null;
-            foreach (var item in UnityEngine.Object.FindObjectsOfType(itemType))
+            else
             {
-                var candidate = item as Component;
-                if (candidate == null || candidate.gameObject.scene != scene || (bool)isHeld.GetValue(candidate, null)
-                    || !(bool)interactable.GetValue(candidate, null) || !(bool)canPlace.Invoke(stand, new object[] { candidate }))
-                    continue;
-                if (match != null) return;
-                match = candidate;
+                ReceiveLoose();
+                local.WorldRequest = pending;
+                local.ActionId = sequence;
             }
-            if (match != null) apply.Invoke(stand, new object[] { match });
+            if (Time.unscaledTime >= refreshAt)
+            {
+                refreshAt = Time.unscaledTime + .05f;
+                if (host)
+                {
+                    CaptureLoose();
+                    Array.Clear(completed, 0, completed.Length);
+                    for (int i = 0; i < bones.Length; i++)
+                        if (bones[i] != null && bones[i].IsPlaced) completed[i / 8] |= (byte)(1 << (i % 8));
+                }
+                else if (peer.Available && peer.WorldState < 512 && Time.unscaledTime >= nextBooks)
+                {
+                    nextBooks = Time.unscaledTime + .3f;
+                    for (int i = 0; i < Books; i++)
+                        if ((peer.WorldState & (1 << i)) != 0 && stands[i] != null && !stands[i].HasBook)
+                            ApplyBook(stands[i]);
+                }
+                Reconcile(local);
+            }
+            if (host) local.Placed = completed;
+            if (host || pending > Books + WorldAuthority.Capacity) local.Objects = points;
         }
     }
 }

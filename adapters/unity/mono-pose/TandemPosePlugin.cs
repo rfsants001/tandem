@@ -17,7 +17,7 @@ namespace Tandem.MonoAdapter
         public abstract void Dispose();
     }
 
-    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.3.0")]
+    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.7.0")]
     public sealed class TandemPose : BaseUnityPlugin
     {
         PoseLink link;
@@ -27,6 +27,7 @@ namespace Tandem.MonoAdapter
         bool playerTagAvailable = true;
         AvatarKind fallback;
         bool forceAvatar;
+        ushort outfit;
         SceneState sceneMatch;
         Scene activeScene;
         bool sceneKnown;
@@ -53,6 +54,14 @@ namespace Tandem.MonoAdapter
             var args = Environment.GetCommandLineArgs();
             foreach (var argument in args)
             {
+                const string custom = "--tandem-outfit=";
+                ushort code;
+                if (argument.StartsWith(custom, StringComparison.Ordinal)
+                    && ushort.TryParse(argument.Substring(custom.Length), out code) && code >= 1 && code <= 1536)
+                {
+                    outfit = code;
+                    forceAvatar = true;
+                }
                 if (argument == "--tandem-avatar=robot") fallback = AvatarKind.Robot;
                 if (argument == "--tandem-avatar=orb") fallback = AvatarKind.Orb;
                 if (argument == "--tandem-avatar=archaeologist") fallback = AvatarKind.Archaeologist;
@@ -77,7 +86,7 @@ namespace Tandem.MonoAdapter
                     return;
                 }
                 link = new PoseLink(new IPEndPoint(ip, port), Recipe.Build, host, Recipe.Hz,
-                    world != null ? world.ProtocolOffset : 0, true, true);
+                    world != null ? world.ProtocolOffset : 0, true, true, true);
                 corner = Config.Bind("Interface", "SessionBadgeCorner", HudCorner.BottomRight);
                 palette = Config.Bind("Interface", "SessionBadgePalette", HudPalette.Neon);
                 size = Config.Bind("Interface", "SessionBadgeSize", HudSize.Normal);
@@ -138,11 +147,15 @@ namespace Tandem.MonoAdapter
                 float yaw = point.eulerAngles.y;
                 if (Pose.Valid(p.x) && Pose.Valid(p.y) && Pose.Valid(p.z) && Pose.Valid(yaw))
                     local = new Pose { Available = true, X = p.x, Y = p.y, Z = p.z, Yaw = yaw, Scene = sceneId,
-                        Avatar = fallback, UsesGameModel = useVisual };
+                        Avatar = fallback, Outfit = outfit, UsesGameModel = useVisual };
             }
             if (world != null && local.Available)
             {
-                try { world.Update(ref local, link.ReadWorld(), scene); }
+                try
+                {
+                    var peer = link.ReadWorld();
+                    world.Update(ref local, peer.Scene == local.Scene ? peer : default(Pose), scene);
+                }
                 catch (Exception error)
                 {
                     Logger.LogError("Tandem world interaction failed: " + error.GetType().Name);

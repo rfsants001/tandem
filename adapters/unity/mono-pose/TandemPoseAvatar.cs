@@ -11,8 +11,10 @@ namespace Tandem.MonoAdapter
         ulong scene;
         AvatarKind current;
         bool usingGameModel;
-        Material fallbackMaterial;
-        KayKitAvatar fallback;
+        ushort outfit;
+        readonly List<Material> materials = new List<Material>();
+        readonly List<KayKitAvatar> layers = new List<KayKitAvatar>();
+        static readonly int[] tints = { 0xffffff, 0x81ffdd, 0xffac8c, 0xc2acff, 0xff99cf, 0xffda82 };
         Vector3 previousPosition;
         float verticalSpeed, horizontalSpeed, landingTime;
         bool airborne, hasPreviousPosition;
@@ -68,12 +70,13 @@ namespace Tandem.MonoAdapter
                 return;
             }
             bool useModel = activeEmote == 0 && pose.UsesGameModel && source != null;
-            if (root == null || scene != pose.Scene || current != pose.Avatar || visualSource != (useModel ? source : null))
+            if (root == null || scene != pose.Scene || current != pose.Avatar || outfit != pose.Outfit || visualSource != (useModel ? source : null))
             {
                 Dispose();
                 root = new GameObject("Tandem Remote Avatar");
                 scene = pose.Scene;
                 current = pose.Avatar;
+                outfit = pose.Outfit;
                 visualSource = useModel ? source : null;
                 if (useModel)
                 {
@@ -95,7 +98,7 @@ namespace Tandem.MonoAdapter
             var rotation = Quaternion.Euler(0f, pose.Yaw, 0f);
             root.transform.SetPositionAndRotation(position, rotation);
             emote = activeEmote;
-            if (fallback != null) AnimateGait(position, Time.unscaledDeltaTime);
+            if (layers.Count > 0) AnimateGait(position, Time.unscaledDeltaTime);
             if (!root.activeSelf) root.SetActive(true);
         }
 
@@ -130,8 +133,27 @@ namespace Tandem.MonoAdapter
             if (shader == null || !shader.isSupported) shader = Shader.Find("Standard");
             if (shader == null || !shader.isSupported) shader = Shader.Find("Unlit/Texture");
             if (shader == null || !shader.isSupported) shader = Shader.Find("Unlit/Color");
-            if (shader != null && shader.isSupported) fallbackMaterial = new Material(shader);
-            fallback = new KayKitAvatar(root, fallbackMaterial, kind);
+            // A custom outfit is four two-bit mesh selectors and a bounded palette index.
+            int code = outfit - 1;
+            for (int model = 0; model < 4; model++)
+            {
+                int selected = 0;
+                if (outfit == 0) selected = model == (int)kind ? 15 : 0;
+                else for (int part = 0; part < 4; part++)
+                    if (((code >> (2 * part)) & 3) == model) selected |= 1 << part;
+                if (selected == 0) continue;
+                Material material = null;
+                if (shader != null && shader.isSupported)
+                {
+                    material = new Material(shader);
+                    materials.Add(material);
+                    int rgb = tints[outfit == 0 ? 0 : code >> 8];
+                    var color = new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+                    if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
+                    else if (material.HasProperty("_Color")) material.SetColor("_Color", color);
+                }
+                layers.Add(new KayKitAvatar(root, material, (AvatarKind)model, selected));
+            }
         }
 
         void AnimateGait(Vector3 position, float delta)
@@ -166,7 +188,7 @@ namespace Tandem.MonoAdapter
             else landingTime = Mathf.Max(0f, landingTime - delta);
             int state = airborne ? (verticalSpeed > .1f ? 3 : 4) : landingTime > 0f ? 5
                 : horizontalSpeed > 2.4f ? 2 : horizontalSpeed > .17f ? 1 : 0;
-            fallback.Animate(emote > 0 ? 5 + emote : state, delta, horizontalSpeed);
+            foreach (var layer in layers) layer.Animate(emote > 0 ? 5 + emote : state, delta, horizontalSpeed);
         }
 
         void ReleaseSnapshots()
@@ -181,10 +203,10 @@ namespace Tandem.MonoAdapter
             root = null;
             usingGameModel = false;
             ReleaseSnapshots();
-            if (fallbackMaterial != null) UnityEngine.Object.Destroy(fallbackMaterial);
-            fallbackMaterial = null;
-            if (fallback != null) fallback.Dispose();
-            fallback = null;
+            foreach (var material in materials) UnityEngine.Object.Destroy(material);
+            materials.Clear();
+            foreach (var layer in layers) layer.Dispose();
+            layers.Clear();
             horizontalSpeed = verticalSpeed = landingTime = 0f;
             airborne = hasPreviousPosition = false;
         }

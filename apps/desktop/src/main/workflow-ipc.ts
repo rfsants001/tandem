@@ -83,8 +83,11 @@ const sessionSchema = z.object({
   avatarModeSelection: z.boolean().default(false),
   archaeologistAvatar: z.boolean().default(false),
   kaykitAvatars: z.boolean().default(false),
+  customAvatar: z.boolean().default(false),
 });
-const avatarChoice = z.enum(['scout', 'robot', 'orb', 'archaeologist']);
+const avatarAsset = z.enum(['scout', 'robot', 'orb', 'archaeologist']);
+const avatarChoice = avatarAsset.or(z.literal('custom'));
+const outfitCode = z.int().min(1).max(1536);
 const avatarMode = z.enum(['auto', 'forced']);
 const avatarPreference = z.strictObject({ avatar: avatarChoice, mode: avatarMode });
 const inviteSchema = z.strictObject({
@@ -234,10 +237,11 @@ export function registerWorkflow(
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
-          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0'].includes(release),
-          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0'].includes(release),
-          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0', '1.6.0'].includes(release),
-          kaykitAvatars: ['1.4.0', '1.5.0', '1.6.0'].includes(release),
+          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
+          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
+          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
+          customAvatar: release === '1.7.0',
+          kaykitAvatars: ['1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -256,7 +260,8 @@ export function registerWorkflow(
   function avatarPath(id: string) { return join(avatarDirectory, id + '.json'); }
   function supportedAvatar(choice: z.infer<typeof avatarPreference> | undefined, session: z.infer<typeof sessionSchema>) {
     return {
-      avatar: choice?.avatar === 'archaeologist' && !session.archaeologistAvatar ? 'scout' : choice?.avatar ?? 'scout',
+      avatar: (choice?.avatar === 'archaeologist' && !session.archaeologistAvatar)
+        || (choice?.avatar === 'custom' && !session.customAvatar) ? 'scout' : choice?.avatar ?? 'scout',
       mode: session.avatarModeSelection ? choice?.mode ?? 'auto' : 'auto',
     };
   }
@@ -265,8 +270,22 @@ export function registerWorkflow(
       .then((raw) => avatarPreference.safeParse(JSON.parse(raw)).data).catch(() => undefined);
     return supportedAvatar(choice, session);
   }
+  const outfitPath = join(userData, 'custom-outfit.json');
+  async function savedOutfit() {
+    return readFile(outfitPath, 'utf8').then((raw) => outfitCode.parse(JSON.parse(raw))).catch(() => null);
+  }
+  register('customOutfit', async (...args) => {
+    const [code] = z.tuple([outfitCode.optional()]).parse(args);
+    if (code === undefined) return savedOutfit();
+    const pending = outfitPath + '.tmp';
+    try {
+      await writeFile(pending, JSON.stringify(code), { mode: 0o600 });
+      await rename(pending, outfitPath);
+      return code;
+    } finally { await rm(pending, { force: true }); }
+  });
   register('avatarModel', async (...args) => {
-    const [avatar] = z.tuple([avatarChoice]).parse(args);
+    const [avatar] = z.tuple([avatarAsset]).parse(args);
     return readFile(join(app.getAppPath(), 'renderer', 'avatars', avatar + '.glb'));
   });
   register('gameAvatar', async (...args) => {
@@ -277,6 +296,9 @@ export function registerWorkflow(
     const { session } = await sessionMetadata(slug, version);
     if (!session.avatarSelection) return null;
     if (choice) {
+      if (choice.avatar === 'custom' && (choice.mode !== 'forced' || !await savedOutfit())) {
+        throw new Error('Salve seu personagem no provador antes de usar.');
+      }
       const accepted = supportedAvatar(choice, session);
       if (choice.avatar !== accepted.avatar || choice.mode !== accepted.mode) {
         throw new Error('Esse pacote não oferece a aparência selecionada.');
@@ -289,7 +311,7 @@ export function registerWorkflow(
         await rename(pending, path);
       } finally { await rm(pending, { force: true }); }
     }
-    return { saveMarkers: Boolean((await authoring.find(slug))?.save), avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars,
+    return { saveMarkers: Boolean((await authoring.find(slug))?.save), avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars, customAvatar: session.customAvatar,
       choice: choice ?? await savedAvatar(id, session) };
   });
 
@@ -513,17 +535,17 @@ export function registerWorkflow(
     const target = await selectedTarget(gameId);
     const installation = await installer.installedPackage(target);
     const previous = await authoring.find(installation.slug);
-    if (!previous || Number(previous.pkg.release.version.split('.')[1]) >= 4) {
+    if (!previous || !/^1\.[0-6]\.0$/.test(previous.pkg.release.version)) {
       throw new Error('Este mod não precisa da atualização de avatares.');
     }
     const answer = await dialog.showMessageBox(window, {
       type: 'question', buttons: ['Cancelar', 'Preparar atualização'], cancelId: 0, defaultId: 0,
-      message: 'Preparar o mod com os avatares KayKit?',
-      detail: 'Feche o jogo. O Tandem vai compilar com as opções salvas, remover o pacote antigo e abrir a revisão do novo pacote. O save do jogo será preservado.',
+      message: 'Atualizar o mod para a versão 1.7.0?',
+      detail: 'Feche o jogo. O Tandem vai compilar a 30 Hz com o personagem personalizado, remover o pacote antigo e abrir a revisão do novo pacote. O save do jogo será preservado.',
     });
     if (answer.response !== 1) return null;
     const analysis = await analyzeMono(target);
-    const { pkg, payload } = await authoring.build(target, { ...previous.recipe, build: analysis.build });
+    const { pkg, payload } = await authoring.build(target, { ...previous.recipe, build: analysis.build, options: { ...previous.recipe.options, rate: '30' } });
     if (active || solo || (await installer.installedPackage(target)).slug !== installation.slug) {
       throw new Error('A instalação mudou durante a compilação. Feche o jogo e tente novamente.');
     }
@@ -977,7 +999,7 @@ export function registerWorkflow(
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
     }
     const installation = await installer.installedPackage(root);
-    const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0'].includes(installation.version ?? '');
+    const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0', '1.7.0'].includes(installation.version ?? '');
     const disposable = canUseHostOptions && hostOptions?.disposable === true;
     const readonlyGuest = canUseHostOptions && hostOptions?.readonlyGuest === true;
     const { executable, saveDirectory, progressFile, guestPreservesSave, observation, saveTree } = await lifecycle(slug, installation.version);
@@ -1014,7 +1036,14 @@ export function registerWorkflow(
     const launchArgs = [argument, observation.flag];
     if (saveTree && disposable) launchArgs.push('--tandem-disposable-save');
     if (saveTree && readonlyGuest) launchArgs.push('--tandem-guest-readonly');
-    if (avatarSelection) launchArgs.push('--tandem-avatar=' + (avatar ?? 'scout'));
+    if (avatar === 'custom') {
+      if (!avatarSelection || !slug.startsWith('lab-') || installation.version !== '1.7.0') {
+        throw new Error('Atualize o mod nos dois PCs para usar o personagem personalizado.');
+      }
+      const outfit = await savedOutfit();
+      if (!outfit) throw new Error('Salve seu personagem no provador antes de jogar.');
+      launchArgs.push('--tandem-outfit=' + outfit);
+    } else if (avatarSelection) launchArgs.push('--tandem-avatar=' + (avatar ?? 'scout'));
     if (avatarModeSelection && preferredMode === 'forced') launchArgs.push('--tandem-avatar-mode=forced');
     const child = spawn(program, launchArgs, { cwd: root, shell: false, detached: true, stdio: 'ignore' });
     await new Promise<void>((resolve, reject) => {
@@ -1117,11 +1146,13 @@ export function registerWorkflow(
     nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
       endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
       archaeologistAvatar: session.archaeologistAvatar };
-    return { address, argument, version: installation.version, participants: null,
-      hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0'].includes(installation.version ?? '')
+    const museum = session.customAvatar && Boolean((await authoring.find(installation.slug))?.save);
+    return { address, argument, version: installation.version, participants: null, museum,
+      hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0', '1.7.0'].includes(installation.version ?? '')
         && Boolean((await authoring.find(installation.slug))?.save), ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
       ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),
+      ...(session.customAvatar ? { customAvatar: true } : {}),
       ...(session.kaykitAvatars ? { kaykitAvatars: true } : {}),
       ...(choice.gameId && session.avatarSelection ? { choice: await savedAvatar(choice.gameId, session) } : {}) };
   });

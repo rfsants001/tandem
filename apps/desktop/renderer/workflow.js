@@ -420,7 +420,7 @@
         if (request === packageRequest) {
           at('export-installed-mod').hidden = at('launch-solo').hidden = !shareable;
           at('change-game-avatar').hidden = !avatar?.kaykitAvatars;
-          at('upgrade-avatar-mod').hidden = !avatar || avatar.kaykitAvatars;
+          at('upgrade-avatar-mod').hidden = !avatar || avatar.customAvatar;
           at('save-marker-panel').hidden = !avatar?.saveMarkers;
           if (avatar?.saveMarkers) await loadSaveMarkers(entry.id);
         }
@@ -772,7 +772,7 @@
   let avatarSettingsGame;
   const reducedAvatarMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const avatarDialog = at('avatar-dialog');
-  const avatarCards = [...avatarDialog.querySelectorAll('.avatar-option')].map((label) => {
+  const avatarCards = [...avatarDialog.querySelectorAll('.avatar-option:not(#custom-option)')].map((label) => {
     const input = label.querySelector('input');
     const image = label.querySelector('img');
     return { label, input, image, still: image.getAttribute('src'),
@@ -940,17 +940,21 @@
       if (!result || revision !== sessionRevision) return;
       preparedSession = { id: target.id, name: target.name, address: result.address, route: modeNames[mode], role, mode, peer, version: result.version,
         avatarSelection: result.avatarSelection === true, avatarModeSelection: result.avatarModeSelection === true,
-        archaeologistAvatar: result.archaeologistAvatar === true, kaykitAvatars: result.kaykitAvatars === true, choice: result.choice };
+        archaeologistAvatar: result.archaeologistAvatar === true, kaykitAvatars: result.kaykitAvatars === true, customAvatar: result.customAvatar === true, choice: result.choice };
       at('session-address').value = result.address;
       at('session-argument').value = result.argument;
       at('session-instruction').textContent = at('session-role').value === 'host'
         ? 'Você pode continuar seu save no jogo. O Tandem faz um backup antes de abrir e mantém o progresso gravado na partida.'
         : 'Abra pelo Tandem e aguarde a conexão no menu principal do jogo.';
       at('session-status').textContent = 'Parâmetros preparados. A conexão ainda precisa ser confirmada pelo mod.';
-      if (['1.5.0', '1.6.0'].includes(result.version)) at('session-instruction').textContent +=
+      if (['1.5.0', '1.6.0', '1.7.0'].includes(result.version)) at('session-instruction').textContent +=
         ' No jogo: F7 para pronto, F8 para Vem aqui, F9 para Olha isso e F10 para Preciso de ajuda.';
-      if (result.version === '1.6.0') at('session-instruction').textContent +=
+      if (['1.6.0', '1.7.0'].includes(result.version)) at('session-instruction').textContent +=
         ' Emotes: Shift+F5 para acenar e Shift+F6 para comemorar.';
+      if (result.museum) at('session-instruction').textContent +=
+        ' No museu, os dois podem pegar, soltar e encaixar ossos e colocar livros. O anfitrião mantém o progresso. Outras tarefas podem ser locais.';
+      else if (result.customAvatar) at('session-instruction').textContent =
+        'Este mod compartilha personagens, movimentos e emotes. Os objetos e o progresso deste jogo continuam locais.';
       at('copy-prepared-address').hidden = role !== 'host';
       at('host-gameplay-options').hidden = !result.hostOptions;
       at('host-disposable').checked = at('host-readonly').checked = false;
@@ -1065,6 +1069,8 @@
     at('confirm-avatar').textContent = gameId ? 'Salvar personagem' : 'Abrir jogo';
     at('avatar-status').textContent = '';
     at('avatar-mode-field').hidden = !config.avatarModeSelection;
+    at('custom-option').hidden = at('custom-choice').disabled = !config.customAvatar;
+    at('edit-outfit').hidden = !config.customAvatar;
     const archaeology = at('archaeologist-option');
     archaeology.hidden = archaeology.querySelector('input').disabled = !config.archaeologistAvatar;
     const radios = [...at('avatar-form').querySelectorAll('input[name="avatar"]')];
@@ -1076,13 +1082,19 @@
       : config.avatarModeSelection ? 'Escolha como você aparece para o outro jogador.'
         : 'Escolha o avatar de reserva para quando o visual do jogo não estiver disponível.';
     at('avatar-dialog').showModal();
+    at('avatar-mode-field').hidden = !config.avatarModeSelection || at('custom-choice').checked;
+    if (config.customAvatar) avatarDialog.dispatchEvent(new Event('preview-outfit'));
     (config.avatarModeSelection ? at('avatar-mode') : radio).focus();
     refreshAvatarMotion();
   }
+  at('avatar-form').addEventListener('change', (event) => {
+    if (event.target.name === 'avatar' && !at('custom-choice').disabled)
+      at('avatar-mode-field').hidden = at('custom-choice').checked;
+  });
   on('upgrade-avatar-mod', async () => {
     const id = packageTarget();
     const revision = gameRevision;
-    at('package-state').textContent = 'Preparando o mod com os novos avatares…';
+    at('package-state').textContent = 'Preparando o mod com o novo multiplayer e o criador de personagem…';
     const plan = await api.upgradeAvatarMod(id);
     if (revision !== gameRevision) return;
     if (plan) {
@@ -1107,7 +1119,7 @@
     if (confirm.disabled || (!gameId && !preparedSession?.avatarSelection)) return;
     const form = new FormData(event.currentTarget);
     const avatar = form.get('avatar');
-    const mode = at('avatar-mode-field').hidden ? 'auto' : form.get('avatarMode');
+    const mode = avatar === 'custom' ? 'forced' : at('avatar-mode-field').hidden ? 'auto' : form.get('avatarMode');
     confirm.disabled = true;
     try {
       if (gameId) {
@@ -1116,7 +1128,7 @@
         if (preparedSession?.id === gameId) preparedSession.choice = result.choice;
         if (game?.id === gameId) at('package-state').textContent = 'Personagem salvo para a próxima sessão neste PC.';
         at('avatar-dialog').close();
-      } else await launchPreparedSession(avatar, at('avatar-mode-field').hidden ? undefined : mode);
+      } else await launchPreparedSession(avatar, avatar !== 'custom' && at('avatar-mode-field').hidden ? undefined : mode);
     }
     catch (error) { at('avatar-status').textContent = displayError(error); }
     finally { confirm.disabled = false; }
