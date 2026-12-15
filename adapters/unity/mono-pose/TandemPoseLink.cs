@@ -268,7 +268,7 @@ namespace Tandem.MonoAdapter
                 approved = false;
                 requester = ((IPEndPoint)peer.Client.RemoteEndPoint).Address.ToString();
                 expires = clock.ElapsedMilliseconds + 30000;
-                while (!approved && !closed && !stopped && clock.ElapsedMilliseconds < expires)
+                while (requester != null && !approved && !closed && !stopped && clock.ElapsedMilliseconds < expires)
                     Monitor.Wait(gate, 100);
                 requester = null;
                 if (!approved || closed || stopped || clock.ElapsedMilliseconds >= expires) return false;

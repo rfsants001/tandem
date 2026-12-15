@@ -56,6 +56,41 @@ slots[slots.Length - 1] = 128;
 if (!WorldAuthority.Contains(slots, 0) || !WorldAuthority.Contains(slots, 4095)
     || WorldAuthority.Contains(slots, 1) || WorldAuthority.Contains(slots, 4096))
     throw new InvalidOperationException("Placement index outside the verified map");
+if (args[0] == "access")
+{
+    var loopback = new IPEndPoint(IPAddress.Loopback, port);
+    using var server = new PoseLink(loopback, new byte[32], true, 30, 1, true, true, true);
+    using var client = new PoseLink(loopback, new byte[32], false, 30, 1, true, true, true);
+    server.Publish(new Pose { Available = true, Scene = 1 });
+    client.Publish(new Pose { Available = true, Scene = 1 });
+    server.Start();
+    client.Start();
+    int Request()
+    {
+        int id = 0;
+        if (!SpinWait.SpinUntil(() => server.Pending(out id) != null, 5000)) throw new Exception("No request");
+        return id;
+    }
+    int expired = Request();
+    if (server.ReadWorld().Available || client.ReadWorld().Available) throw new Exception("Data before approval");
+    Thread.Sleep(30500);
+    if (server.Approve(expired)) throw new Exception("Expired approval");
+    if (!server.Approve(Request()) || !SpinWait.SpinUntil(() => client.ReadWorld().Available, 3000))
+        throw new Exception("No approved connection");
+    server.Revoke();
+    Thread.Sleep(900);
+    if (!server.Closed || server.ReadWorld().Available || client.ReadWorld().Available || server.Pending(out _) != null)
+        throw new Exception("Revoked access reopened");
+    server.Reopen();
+    int rejected = Request();
+    server.Revoke();
+    server.Reopen();
+    if (server.Approve(rejected) || !server.Approve(Request()) || !SpinWait.SpinUntil(() => server.ReadWorld().Available, 3000))
+        throw new Exception("Reconnect must require fresh approval");
+    Console.WriteLine("Expiry, revocation, denial and reconnection passed.");
+    return;
+}
+
 bool host = args[0].StartsWith("host", StringComparison.Ordinal);
 bool sceneTest = args[0].EndsWith("-scene", StringComparison.Ordinal);
 bool wrongBuild = args[0] == "wrong-build";
