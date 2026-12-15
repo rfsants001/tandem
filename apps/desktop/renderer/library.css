@@ -344,3 +344,6 @@ dialog::backdrop { background: #090515b8; }
 
 #session-report-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 #installed-mechanics-facts { margin-block: .75rem; }
+
+#avatar-studio { width: min(94vw, 38rem); max-height: 90vh; overflow: auto; }
+#studio-canvas { width: 100%; height: clamp(180px, 38vh, 350px); border-radius: 8px; background: var(--raised); touch-action: none; }

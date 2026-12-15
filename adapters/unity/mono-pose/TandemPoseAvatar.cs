@@ -16,6 +16,7 @@ namespace Tandem.MonoAdapter
         Vector3 previousPosition;
         float verticalSpeed, horizontalSpeed, landingTime;
         bool airborne, hasPreviousPosition;
+        byte emote;
         readonly List<Mesh> snapshots = new List<Mesh>();
 
         public static bool CanReuse(Transform player)
@@ -59,14 +60,14 @@ namespace Tandem.MonoAdapter
             return false;
         }
 
-        public void Show(Pose pose, Transform source)
+        public void Show(Pose pose, Transform source, byte activeEmote = 0)
         {
             if (!pose.Available)
             {
                 if (root != null && root.activeSelf) root.SetActive(false);
                 return;
             }
-            bool useModel = pose.UsesGameModel && source != null;
+            bool useModel = activeEmote == 0 && pose.UsesGameModel && source != null;
             if (root == null || scene != pose.Scene || current != pose.Avatar || visualSource != (useModel ? source : null))
             {
                 Dispose();
@@ -93,6 +94,7 @@ namespace Tandem.MonoAdapter
             var position = new Vector3(pose.X, pose.Y, pose.Z);
             var rotation = Quaternion.Euler(0f, pose.Yaw, 0f);
             root.transform.SetPositionAndRotation(position, rotation);
+            emote = activeEmote;
             if (fallback != null) AnimateGait(position, Time.unscaledDeltaTime);
             if (!root.activeSelf) root.SetActive(true);
         }
@@ -164,7 +166,7 @@ namespace Tandem.MonoAdapter
             else landingTime = Mathf.Max(0f, landingTime - delta);
             int state = airborne ? (verticalSpeed > .1f ? 3 : 4) : landingTime > 0f ? 5
                 : horizontalSpeed > 2.4f ? 2 : horizontalSpeed > .17f ? 1 : 0;
-            fallback.Animate(state, delta, horizontalSpeed);
+            fallback.Animate(emote > 0 ? 5 + emote : state, delta, horizontalSpeed);
         }
 
         void ReleaseSnapshots()

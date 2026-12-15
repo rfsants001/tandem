@@ -14,12 +14,13 @@
     "pack:win:dir": "pnpm run build && electron-builder --win dir --x64 --publish never"
   },
   "devDependencies": {
+    "@tandem/contracts": "workspace:*",
+    "@tandem/engine-detector": "workspace:*",
     "@types/node": "^22.20.7",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "@tandem/contracts": "workspace:*",
-    "@tandem/engine-detector": "workspace:*",
+    "three": "0.179.1",
     "vitest": "5.1.2",
     "yaml": "2.9.1",
     "zod": "4.6.7"

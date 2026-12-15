@@ -44,7 +44,7 @@ namespace Tandem.MonoAdapter
             public JointPose[] Samples;
         }
 
-        readonly Clip[] clips = new Clip[6];
+        readonly Clip[] clips = new Clip[8];
         Transform[] joints;
         JointPose[] displayed, transitionFrom;
         Mesh mesh;
@@ -145,7 +145,7 @@ namespace Tandem.MonoAdapter
             float rate = active == 1 ? Mathf.Clamp(speed / 1.6f, .65f, 1.4f)
                 : active == 2 ? Mathf.Clamp(speed / 3.5f, .75f, 1.35f) : 1f;
             time += delta * rate;
-            time = active == 3 || active == 5 ? Mathf.Min(time, clip.Duration) : time % clip.Duration;
+            time = active == 3 || active >= 5 ? Mathf.Min(time, clip.Duration) : time % clip.Duration;
             transition = Mathf.Min(1f, transition + delta * 8f);
             float frame = time / clip.Duration * (clip.Frames - 1);
             int first = Mathf.FloorToInt(frame);

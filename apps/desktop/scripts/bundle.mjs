@@ -9,3 +9,6 @@ await rm(`${root}dist`, { recursive: true, force: true });
 const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: true, external: ['electron'], logLevel: 'info' };
 await build({ ...common, entryPoints: [`${root}src/main/main.ts`], outfile: `${root}dist/main/main.cjs` });
 await build({ ...common, entryPoints: [`${root}src/preload/preload.ts`], outfile: `${root}dist/preload/preload.cjs` });
+
+await build({ bundle: true, platform: 'browser', format: 'iife', entryPoints: [`${root}renderer/avatar-studio.js`],
+  outfile: `${root}dist/renderer/avatar-studio.js`, logLevel: 'info' });

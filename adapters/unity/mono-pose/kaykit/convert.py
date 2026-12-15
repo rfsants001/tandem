@@ -5,7 +5,7 @@ from pathlib import Path
 
 source, target = map(Path, sys.argv[1:3])
 choices = {'Knight': 'scout','Barbarian':'robot','Rogue_Hooded':'orb','Mage':'archaeologist'}
-clips = ['Idle','Walking_A','Running_A','Jump_Start','Jump_Idle','Jump_Land']
+clips = ['Idle','Walking_A','Running_A','Jump_Start','Jump_Idle','Jump_Land','Wave','Cheer']
 for name, choice in choices.items():
     raw = (source / (name + '.glb')).read_bytes()
     length = struct.unpack_from('<I', raw, 12)[0]
@@ -67,7 +67,7 @@ for name, choice in choices.items():
         write('i16f',index,*(value*signs[i//4]*signs[i%4] for i,value in enumerate(matrix)))
     out.extend(image)
     for clip in clips:
-        animation = next(a for a in doc['animations'] if a['name']==clip)
+        animation = next(a for a in doc['animations'] if a['name']==('Cheer' if clip=='Wave' else clip))
         channels = []
         for channel in animation['channels']:
             sampler = animation['samplers'][channel['sampler']]
@@ -80,6 +80,7 @@ for name, choice in choices.items():
         frames = max(2, math.ceil(duration*60)+1)
         write('if',frames,duration)
         print(name,clip,frames)
+        wrist = next(i for i,node in enumerate(nodes) if node.get('name') == 'hand.r')
         for frame in range(frames):
             time = duration*frame/(frames-1)
             transforms = [transform(node) for node in nodes]
@@ -97,6 +98,13 @@ for name, choice in choices.items():
                         norm = math.sqrt(sum(x*x for x in value))
                         value = tuple(x/norm for x in value)
                 transforms[node][path]=value
+            if clip == 'Wave':
+                # Reuse the raised arm posture and add a short wrist wave.
+                qx,qy,qz,qw = transforms[wrist][1]
+                phase = frame/(frames-1)
+                angle = .55 * math.sin(phase*6*math.pi) * math.sin(phase*math.pi)
+                c, k = math.cos(angle/2), math.sin(angle/2)
+                transforms[wrist][1] = (qx*c+qw*k, qy*c+qz*k, qz*c-qy*k, qw*c-qx*k)
             for t in transforms:
                 write('10f',*converted(t))
     (target / (choice + '.bin')).write_bytes(out)

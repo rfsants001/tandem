@@ -234,10 +234,10 @@ export function registerWorkflow(
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
-          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0'].includes(release),
-          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0'].includes(release),
-          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0'].includes(release),
-          kaykitAvatars: ['1.4.0', '1.5.0'].includes(release),
+          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0'].includes(release),
+          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0'].includes(release),
+          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0', '1.6.0'].includes(release),
+          kaykitAvatars: ['1.4.0', '1.5.0', '1.6.0'].includes(release),
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -265,6 +265,10 @@ export function registerWorkflow(
       .then((raw) => avatarPreference.safeParse(JSON.parse(raw)).data).catch(() => undefined);
     return supportedAvatar(choice, session);
   }
+  register('avatarModel', async (...args) => {
+    const [avatar] = z.tuple([avatarChoice]).parse(args);
+    return readFile(join(app.getAppPath(), 'renderer', 'avatars', avatar + '.glb'));
+  });
   register('gameAvatar', async (...args) => {
     const [id, choice] = z.tuple([LibraryIdSchema, avatarPreference.optional()]).parse(args);
     const target = await selectedTarget(id);
@@ -973,7 +977,7 @@ export function registerWorkflow(
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
     }
     const installation = await installer.installedPackage(root);
-    const canUseHostOptions = role === 'host' && installation.version === '1.5.0';
+    const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0'].includes(installation.version ?? '');
     const disposable = canUseHostOptions && hostOptions?.disposable === true;
     const readonlyGuest = canUseHostOptions && hostOptions?.readonlyGuest === true;
     const { executable, saveDirectory, progressFile, guestPreservesSave, observation, saveTree } = await lifecycle(slug, installation.version);
@@ -1114,7 +1118,7 @@ export function registerWorkflow(
       endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
       archaeologistAvatar: session.archaeologistAvatar };
     return { address, argument, version: installation.version, participants: null,
-      hostOptions: choice.role === 'host' && installation.version === '1.5.0'
+      hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0'].includes(installation.version ?? '')
         && Boolean((await authoring.find(installation.slug))?.save), ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
       ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),

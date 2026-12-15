@@ -6,6 +6,7 @@ directories:
 files:
   - dist/main/**
   - dist/preload/**
+  - dist/renderer/**
   - renderer/**
   - package.json
 extraResources:

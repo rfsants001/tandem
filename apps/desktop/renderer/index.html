@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src blob:; base-uri 'none'">
   <title>Tandem</title>
   <link rel="stylesheet" href="library.css">
 </head>
@@ -34,6 +34,7 @@
       <button type="button" class="button" id="library-compatibility-view" aria-pressed="false" aria-controls="library-compatibility">Compatibilidade</button>
     </div>
     <section class="library" id="installed-list" aria-label="Jogos da biblioteca">
+      <button type="button" class="button" id="open-avatar-studio">Provador 3D</button>
       <div class="toolbar">
         <label class="search-label">Buscar jogos<input type="search" id="search" placeholder="Buscar jogos"></label>
         <label>Situação<select id="game-filter">
@@ -422,6 +423,25 @@
       </div>
     </div>
   </dialog>
+  <dialog class="avatar-dialog" id="avatar-studio" aria-labelledby="studio-title">
+    <div class="stack">
+      <h2 id="studio-title">Provador 3D</h2>
+      <canvas id="studio-canvas" aria-label="Prévia 3D do personagem"></canvas>
+      <label for="studio-character">Personagem</label>
+      <select id="studio-character">
+        <option value="scout">Cavaleiro</option><option value="robot">Bárbaro</option>
+        <option value="orb">Ladino</option><option value="archaeologist">Mago</option>
+      </select>
+      <label for="studio-clip">Animação original</label>
+      <select id="studio-clip" disabled></select>
+      <p id="studio-status" role="status"></p>
+      <div class="workflow-controls">
+        <button type="button" class="button" id="studio-play" disabled>Pausar</button>
+        <button type="button" class="button" id="studio-reset">Centralizar</button>
+        <button type="button" class="button" id="close-avatar-studio">Fechar</button>
+      </div>
+    </div>
+  </dialog>
   <dialog class="avatar-dialog" id="avatar-dialog" aria-labelledby="avatar-title" aria-describedby="avatar-explanation">
     <form id="avatar-form" class="stack">
       <h2 id="avatar-title">Escolher avatar</h2>
@@ -451,5 +471,6 @@
   <script src="workflow.js"></script>
   <script src="renderer.js"></script>
   <script src="gamepad.js"></script>
+  <script src="../dist/renderer/avatar-studio.js"></script>
 </body>
 </html>

@@ -34,6 +34,9 @@ namespace Tandem.MonoAdapter
         float nextModelSearch;
         bool host;
         bool online, ready, peerReady;
+        byte emote, peerEmote;
+        uint emoteId, peerEmoteId;
+        float emoteUntil, peerEmoteUntil;
         byte ping, peerPing;
         uint pingId, peerPingId;
         Vector3 pingPoint, peerPingPoint;
@@ -74,7 +77,7 @@ namespace Tandem.MonoAdapter
                     return;
                 }
                 link = new PoseLink(new IPEndPoint(ip, port), Recipe.Build, host, Recipe.Hz,
-                    world != null ? world.ProtocolOffset : 0, true);
+                    world != null ? world.ProtocolOffset : 0, true, true);
                 corner = Config.Bind("Interface", "SessionBadgeCorner", HudCorner.BottomRight);
                 palette = Config.Bind("Interface", "SessionBadgePalette", HudPalette.Neon);
                 size = Config.Bind("Interface", "SessionBadgeSize", HudSize.Normal);
@@ -98,6 +101,8 @@ namespace Tandem.MonoAdapter
                 reusable = false;
                 nextModelSearch = 0;
                 ping = peerPing = 0;
+                emote = peerEmote = 0;
+                peerEmoteId = 0;
                 peerPingId = 0;
                 avatar.Dispose();
                 if (world != null) world.Reset();
@@ -145,6 +150,11 @@ namespace Tandem.MonoAdapter
                 }
             }
             local.Ready = ready;
+            if (Time.unscaledTime < emoteUntil)
+            {
+                local.Emote = emote;
+                local.EmoteId = emoteId;
+            }
             if (local.Available && Time.unscaledTime < pingUntil)
             {
                 local.Ping = ping; local.PingId = pingId;
@@ -153,6 +163,13 @@ namespace Tandem.MonoAdapter
             link.Publish(local);
             var signals = link.ReadSignals();
             peerReady = signals.Ready;
+            if (signals.Emote != 0 && signals.EmoteId != peerEmoteId)
+            {
+                peerEmote = signals.Emote;
+                peerEmoteId = signals.EmoteId;
+                peerEmoteUntil = Time.unscaledTime + 2f;
+            }
+            if (signals.Emote == 0) peerEmote = 0;
             if (signals.Ping != 0 && signals.PingId != peerPingId)
             {
                 peerPing = signals.Ping;
@@ -165,7 +182,8 @@ namespace Tandem.MonoAdapter
             int sent, received;
             var remote = link.Read(out online, out movement, out sceneMatch, out sent, out received);
             if (!online) peerPingId = 0;
-            avatar.Show(remote, modelAvailable ? player : null);
+            if (!online) peerEmoteId = 0;
+            avatar.Show(remote, modelAvailable ? player : null, Time.unscaledTime < peerEmoteUntil ? peerEmote : (byte)0);
             if (Time.realtimeSinceStartup < nextLog) return;
             nextLog = Time.realtimeSinceStartup + 2f;
             Logger.LogInfo("[STATE] role=" + (host ? "Host" : "Client") + " transport=Direct players=" + (online ? "2" : "1")
@@ -208,7 +226,15 @@ namespace Tandem.MonoAdapter
             if (Event.current.type == EventType.KeyDown)
             {
                 var key = Event.current.keyCode;
-                if (key == KeyCode.F7) { ready = !ready; Event.current.Use(); }
+                if (key == KeyCode.F5 || key == KeyCode.F6)
+                {
+                    if (!Event.current.shift || !online || sceneId == 0 || Time.unscaledTime < emoteUntil) return;
+                    emote = key == KeyCode.F5 ? (byte)1 : (byte)2;
+                    if (++emoteId == 0) ++emoteId;
+                    emoteUntil = Time.unscaledTime + 2f;
+                    Event.current.Use();
+                }
+                else if (key == KeyCode.F7) { ready = !ready; Event.current.Use(); }
                 else if ((int)key >= (int)KeyCode.F8 && (int)key <= (int)KeyCode.F10 && Time.unscaledTime >= nextPing)
                 {
                     var camera = Camera.main;

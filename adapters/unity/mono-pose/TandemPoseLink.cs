@@ -21,6 +21,8 @@ namespace Tandem.MonoAdapter
         public ushort WorldState;
         public byte WorldRequest;
         public bool Ready;
+        public byte Emote;
+        public uint EmoteId;
         public byte Ping;
         public uint PingId;
         public float PingX, PingY, PingZ;
@@ -107,7 +109,7 @@ namespace Tandem.MonoAdapter
         readonly bool host;
         readonly int interval;
         readonly int worldProtocol;
-        readonly bool signals;
+        readonly bool signals, emotes;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly PoseBuffer poses;
         volatile bool stopped;
@@ -117,13 +119,14 @@ namespace Tandem.MonoAdapter
         bool connected, observedMovement;
         int sent, received;
 
-        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0, bool signals = false)
+        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0, bool signals = false, bool emotes = false)
         {
             this.endpoint = endpoint;
             this.build = build;
             this.host = host;
             this.worldProtocol = worldProtocol;
             this.signals = signals;
+            this.emotes = emotes;
             interval = 1000 / hz;
             poses = new PoseBuffer(interval);
         }
@@ -161,7 +164,11 @@ namespace Tandem.MonoAdapter
             {
                 if (!connected) return default(Pose);
                 var value = remote;
-                if (MatchScene(local, value) != SceneState.Same || !poses.Fresh(clock.Elapsed.TotalMilliseconds)) value.Ping = 0;
+                if (MatchScene(local, value) != SceneState.Same || !poses.Fresh(clock.Elapsed.TotalMilliseconds))
+                {
+                    value.Ping = 0;
+                    value.Emote = 0;
+                }
                 return value;
             }
         }
@@ -239,7 +246,7 @@ namespace Tandem.MonoAdapter
             var stream = peer.GetStream();
             var input = new BinaryReader(stream);
             var handshake = new BinaryWriter(stream);
-            int protocol = Protocol + worldProtocol + (signals ? 16 : 0);
+            int protocol = Protocol + worldProtocol + (signals ? 16 : 0) + (emotes ? 32 : 0);
             handshake.Write(protocol);
             handshake.Write(build);
             handshake.Flush();
@@ -260,7 +267,7 @@ namespace Tandem.MonoAdapter
 
         void SendPoses(TcpClient peer, NetworkStream stream)
         {
-            var packet = new byte[(worldProtocol != 0 ? 30 : 27) + (signals ? 18 : 0)];
+            var packet = new byte[(worldProtocol != 0 ? 30 : 27) + (signals ? 18 : 0) + (emotes ? 5 : 0)];
             using (var frame = new MemoryStream(packet))
             using (var output = new BinaryWriter(frame))
             {
@@ -291,6 +298,11 @@ namespace Tandem.MonoAdapter
                             output.Write(sample.Ping);
                             output.Write(sample.PingId);
                             output.Write(sample.PingX); output.Write(sample.PingY); output.Write(sample.PingZ);
+                        }
+                        if (emotes)
+                        {
+                            output.Write(sample.Emote);
+                            output.Write(sample.EmoteId);
                         }
                         stream.Write(packet, 0, packet.Length);
                         lock (gate) { if (sent < int.MaxValue) sent++; }
@@ -329,6 +341,12 @@ namespace Tandem.MonoAdapter
                     value.PingId = input.ReadUInt32();
                     value.PingX = input.ReadSingle(); value.PingY = input.ReadSingle(); value.PingZ = input.ReadSingle();
                     if (value.Ping > 3 || !Pose.Valid(value.PingX) || !Pose.Valid(value.PingY) || !Pose.Valid(value.PingZ)) return;
+                }
+                if (emotes)
+                {
+                    value.Emote = input.ReadByte();
+                    value.EmoteId = input.ReadUInt32();
+                    if (value.Emote > 2 || (value.Emote != 0 && value.EmoteId == 0)) return;
                 }
                 if (!Pose.Valid(value.X) || !Pose.Valid(value.Y) || !Pose.Valid(value.Z) || !Pose.Valid(value.Yaw)
                     || value.Avatar > AvatarKind.Orb || status > 3 || status == 2

@@ -947,8 +947,10 @@
         ? 'Você pode continuar seu save no jogo. O Tandem faz um backup antes de abrir e mantém o progresso gravado na partida.'
         : 'Abra pelo Tandem e aguarde a conexão no menu principal do jogo.';
       at('session-status').textContent = 'Parâmetros preparados. A conexão ainda precisa ser confirmada pelo mod.';
-      if (result.version === '1.5.0') at('session-instruction').textContent +=
+      if (['1.5.0', '1.6.0'].includes(result.version)) at('session-instruction').textContent +=
         ' No jogo: F7 para pronto, F8 para Vem aqui, F9 para Olha isso e F10 para Preciso de ajuda.';
+      if (result.version === '1.6.0') at('session-instruction').textContent +=
+        ' Emotes: Shift+F5 para acenar e Shift+F6 para comemorar.';
       at('copy-prepared-address').hidden = role !== 'host';
       at('host-gameplay-options').hidden = !result.hostOptions;
       at('host-disposable').checked = at('host-readonly').checked = false;
