@@ -29,17 +29,25 @@ var guard = new WorldAuthority();
 guard.Reset();
 var attempt = new Pose { Available = true, WorldEpoch = guard.Epoch, ActionId = 1, WorldRequest = 101 };
 int applied = 0;
-for (int retry = 0; retry < 120; retry++)
-    if (guard.Consume(attempt)) applied++;
-if (applied != 1) throw new InvalidOperationException("Duplicate effect from repeated action");
+bool Apply(Pose _) { applied++; return true; }
+for (int retry = 0; retry < 120; retry++) guard.Process(attempt, 0, false, Apply);
+if (applied != 1 || guard.Outcome != ActionOutcome.Applied) throw new InvalidOperationException("Repeated effect");
 attempt.ActionId = 2;
-if (!guard.Consume(attempt)) throw new InvalidOperationException("Next action lost");
-attempt.ActionId = 1;
-if (guard.Consume(attempt)) throw new InvalidOperationException("Older request replayed");
+if (guard.Process(attempt, .05f, false, Apply) || guard.Last != 1) throw new InvalidOperationException("Premature receipt");
+if (!guard.Process(attempt, .12f, false, Apply) || applied != 2) throw new InvalidOperationException("Retry lost");
+attempt.ActionId = 3;
+if (!guard.Process(attempt, .22f, true, Apply) || guard.Outcome != ActionOutcome.Rejected || applied != 2)
+    throw new InvalidOperationException("Read-only guest");
+attempt.ActionId = 4;
+if (!guard.Process(attempt, .32f, false, _ => false) || guard.Outcome != ActionOutcome.Rejected
+    || guard.Process(attempt, .5f, false, Apply)) throw new InvalidOperationException("Rejected action replayed");
 guard.Reset();
-if (guard.Consume(attempt)) throw new InvalidOperationException("Previous world request replayed");
+if (guard.Process(attempt, 1, false, Apply)) throw new InvalidOperationException("Previous world replayed");
 attempt.WorldEpoch = guard.Epoch;
-if (!guard.Consume(attempt)) throw new InvalidOperationException("New connection not accepted");
+if (!guard.Process(attempt, 1, false, Apply)) throw new InvalidOperationException("New connection rejected");
+var timing = new TimingWindow();
+for (int i = 1; i <= 100; i++) timing.Add(i);
+if (!timing.Fields("test").Contains("testP95Ms=95")) throw new InvalidOperationException("p95");
 if (new ObjectPoint { Id = 4097 }.Valid() || new ObjectPoint { X = float.NaN }.Valid())
     throw new InvalidOperationException("Invalid object position accepted");
 var slots = new byte[WorldAuthority.Bytes];
@@ -62,6 +70,11 @@ var clock = Stopwatch.StartNew();
 bool mismatchObserved = false;
 while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
 {
+    if (host && link.Pending(out int ticket) != null)
+    {
+        if (link.Approve(ticket - 1)) throw new InvalidOperationException("Stale authorization");
+        if (link.ReadWorld().Available || !link.Approve(ticket)) throw new InvalidOperationException("Approval failed");
+    }
     var scene = sceneTest && !host && clock.ElapsedMilliseconds < 1200 ? 2UL : 1UL;
     var objects = new ObjectPoint[host ? ObjectPoint.Batch : 1];
     objects[0] = new ObjectPoint { Id = 25, X = host ? 8.5f : 10 };
@@ -92,6 +105,7 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
             throw new InvalidOperationException("Authoritative museum state was not exchanged");
         if (received.Outfit != (host ? 1536 : 0) || link.ReadSignals().Emote != (host ? 2 : 1))
             throw new InvalidOperationException("Outfit or emote was not synchronized");
+        if (!link.Metrics().Contains("rttP95Ms=") || !link.Metrics().Contains("jitterMs=")) throw new InvalidOperationException("Missing timing");
         Thread.Sleep(800);
         Console.WriteLine((host ? "Host" : "Guest") + " received remote movement.");
         return;

@@ -42,11 +42,16 @@ namespace Tandem.MonoAdapter
             var savePaths = Type.GetType("IndieSouls.Save.SavePaths, IndieSouls.Runtime", true);
             var root = savePaths.GetProperty("Root", BindingFlags.Public | BindingFlags.Static);
             var original = (string)root.GetValue(null, null);
-            var guest = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));
+            var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+            var guest = Path.Combine(Path.GetTempPath(), prefix + pid + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(guest);
+            // Electron removes only our marked directory once this process has exited.
+            using (var marker = new FileStream(Path.Combine(guest, ".tandem-session"), FileMode.CreateNew, FileAccess.Write))
+            using (var writer = new StreamWriter(marker)) writer.Write(Path.GetFileName(guest));
             long budget = 128L * 1024 * 1024;
             int entries = 4096;
-            foreach (var folder in new[] { "Saves", "Photos", "Config" })
+            // Never seed a client's disposable world with progress from its personal profile.
+            foreach (var folder in prefix == "TandemTrial-" ? new[] { "Saves", "Photos", "Config" } : new[] { "Config" })
                 CopyProfile(Path.Combine(original, folder), Path.Combine(guest, folder), 0, ref budget, ref entries);
             savePaths.GetMethod("OverrideRootForTests", new[] { typeof(string) }).Invoke(null, new object[] { guest });
             if (!string.Equals((string)root.GetValue(null, null), guest, StringComparison.Ordinal))
@@ -120,7 +125,30 @@ namespace Tandem.MonoAdapter
         int cursor;
         float priorityUntil, nextBooks;
         ObjectPoint[] points, lastReceived;
-        float until, discoverAt, refreshAt, nextAction;
+        readonly byte[] sealedBones = new byte[WorldAuthority.Bytes];
+        readonly TimingWindow confirmations = new TimingWindow();
+        float until, discoverAt, refreshAt, requested, showUntil;
+        string notice;
+        bool synchronized;
+        public override string Metrics { get { return confirmations.Fields("action"); } }
+        public override string Notice
+        {
+            get
+            {
+                if (disabled) return "Sincronização interrompida";
+                if (host) return readonlyGuest ? "Convidado em modo de observação" : null;
+                if (!SameObjects || !synchronized) return "Sincronizando museu…";
+                if (Time.unscaledTime < showUntil) return notice;
+                if ((other.WorldState & 512) != 0) return "Somente observação";
+                return pending != 0 ? "Aguardando confirmação…" : null;
+            }
+        }
+        bool CanInteract { get { return !disabled && synchronized && SameObjects && (other.WorldState & 512) == 0; } }
+        void Notify(string text)
+        {
+            notice = text;
+            showUntil = Time.unscaledTime + 2;
+        }
         bool disabled;
         public override int ProtocolOffset { get { return 1; } }
 
@@ -152,9 +180,9 @@ namespace Tandem.MonoAdapter
         {
             var world = instance;
             if (world == null || __1 == null) return true;
-            if (!world.host && (world.disabled || !world.SameObjects)) return false;
+            if (!world.host && !world.CanInteract) return false;
             if (!world.identities.TryGetValue(__1, out var index)) return world.host;
-            return !world.Reserved(index) && (world.host || !world.SameObjects || !WorldAuthority.Contains(world.other.Placed, index));
+            return !world.Reserved(index) && (world.host || !world.SameObjects || (!WorldAuthority.Contains(world.other.Placed, index) && !WorldAuthority.Contains(world.other.Sealed, index)));
         }
 
         static bool RequestBook(PlayerHand __instance, BookStand __0, ref bool __result)
@@ -185,7 +213,10 @@ namespace Tandem.MonoAdapter
 
         void Request(ushort id)
         {
-            if (disabled || !other.Available || epoch == 0 || pending != 0) return;
+            if (!CanInteract || epoch == 0) return;
+            if (pending != 0) { Notify("Aguarde a ação anterior"); return; }
+            requested = Time.unscaledTime;
+            showUntil = 0;
             if (++sequence == 0) ++sequence;
             pending = id;
             until = Time.unscaledTime + 3f;
@@ -202,7 +233,9 @@ namespace Tandem.MonoAdapter
             grabber = null;
             satchel = null;
             hand = null;
-            discoverAt = refreshAt = nextAction = 0;
+            discoverAt = refreshAt = showUntil = 0;
+            synchronized = false;
+            confirmations.Clear();
             pending = lastHeld = previousGuestHand = priority = 0;
             points = null;
             cursor = 0;
@@ -265,7 +298,10 @@ namespace Tandem.MonoAdapter
             priority = lastHeld = previousGuestHand = 0;
             points = null;
             Array.Clear(completed, 0, completed.Length);
+            synchronized = false;
+            refreshAt = nextBooks = 0;
             objectMap = signature;
+            if (host) authority.Reset();
         }
 
         bool SameObjects { get { return other.Available && objectMap != 0 && other.ObjectMap == objectMap; } }
@@ -303,7 +339,7 @@ namespace Tandem.MonoAdapter
         {
             release.Clear();
             foreach (var pair in hidden)
-                if (!Reserved(pair.Key) || bones[pair.Key] == null || bones[pair.Key].IsPlaced
+                if ((!Reserved(pair.Key) && (host || !WorldAuthority.Contains(other.Sealed, pair.Key))) || bones[pair.Key] == null || bones[pair.Key].IsPlaced
                     || (host && WorldAuthority.Contains(local.Inventory, pair.Key))) release.Add(pair.Key);
             foreach (int index in release)
             {
@@ -316,7 +352,13 @@ namespace Tandem.MonoAdapter
             {
                 bool placed = !host && WorldAuthority.Contains(other.Placed, i);
                 bool taken = Reserved(i);
-                if (!placed && !taken) continue;
+                bool sealedOnHost = !host && WorldAuthority.Contains(other.Sealed, i);
+                if (!host && !placed && bones[i] != null && bones[i].IsPlaced)
+                {
+                    var item = bones[i];
+                    placer.Unplace(placer.RigOf(item.Species), item, item.transform.position, item.transform.rotation);
+                }
+                if (!placed && !taken && !sealedOnHost) continue;
                 var bone = bones[i];
                 if (bone == null || bone.IsPlaced) continue;
                 if (WorldAuthority.Contains(local.Inventory, i))
@@ -402,7 +444,13 @@ namespace Tandem.MonoAdapter
                     placer.Unplace(placer.RigOf(bone.Species), bone, target, bone.transform.rotation);
                     continue;
                 }
-                if (bone.IsSealed || !bone.gameObject.activeInHierarchy) continue;
+                if (WorldAuthority.Contains(other.Sealed, i)) continue;
+                if (bone.IsSealed)
+                {
+                    CrateCargo.Extract(bone);
+                    bone.gameObject.SetActive(true);
+                }
+                if (!bone.gameObject.activeInHierarchy) continue;
                 var body = bone.GetComponent<Rigidbody>();
                 if (body == null || body.isKinematic || (body.position - target).sqrMagnitude < .0025f) continue;
                 body.position = target;
@@ -411,72 +459,101 @@ namespace Tandem.MonoAdapter
             }
         }
 
-        void ReleaseOnHost(Pose peer, int index, Vector3 player)
+        bool ReleaseOnHost(Pose peer, int index, Vector3 player)
         {
             if (!SameObjects || index >= bones.Length || previousGuestHand != index + 1
                 || peer.Objects == null || peer.Objects[0].Id != index + 1 || Reserved(index)
-                || Loose(index).Id == 0) return;
+                || Loose(index).Id == 0) return false;
             Prioritize((ushort)(index + 1));
             var point = peer.Objects[0];
             var desired = new Vector3(point.X, point.Y, point.Z);
             var eye = player + Vector3.up * 1.5f;
             if ((desired - eye).sqrMagnitude > 25f || Physics.Linecast(eye, desired,
-                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return;
+                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) return false;
             var body = bones[index].GetComponent<Rigidbody>();
             body.position = desired;
             body.linearVelocity = Vector3.zero;
             body.angularVelocity = Vector3.zero;
             body.WakeUp();
+            return true;
         }
 
-        void Accept(Pose peer)
+        bool Accept(Pose peer)
         {
-            if (!authority.Consume(peer) || readonlyGuest || Time.unscaledTime < nextAction) return;
-            nextAction = Time.unscaledTime + .08f;
+            if (!SameObjects) return false;
             var position = new Vector3(peer.X, peer.Y, peer.Z);
             if (peer.WorldRequest <= Books)
             {
                 var target = stands[peer.WorldRequest - 1];
                 if (target != null && (target.transform.position - position).sqrMagnitude <= 16f)
-                    ApplyBook(target);
-                return;
+                    return ApplyBook(target);
+                return false;
             }
             int i = peer.WorldRequest - Books - 1;
             if (i >= WorldAuthority.Capacity)
             {
-                ReleaseOnHost(peer, i - WorldAuthority.Capacity, position);
-                return;
+                return ReleaseOnHost(peer, i - WorldAuthority.Capacity, position);
             }
             if (!SameObjects || i >= bones.Length || peer.HeldObject != i + 1 || !Reserved(i)
-                || WorldAuthority.Contains(inventory, i) || placer == null || placer.Catalog == null) return;
+                || WorldAuthority.Contains(inventory, i) || placer == null || placer.Catalog == null) return false;
             var bone = bones[i];
-            if (bone == null || bone.IsPlaced || bone.IsSealed || !bone.gameObject.activeInHierarchy) return;
+            if (bone == null || bone.IsPlaced || bone.IsSealed || !bone.gameObject.activeInHierarchy) return false;
             var rig = placer.RigOf(bone.Species);
             if (rig == null || !rig.Straight || rig.IsPlaced(bone.MeshName)
-                || rig.DistanceTo(position) > placer.Catalog.gateDistance + 1f) return;
+                || rig.DistanceTo(position) > placer.Catalog.gateDistance + 1f) return false;
             var body = bone.GetComponent<Rigidbody>();
-            if (body != null && !body.isKinematic) placer.TryPlaceInto(rig, body, bone);
+            return body != null && !body.isKinematic && placer.TryPlaceInto(rig, body, bone);
         }
 
-        void ApplyBook(BookStand stand)
+        bool ApplyBook(BookStand stand)
         {
-            if (stand.HasBook) return;
+            if (stand.HasBook) return false;
             if (!host && hand != null && hand.Held != null && stand.CanPlace(hand.Held))
             {
                 var book = hand.Held;
-                if (hand.ReleaseConsumed(book)) stand.RestoreSilently(book);
-                return;
+                return hand.ReleaseConsumed(book) && stand.RestoreSilently(book);
             }
             HandItem match = null;
             foreach (var item in UnityEngine.Object.FindObjectsOfType<HandItem>())
             {
                 if (item.gameObject.scene != stand.gameObject.scene || item.IsHeld || !item.Interactable || !stand.CanPlace(item)) continue;
-                if (match != null) return;
+                if (match != null) return false;
                 match = item;
             }
-            if (match == null) return;
-            if (host) stand.BeginPlace(match);
-            else stand.RestoreSilently(match);
+            if (match == null) return false;
+            return host ? stand.BeginPlace(match) : stand.RestoreSilently(match);
+        }
+
+        // Only the verified disposable client scene can have a placement undone.
+        void SyncBooks(ushort mask)
+        {
+            for (int i = 0; i < Books; i++)
+            {
+                var stand = stands[i];
+                if (stand == null) continue;
+                if ((mask & (1 << i)) != 0)
+                {
+                    if (!stand.HasBook) ApplyBook(stand);
+                }
+                else if (stand.HasBook && stand.Book != null)
+                {
+                    var item = stand.Book;
+                    AccessTools.Field(typeof(BookStand), "_book").SetValue(stand, null);
+                    AccessTools.Field(typeof(BookStand), "_phase").SetValue(stand, BookStandPhase.Empty);
+                    item.OnReleased(Vector3.zero);
+                    item.SetInteractable(true);
+                }
+            }
+        }
+
+        bool MatchesSnapshot(Pose peer)
+        {
+            if (peer.Placed == null || peer.Sealed == null || placer == null || grabber == null) return false;
+            for (int i = 0; i < Books; i++)
+                if (((peer.WorldState & (1 << i)) != 0) != (stands[i] != null && stands[i].HasBook)) return false;
+            for (int i = 0; i < bones.Length; i++)
+                if (bones[i] == null || bones[i].IsPlaced != WorldAuthority.Contains(peer.Placed, i)) return false;
+            return true;
         }
 
         public override void Update(ref Pose local, Pose peer, Scene scene)
@@ -485,6 +562,9 @@ namespace Tandem.MonoAdapter
             if (connection != peer.ConnectionId)
             {
                 connection = peer.ConnectionId;
+                synchronized = false;
+                confirmations.Clear();
+                showUntil = refreshAt = nextBooks = 0;
                 pending = lastHeld = previousGuestHand = 0;
                 points = null;
                 authority.Reset();
@@ -495,7 +575,25 @@ namespace Tandem.MonoAdapter
                 discoverAt = Time.unscaledTime + 1f;
                 Discover(scene);
             }
-            if (!host && (epoch != peer.WorldEpoch || Time.unscaledTime >= until || peer.ActionId == sequence)) pending = 0;
+            if (!host)
+            {
+                if (epoch != peer.WorldEpoch || peer.ObjectMap != objectMap)
+                {
+                    synchronized = false;
+                    pending = lastHeld = 0;
+                }
+                if (pending != 0 && peer.ActionId == sequence && peer.Outcome != ActionOutcome.Pending)
+                {
+                    confirmations.Add(Mathf.RoundToInt((Time.unscaledTime - requested) * 1000));
+                    Notify(peer.Outcome == ActionOutcome.Applied ? "Ação confirmada" : "Ação recusada pelo anfitrião");
+                    pending = 0;
+                }
+                else if (pending != 0 && Time.unscaledTime >= until)
+                {
+                    Notify("Sem confirmação · confira o objeto");
+                    pending = 0;
+                }
+            }
             other = peer;
             epoch = host ? authority.Epoch : peer.WorldEpoch;
             local.WorldEpoch = epoch;
@@ -519,10 +617,13 @@ namespace Tandem.MonoAdapter
             lastHeld = local.HeldObject;
             if (host)
             {
-                Accept(peer);
-                previousGuestHand = SameObjects && peer.WorldEpoch == epoch && peer.HeldObject > 0
+                bool resolved = authority.Process(peer, Time.unscaledTime, readonlyGuest, Accept);
+                if (resolved || peer.WorldRequest == 0 || peer.ActionId <= authority.Last)
+                    previousGuestHand = SameObjects && peer.WorldEpoch == epoch && peer.HeldObject > 0
                     && Reserved(peer.HeldObject - 1) ? peer.HeldObject : (ushort)0;
                 local.ActionId = authority.Last;
+                local.Outcome = authority.Outcome;
+                if (readonlyGuest) local.WorldState |= 512;
                 for (int i = 0; i < Books; i++)
                     if (stands[i] != null && stands[i].HasBook) local.WorldState |= (ushort)(1 << i);
             }
@@ -539,19 +640,23 @@ namespace Tandem.MonoAdapter
                 {
                     CaptureLoose();
                     Array.Clear(completed, 0, completed.Length);
+                    Array.Clear(sealedBones, 0, sealedBones.Length);
                     for (int i = 0; i < bones.Length; i++)
-                        if (bones[i] != null && bones[i].IsPlaced) completed[i / 8] |= (byte)(1 << (i % 8));
+                    {
+                        if (bones[i] == null) continue;
+                        if (bones[i].IsPlaced) completed[i / 8] |= (byte)(1 << (i % 8));
+                        else if (bones[i].IsSealed) sealedBones[i / 8] |= (byte)(1 << (i % 8));
+                    }
                 }
-                else if (peer.Available && peer.WorldState < 512 && Time.unscaledTime >= nextBooks)
+                else if (SameObjects && peer.WorldState < 1024 && Time.unscaledTime >= nextBooks)
                 {
                     nextBooks = Time.unscaledTime + .3f;
-                    for (int i = 0; i < Books; i++)
-                        if ((peer.WorldState & (1 << i)) != 0 && stands[i] != null && !stands[i].HasBook)
-                            ApplyBook(stands[i]);
+                    SyncBooks(peer.WorldState);
                 }
                 Reconcile(local);
+                if (!host && !synchronized && SameObjects) synchronized = MatchesSnapshot(peer);
             }
-            if (host) local.Placed = completed;
+            if (host) { local.Placed = completed; local.Sealed = sealedBones; }
             if (host || pending > Books + WorldAuthority.Capacity) local.Objects = points;
         }
     }

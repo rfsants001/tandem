@@ -23,7 +23,8 @@ namespace Tandem.MonoAdapter
         public ushort Outfit, HeldObject;
         public uint WorldEpoch, ActionId, ConnectionId;
         public ulong ObjectMap;
-        public byte[] Placed, Inventory;
+        public byte[] Placed, Inventory, Sealed;
+        public ActionOutcome Outcome;
         public ObjectPoint[] Objects;
 
         public bool Ready;
@@ -51,23 +52,58 @@ namespace Tandem.MonoAdapter
         }
     }
 
+    internal enum ActionOutcome : byte { Pending, Applied, Rejected }
+
+    internal sealed class TimingWindow
+    {
+        readonly int[] values = new int[120];
+        int cursor, count;
+        public void Clear() { count = cursor = 0; }
+        public void Add(int ms)
+        {
+            if (ms < 0 || ms > 60000) return;
+            values[cursor] = ms;
+            cursor = (cursor + 1) % values.Length;
+            count = Math.Min(count + 1, values.Length);
+        }
+
+        public string Fields(string name)
+        {
+            if (count == 0) return "";
+            int[] sorted = new int[count];
+            Array.Copy(values, sorted, count);
+            Array.Sort(sorted);
+            return " " + name + "Ms=" + values[(cursor + values.Length - 1) % values.Length]
+                + " " + name + "P95Ms=" + sorted[(count * 95 - 1) / 100];
+        }
+    }
+
     // A request is scoped to a host-issued epoch. Retransmission only repeats its receipt.
     internal sealed class WorldAuthority
     {
         public const int Capacity = 4096, Bytes = Capacity / 8;
         public uint Epoch { get; private set; } = BitConverter.ToUInt32(Guid.NewGuid().ToByteArray(), 0);
         public uint Last { get; private set; }
+        public ActionOutcome Outcome { get; private set; }
+        float next;
         public void Reset()
         {
             if (++Epoch == 0) ++Epoch;
             Last = 0;
+            Outcome = ActionOutcome.Pending;
+            next = 0;
         }
 
-        public bool Consume(Pose request)
+        public bool Process(Pose request, float now, bool readOnly, Func<Pose, bool> apply)
         {
             if (!request.Available || Epoch == 0 || request.WorldEpoch != Epoch
                 || request.WorldRequest == 0 || request.ActionId <= Last) return false;
+            // Keep the request pending during cooldown. Last only advances after a definitive result.
+            if (now < next) return false;
+            bool applied = !readOnly && apply(request);
             Last = request.ActionId;
+            Outcome = applied ? ActionOutcome.Applied : ActionOutcome.Rejected;
+            next = now + .08f;
             return true;
         }
 
@@ -169,6 +205,78 @@ namespace Tandem.MonoAdapter
         readonly int worldProtocol;
         readonly bool signals, emotes, enhanced;
         uint connectionId;
+        int ticket;
+        long expires;
+        string requester;
+        bool closed, approved;
+        int cadence, stalls, failures;
+        long receivedAt;
+        uint echo;
+        readonly TimingWindow rtt = new TimingWindow(), jitter = new TimingWindow();
+
+        public string Metrics()
+        {
+            lock (gate) return !connected ? "" : " | net: stalls=" + stalls + " sendFail=" + failures
+                + rtt.Fields("rtt") + jitter.Fields("jitter");
+        }
+
+        public string Pending(out int id)
+        {
+            lock (gate) { id = ticket; return requester; }
+        }
+        public bool Closed { get { lock (gate) return closed; } }
+
+        public bool Approve(int id)
+        {
+            lock (gate)
+            {
+                if (requester == null || ticket != id || closed || stopped || clock.ElapsedMilliseconds >= expires) return false;
+                approved = true;
+                Monitor.PulseAll(gate);
+                return true;
+            }
+        }
+
+        public void Revoke()
+        {
+            lock (gate)
+            {
+                if (!host) return;
+                closed = true;
+                approved = connected = false;
+                requester = null;
+                if (connection != null) connection.Close();
+                Monitor.PulseAll(gate);
+            }
+        }
+
+        public void Reopen() { lock (gate) { if (host) closed = false; } }
+
+        bool Authorize(TcpClient peer, BinaryReader input, BinaryWriter output)
+        {
+            if (!host)
+            {
+                peer.ReceiveTimeout = 33000;
+                bool accepted = input.ReadByte() == 1;
+                peer.ReceiveTimeout = 2000;
+                return accepted;
+            }
+            lock (gate)
+            {
+                if (closed || stopped) return false;
+                ++ticket;
+                approved = false;
+                requester = ((IPEndPoint)peer.Client.RemoteEndPoint).Address.ToString();
+                expires = clock.ElapsedMilliseconds + 30000;
+                while (!approved && !closed && !stopped && clock.ElapsedMilliseconds < expires)
+                    Monitor.Wait(gate, 100);
+                requester = null;
+                if (!approved || closed || stopped || clock.ElapsedMilliseconds >= expires) return false;
+            }
+            output.Write((byte)1);
+            output.Flush();
+            return true;
+        }
         static readonly byte[] emptyState = new byte[WorldAuthority.Bytes];
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly PoseBuffer poses;
@@ -203,6 +311,7 @@ namespace Tandem.MonoAdapter
             {
                 // The game thread reuses its bitsets. The sender never reads a mutable Unity buffer.
                 value.Placed = Snapshot(value.Placed, local.Placed);
+                value.Sealed = Snapshot(value.Sealed, local.Sealed);
                 value.Inventory = Snapshot(value.Inventory, local.Inventory);
                 local = value;
             }
@@ -288,7 +397,7 @@ namespace Tandem.MonoAdapter
                     {
                         using (var client = host ? listener.AcceptTcpClient() : new TcpClient(AddressFamily.InterNetwork))
                         {
-                            lock (gate) { if (stopped) return; connection = client; }
+                            lock (gate) { if (stopped) return; if (closed) continue; connection = client; }
                             if (host)
                             {
                                 var peer = client.Client.RemoteEndPoint as IPEndPoint;
@@ -311,7 +420,7 @@ namespace Tandem.MonoAdapter
                     catch (ObjectDisposedException) { }
                     finally
                     {
-                        lock (gate) { connected = false; remote = default(Pose); poses.Clear(); connection = null; }
+                        lock (gate) { approved = connected = false; requester = null; remote = default(Pose); poses.Clear(); connection = null; }
                     }
                     if (!stopped) Thread.Sleep(400);
                 }
@@ -328,7 +437,7 @@ namespace Tandem.MonoAdapter
             var stream = peer.GetStream();
             var input = new BinaryReader(stream);
             var handshake = new BinaryWriter(stream);
-            int protocol = Protocol + worldProtocol + (signals ? 16 : 0) + (emotes ? 32 : 0) + (enhanced ? 64 : 0);
+            int protocol = Protocol + worldProtocol + (signals ? 16 : 0) + (emotes ? 32 : 0) + (enhanced ? 128 : 0);
             handshake.Write(protocol);
             handshake.Write(build);
             if (enhanced) handshake.Write((byte)interval);
@@ -337,12 +446,16 @@ namespace Tandem.MonoAdapter
             var identity = input.ReadBytes(build.Length);
             if (identity.Length != build.Length) return;
             for (var i = 0; i < build.Length; i++) if (identity[i] != build[i]) return;
-            int cadence = enhanced ? input.ReadByte() : interval;
+            cadence = enhanced ? input.ReadByte() : interval;
             if (cadence < 16 || cadence > 100) return;
+            if (enhanced && !Authorize(peer, input, handshake)) return;
             lock (gate)
             {
                 if (++connectionId == 0) ++connectionId;
+                if (closed || stopped) return;
                 poses.Configure(cadence);
+                rtt.Clear(); jitter.Clear();
+                echo = 0; receivedAt = 0; stalls = failures = 0;
                 connected = true;
                 observedMovement = false;
             }
@@ -358,9 +471,9 @@ namespace Tandem.MonoAdapter
 
         void SendPoses(TcpClient peer, NetworkStream stream)
         {
-            int worldBytes = worldProtocol == 0 ? 0 : !enhanced ? 3 : 22 + WorldAuthority.Bytes
-                + (host ? WorldAuthority.Bytes : 0) + ObjectPoint.Bytes * (host ? ObjectPoint.Batch : 1);
-            var packet = new byte[27 + worldBytes + (signals ? 18 : 0) + (emotes ? 5 : 0) + (enhanced ? 2 : 0)];
+            int worldBytes = worldProtocol == 0 ? 0 : !enhanced ? 3 : 23 + WorldAuthority.Bytes
+                + (host ? 2 * WorldAuthority.Bytes : 0) + ObjectPoint.Bytes * (host ? ObjectPoint.Batch : 1);
+            var packet = new byte[27 + worldBytes + (signals ? 18 : 0) + (emotes ? 5 : 0) + (enhanced ? 14 : 0)];
             using (var frame = new MemoryStream(packet))
             using (var output = new BinaryWriter(frame))
             {
@@ -380,7 +493,17 @@ namespace Tandem.MonoAdapter
                         output.Write(sample.Scene);
                         output.Write((byte)(archaeology ? AvatarKind.Scout : sample.Avatar));
                         output.Write(sample.UsesGameModel);
-                        if (enhanced) output.Write(sample.Outfit);
+                        if (enhanced)
+                        {
+                            output.Write(sample.Outfit);
+                            lock (gate)
+                            {
+                                long now = clock.ElapsedMilliseconds;
+                                output.Write((uint)now);
+                                output.Write(echo);
+                                output.Write((uint)(now - receivedAt));
+                            }
+                        }
                         if (worldProtocol != 0)
                         {
                             output.Write(host ? sample.WorldState : (ushort)0);
@@ -390,6 +513,7 @@ namespace Tandem.MonoAdapter
                                 output.Write(host ? (ushort)0 : sample.WorldRequest);
                                 output.Write(sample.WorldEpoch);
                                 output.Write(sample.ActionId);
+                                output.Write((byte)sample.Outcome);
                                 output.Write(sample.ObjectMap);
                                 output.Write(sample.HeldObject);
                                 for (int i = 0; i < (host ? ObjectPoint.Batch : 1); i++)
@@ -399,6 +523,7 @@ namespace Tandem.MonoAdapter
                                     output.Write(point.X); output.Write(point.Y); output.Write(point.Z);
                                 }
                                 output.Write(sample.Inventory ?? emptyState, 0, WorldAuthority.Bytes);
+                                if (host) output.Write(sample.Sealed ?? emptyState, 0, WorldAuthority.Bytes);
                                 if (host) output.Write(sample.Placed ?? emptyState, 0, WorldAuthority.Bytes);
                             }
                         }
@@ -421,7 +546,7 @@ namespace Tandem.MonoAdapter
                     }
                 }
                 catch (SocketException) { }
-                catch (IOException) { }
+                catch (IOException) { lock (gate) failures++; }
                 catch (ObjectDisposedException) { }
                 finally { peer.Close(); }
             }
@@ -433,6 +558,8 @@ namespace Tandem.MonoAdapter
             while (!stopped)
             {
                 var status = input.ReadByte();
+                long arrival = clock.ElapsedMilliseconds;
+                uint sentAt = 0, reflected = 0, turnaround = 0;
                 var value = new Pose {
                     Available = (status & 1) != 0, X = input.ReadSingle(), Y = input.ReadSingle(), Z = input.ReadSingle(),
                     Yaw = input.ReadSingle(), Scene = input.ReadUInt64(), Avatar = (AvatarKind)input.ReadByte(),
@@ -442,6 +569,9 @@ namespace Tandem.MonoAdapter
                 if (enhanced)
                 {
                     value.Outfit = input.ReadUInt16();
+                    sentAt = input.ReadUInt32();
+                    reflected = input.ReadUInt32();
+                    turnaround = input.ReadUInt32();
                     if (value.Outfit > 1536 || (value.Outfit != 0 && value.UsesGameModel)) return;
                 }
                 if (worldProtocol != 0)
@@ -452,6 +582,8 @@ namespace Tandem.MonoAdapter
                     {
                         value.WorldEpoch = input.ReadUInt32();
                         value.ActionId = input.ReadUInt32();
+                        value.Outcome = (ActionOutcome)input.ReadByte();
+                        if (value.Outcome > ActionOutcome.Rejected || (host && value.Outcome != ActionOutcome.Pending)) return;
                         value.ObjectMap = input.ReadUInt64();
                         value.HeldObject = input.ReadUInt16();
                         if (value.HeldObject > WorldAuthority.Capacity) return;
@@ -470,6 +602,8 @@ namespace Tandem.MonoAdapter
                                 if (++items > 64) return;
                         if (!host)
                         {
+                            value.Sealed = input.ReadBytes(WorldAuthority.Bytes);
+                            if (value.Sealed.Length != WorldAuthority.Bytes) return;
                             value.Placed = input.ReadBytes(WorldAuthority.Bytes);
                             if (value.Placed.Length != WorldAuthority.Bytes) return;
                         }
@@ -496,6 +630,19 @@ namespace Tandem.MonoAdapter
                 if (status == 3) value.Avatar = AvatarKind.Archaeologist;
                 lock (gate)
                 {
+                    if (enhanced)
+                    {
+                        uint delta = unchecked((uint)arrival - reflected);
+                        if (reflected != 0 && delta >= turnaround && delta <= 5000) rtt.Add((int)(delta - turnaround));
+                        if (receivedAt != 0)
+                        {
+                            int elapsed = (int)(arrival - receivedAt);
+                            jitter.Add(Math.Abs(elapsed - cadence));
+                            if (elapsed > cadence * 3) stalls++;
+                        }
+                        receivedAt = arrival;
+                        echo = sentAt;
+                    }
                     remote = value;
                     poses.Add(value, clock.Elapsed.TotalMilliseconds);
                     if (received < int.MaxValue) received++;
@@ -523,6 +670,7 @@ namespace Tandem.MonoAdapter
             lock (gate)
             {
                 stopped = true;
+                Monitor.PulseAll(gate);
                 if (connection != null) connection.Close();
                 if (listener != null) listener.Stop();
             }

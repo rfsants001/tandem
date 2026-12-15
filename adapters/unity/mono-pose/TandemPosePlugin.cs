@@ -12,15 +12,18 @@ namespace Tandem.MonoAdapter
     {
         public abstract int ProtocolOffset { get; }
         public abstract void Reset();
+        public virtual string Notice { get { return null; } }
+        public virtual string Metrics { get { return ""; } }
         public abstract void Update(ref Pose local, Pose peer, Scene scene);
         public abstract void Stop();
         public abstract void Dispose();
     }
 
-    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.7.0")]
+    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.8.0")]
     public sealed class TandemPose : BaseUnityPlugin
     {
         PoseLink link;
+        int displayedTicket;
         readonly PoseAvatar avatar = new PoseAvatar();
         Transform player;
         bool reusable;
@@ -201,7 +204,8 @@ namespace Tandem.MonoAdapter
             nextLog = Time.realtimeSinceStartup + 2f;
             Logger.LogInfo("[STATE] role=" + (host ? "Host" : "Client") + " transport=Direct players=" + (online ? "2" : "1")
                 + " peers=" + (online ? "Anfitriao#0,Convidado#1" : host ? "Anfitriao#0" : "")
-                + " sent=" + sent + " recv=" + received + " | proof: movementRx=" + (movement ? "1" : "0")
+                + " sent=" + sent + " recv=" + received + link.Metrics()
+                + (online && world != null ? world.Metrics : "") + " | proof: movementRx=" + (movement ? "1" : "0")
                 + " scene=" + (sceneMatch == SceneState.Same ? "same" : sceneMatch == SceneState.Different ? "different" : "unknown"));
         }
 
@@ -239,7 +243,23 @@ namespace Tandem.MonoAdapter
             if (Event.current.type == EventType.KeyDown)
             {
                 var key = Event.current.keyCode;
-                if (key == KeyCode.F5 || key == KeyCode.F6)
+                if (host && Event.current.shift && key == KeyCode.F2 && displayedTicket != 0)
+                {
+                    link.Approve(displayedTicket);
+                    displayedTicket = 0;
+                    Event.current.Use();
+                }
+                else if (host && Event.current.shift && key == KeyCode.F3 && !link.Closed)
+                {
+                    link.Revoke();
+                    Event.current.Use();
+                }
+                else if (host && Event.current.shift && key == KeyCode.F4 && link.Closed)
+                {
+                    link.Reopen();
+                    Event.current.Use();
+                }
+                else if (key == KeyCode.F5 || key == KeyCode.F6)
                 {
                     if (!Event.current.shift || !online || sceneId == 0 || Time.unscaledTime < emoteUntil) return;
                     emote = key == KeyCode.F5 ? (byte)1 : (byte)2;
@@ -268,6 +288,14 @@ namespace Tandem.MonoAdapter
             }
             if (Event.current.type != EventType.Repaint) return;
             DrawStatus();
+            int id;
+            string address = link.Pending(out id);
+            displayedTicket = address == null ? 0 : id;
+            bool english = language.Value == HudLanguage.English;
+            string notice = address != null ? address + (english ? "   Shift+F2 Allow   Shift+F3 Deny" : "   Shift+F2 Aceitar   Shift+F3 Recusar")
+                : link.Closed ? (english ? "Access closed · Shift+F4 to reopen" : "Acesso fechado · Shift+F4 para reabrir")
+                : world == null || !online || corner.Value == HudCorner.Off ? null : world.Notice;
+            if (notice != null) GUI.Box(new Rect((Screen.width - 400) / 2, 12, 400, 28), notice);
             if (corner.Value == HudCorner.Off || peerPing == 0 || Time.unscaledTime >= peerPingUntil) return;
             var view = Camera.main;
             if (view == null) return;
