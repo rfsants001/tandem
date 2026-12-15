@@ -1,108 +1,90 @@
 <p align="center">
-  <img src="assets/brand/tandem-banner.svg" width="1440" alt="Tandem. Online co-op for single-player games." />
+  <img src="assets/brand/tandem-arcade.png" width="100%" alt="Tandem. Co-op mods for Windows games, with the Library open on a sample DinoBones session." />
 </p>
 
 # Tandem
 
-Tandem is an open-source Windows app for bringing online co-op to games that were originally single-player. The goal is to make as many games as possible playable by two or more people, even across different engines. Tandem identifies the installed build, matches it to a compatible multiplayer mod, and helps players review, install, launch, and troubleshoot it. Each game needs a mod that understands its gameplay and knows which state to synchronize.
+Tandem helps two players find a co-op mod for their Windows game, check the installed build and prepare a session on a LAN or private VPN. The desktop app is in Brazilian Portuguese. This guide uses the same labels you’ll see on screen.
 
-[Install](#install-on-windows) · [Compatibility catalog](#compatibility-catalog) · [Test DinoBones](#test-dinobones-on-two-pcs) · [Can ’Em All pilot](#play-the-can-em-all-pilot) · [Build from source](#build-from-source)
+[Install on Windows](#install-on-windows) · [Compatibility](#compatibility-catalog) · [Screenshots](#screenshots) · [DinoBones](#test-dinobones-on-two-pcs) · [Can ’Em All](#can-em-all-pilot) · [Build from source](#build-from-source)
 
-**Project status.** Tandem 0.0.6 includes the experimental [Can ’Em All pilot with CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3) and a reusable authoring flow for Windows x64 Unity Mono builds. Tandem Pose shares player position, facing direction, scene and avatar choice. A DinoBones adapter adds book placement and isolates the guest's save for the matched build. The first live visual check of the current animation revision and persistence of book placement on two PCs is pending.
-
-## What you can do
-
-- **Browse installed games.** Discover games from your local Steam library or add a folder manually. Inspect detected engines, game builds, and compatibility. Use cached Steam artwork or choose your own cover and banner.
-- **Compare game compatibility.** Open **Compatibility** in the Library to compare movement, avatars, world interactions, progress and host saves. Look up games that aren't installed, inspect the evidence, and optionally ask your configured AI provider for the next verification step.
-- **Review a multiplayer mod.** See the files the package will change, validate the game build and the package hashes, and restore files managed by Tandem. The restore process preserves files that changed after installation and reports them for review.
-- **Host or join by IP.** Open **Play together** from the selected game in the Library. Use your LAN on the same network or use Tailscale or ZeroTier across networks. Tandem checks the route and reports participants once the mod confirms the session.
-- **Configure the app.** Choose a theme, VPN, and AI provider. Tandem detects Ollama when it finds a local model and selects a VPN on first run when exactly one supported provider is available.
-- **Create an experimental multiplayer mod.** Analyze the installed Unity Mono x64 build, start from the default recipe or ask a local Ollama model to suggest supported options, then compile and review the resulting package. Games with detected anti-cheat are blocked in this flow.
-- **Customize avatars and HUD.** Choose the Astronaut (*Explorador*), Robot, Orb or Archaeologist. Built-in models animate idle, walking, running, jumping, falling and landing according to their design. Hover or focus a card for a motion preview. Each PC chooses its avatar, display mode and HUD settings.
-- **Build a mod variant.** With Ollama configured, describe a supported rule change and review the generated configuration before applying it. The pilot can change options such as the respawn delay and ready policy. The Codex and Claude settings verify API credentials or subscription logins through their official CLIs. Variant generation currently uses Ollama.
-- **Troubleshoot a session.** Inspect runtime startup and recent Tandem events. The export summarizes diagnostics and removes sensitive values.
-
-## Compatibility catalog
-
-Open **Biblioteca → Compatibilidade** to compare the supported mechanics in DinoBones and Can ’Em All, even when they aren't installed. Use **Dá para adaptar este jogo?** to search Steam by name. Tandem checks its own records and public engine references from Wikidata. **Analisar com IA** uses the configured provider to suggest the next verification step. A public listing or AI suggestion cannot establish compatibility for an untested build.
-
-| Engine | What Tandem supports |
-| --- | --- |
-| Unity Mono x64 | Build analysis and generation of position, scene and avatar synchronization. The analyzer accepts both modular and monolithic assembly layouts. Individual legacy builds still need a live compatibility test. |
-| Unity IL2CPP | Cataloged packages such as CanEmAll-Coop. Generic authoring needs a separate interop runtime. |
-| Unreal, Godot and other engines | Engine detection in the Library. Authoring and gameplay support depend on a dedicated adapter. |
-
-World interaction and persistence belong to game adapters. The DinoBones book integration is compiled only for the matching build. Other Unity Mono builds receive the shared networking, avatar and HUD code.
-
-## Screenshots
-
-These screenshots show an earlier Tandem 0.0.4 build in Electron with fictional games, synthetic artwork, and a simulated Tailscale interface. The interface shown is in Brazilian Portuguese.
-
-### Library
-
-The library shows which builds match a mod profile and which still need an adaptation. Select a game to see its engine, build, and available runtime.
-
-[![Tandem Library showing three fictional games and the experimental multiplayer profile for Fábrica Aurora](assets/screenshots/library.webp)](assets/screenshots/library.webp)
-
-### Play together
-
-Choose a role and select the LAN, ZeroTier, or Tailscale interface in the list. Tandem prepares the host address and checks for the registered Windows test profile before opening the game.
-
-[![Tandem Play together screen with a prepared host connection on the simulated Tailscale interface](assets/screenshots/play-together.webp)](assets/screenshots/play-together.webp)
-
-### Diagnostics and settings
-
-<table>
-  <thead>
-    <tr><th scope="col">Diagnostics</th><th scope="col">Network and VPN settings</th></tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><a href="assets/screenshots/diagnostics.webp"><img src="assets/screenshots/diagnostics.webp" width="550" alt="Tandem Diagnostics showing a successful runtime startup in a fixture game and zero errors in the recent log segment" /></a></td>
-      <td><a href="assets/screenshots/settings.webp"><img src="assets/screenshots/settings.webp" width="550" alt="Tandem Settings with Tailscale selected and verified, alongside setup, appearance, AI, and app information categories" /></a></td>
-    </tr>
-  </tbody>
-</table>
+**0.0.8 · Experimental.** The current build has passed automated tests and a local movement exchange. World synchronization, reconnects and host progress still need end-to-end validation on two physical PCs. Use a separate test save and keep an independent backup.
 
 ## Install on Windows
 
-Tandem targets Windows x64. Use the same current installer on both PCs, then open **Tandem** from the Start menu. Check [GitHub Releases](https://github.com/rfsants001/tandem/releases) for published installers.
+1. Use the same Windows x64 build of Tandem on both PCs. Check [Releases](https://github.com/rfsants001/tandem/releases) for published installers or [build locally](#build-from-source). A source version can be newer than the latest published installer. Test installers may be unsigned.
+2. Open **Biblioteca**. Select a Steam game or use **Adicionar pasta**. Compare the game build, engine, mod version and prerequisites on both PCs before installing. Each player needs a legitimate copy of the game.
+3. Close the game. Review the package source and file changes. Apply only the plan you just reviewed. For a managed installation, use **Restaurar arquivos** after closing the game to remove the mod. Save backups are managed separately.
+4. Under **Jogar junto**, choose **Hospedar** on the host. Select the private network, review the session and copy the invite. On the second PC, use **Recebi um convite** or **Entrar**. A matching invite checks the build, mod revision and supported shared rules. A manual IP carries less information.
+5. Launch through Tandem and wait for the game adapter to confirm the connection. Check movement, shared objects and persistence separately. If something fails, start in **Diagnóstico** and review the summary before sharing it.
 
-For the Can ’Em All pilot, each player needs a legitimate copy of the game, a build that matches the pinned fingerprints, and the same Tandem and mod versions. If the PCs are on different networks, set up Tailscale or ZeroTier on both. Ollama and cloud AI accounts are optional for installation and play.
+Use LAN on the same network. For remote play, join both computers to the same private [Tailscale](https://tailscale.com/download) or [ZeroTier](https://www.zerotier.com/download/) network and select its interface in **Configurações**. Keep session ports off the public internet.
+
+## Compatibility catalog
+
+Open **Biblioteca → Compatibilidade** to search Steam without installing a game and compare evidence by mechanic. The catalog distinguishes observed behavior, experiments, missing support and unknowns. A game can support remote characters while keeping inventory, quests and progression local.
+
+| Game or integration | Available today | What to check |
+| --- | --- | --- |
+| DinoBones · Unity Mono | Tandem Pose, animated avatars, emotes and experimental museum interactions | Match the build and adapter. Verify shared bones, books and host progress after reconnecting. |
+| Can ’Em All · Unity IL2CPP | Pinned [CanEmAll-Coop 0.1.3](https://github.com/erencivril/CanEmAll-Coop/releases/tag/v0.1.3) pilot | Requires a supported fingerprint and isolated test profile. Check game rules and population scaling on both PCs. |
+| Skyrim Special Edition | Guided checks, review of a pinned [Skyrim Together Reborn](https://github.com/tiltedphoques/TiltedEvolution/releases/tag/v1.8.4) archive, server and invite tools | Check the edition, executable, [SKSE](https://skse.org/), Address Library and selected archive. Finish the connection in the mod. Full gameplay validation is pending. |
+| Other Windows x64 Unity Mono builds | Analyze a build and compile a supported presence recipe | Each world mechanic and save format needs a game-specific adapter. Anti-cheat detection can block authoring. |
+| RPG Maker MV/MZ, Godot 4, Unity IL2CPP, Unreal Engine and GameMaker | Experimental [integration kits](adapters/) | These are starting points for developers. They require integration and in-game testing for each title. |
+
+### Mod recommendations and local authoring
+
+When a candidate is available, inspect the mod name, release, source, dependencies and build evidence. Recommendations can help narrow a search. Installation still depends on local checks. File hashes identify expected contents and cannot establish that an arbitrary mod is safe.
+
+For eligible Mono games, open **Criar mod multiplayer** and analyze the build. Start with the built-in recipe or use **Gerar receita com IA** with Ollama, a supported ChatGPT account through Codex, or the Claude API. The recipe selects supported options for the local compiler. AI is optional for the starter flow and for importing a compatible recipe.
+
+**Consumo de IA neste PC** shows input, output, incomplete counts and local reuse. Repeated requests with matching evidence can use a short-lived memory cache. A daily limit pauses further uncached generations when the total is reached or usage is incomplete. The last request can exceed the limit. The provider’s billing record remains authoritative.
+
+### Characters and HUD
+
+Open **Provador 3D** to preview 76 original clips for each of four KayKit characters — **Cavaleiro**, **Bárbaro**, **Ladino** and **Mago**. Mix head, torso, arms, legs and tint for 1,536 combinations. **Trocar personagem** updates a configured game. Each PC chooses its own HUD position, size and palette where supported.
+
+The studio previews the entire clip library. In-game actions use the subset mapped by the adapter. In automatic mode, Tandem tries to reuse the game’s visual model. Choose **Forçar o avatar escolhido** to always use the selected avatar.
+
+## Screenshots
+
+Captured from Tandem 0.0.8 on Windows using a temporary profile, sample library, illustrative artwork, example network and demonstration events. These images show the interface. The [compatibility catalog](#compatibility-catalog) describes the scope of each integration.
+
+[![Library with selected game, local multiplayer actions and sample pixel artwork](assets/screenshots/arcade-library.png)](assets/screenshots/arcade-library.png)
+
+| Host controls and invite | Character studio |
+| --- | --- |
+| [![LAN setup with disposable-save and guest interaction controls](assets/screenshots/lan-lobby.png)](assets/screenshots/lan-lobby.png) | [![An animated knight in the modular character editor](assets/screenshots/outfit-studio.png)](assets/screenshots/outfit-studio.png) |
+| **Compatibility by mechanic** | **Network and AI preferences** |
+| [![Steam lookup and compatibility evidence](assets/screenshots/compatibility-grid.png)](assets/screenshots/compatibility-grid.png) | [![Network, provider and local token settings](assets/screenshots/preferences-desk.png)](assets/screenshots/preferences-desk.png) |
+
+<details>
+  <summary>See the diagnostic screen</summary>
+  <br />
+  <img src="assets/screenshots/connection-log.png" width="100%" alt="A sample local session event log in Diagnostics" />
+</details>
 
 ## Test DinoBones on two PCs
 
-### Compile and install the same recipe
+1. Close the game and match the build on both PCs. On PC 1, open **Criar mod multiplayer → Analisar build → Usar receita inicial**. Select **Compilar e revisar pacote**, review **HUD neste PC** and apply the package.
+2. Use **Exportar mod para outro PC** to share a `.tandemmod` file privately. On PC 2, use **Importar mod de outro PC** or **Atualizar com receita de outro PC**. Tandem checks the recipe against the local build and adapter revision, then compiles it locally.
+3. Prepare a host session and share the invite. Tandem Pose uses TCP port `27887`. Start with a disposable copy and inspect the guest permissions. Choose different characters and enter the same scene. The host approves the pending player in the game.
+4. Test forced and automatic visuals. Walk, run, wave and celebrate. Change scenes on one PC and confirm that the remote character disappears until both players share a scene.
+5. Have both players try to pick up one bone. Drop it, fit it and place a book. Reconnect and check ownership and object counts. Repeat with a backed-up test save in persistent host mode. Reopen the host’s save in solo play and confirm progress. Check that the guest’s original save stayed intact.
 
-1. Update Tandem on both PCs and make sure the installed DinoBones builds match. Close the game. If an older package is installed, select **Restore files** (`Restaurar arquivos`) from the game in the Library.
-2. On PC 1, select DinoBones in **Library** (`Biblioteca`) and open **Create multiplayer mod** (`Criar mod multiplayer`). Select **Analyze build** (`Analisar build`) and **Use starter recipe** (`Usar receita inicial`).
-3. Select **Compile and review package** (`Compilar e revisar pacote`). Review the files and **HUD on this PC** (`HUD neste PC`) settings, then select **Apply package** (`Aplicar pacote`). Use **Copy recipe** (`Copiar receita`) to share the recipe with PC 2.
-4. Use **Exportar mod para outro PC** to save a `.tandemmod` file. On PC 2, choose **Importar mod de outro PC** for DinoBones. Tandem checks the build and adapter revision, then recompiles the same recipe locally. Each PC can use its own HUD settings. Importing and using the starter recipe work without an AI account.
+| Tandem Pose shortcut | Action on supported versions |
+| --- | --- |
+| Shift + F2 | Host accepts a pending player |
+| Shift + F3 / Shift + F4 | Host denies or revokes access / reopens access |
+| Shift + F5 / Shift + F6 | Wave / celebrate |
+| F7 | Toggle ready |
+| F8 / F9 / F10 | Come here / look here / help |
 
-### Connect and check both avatar modes
+## Can Em All pilot
 
-1. In **Play together** (`Jogar junto`) under DinoBones in the Library, the host prepares a connection and shares the address. The guest enters that address and prepares the connection. Use LAN on a shared network or a supported VPN across networks. Tandem Pose uses TCP port `27887` on the selected private network.
-2. Select **Open game** (`Abrir jogo`). In the avatar dialog, select **Force selected avatar** (`Forçar o avatar escolhido`) and choose **Arqueólogo** on one PC and **Explorador** on the other. Open the game on both PCs, enter the same scene and check that each player sees the other PC's selection.
-3. To test **Automatic** (`Automático`), reopen the session with that mode selected. The adapter tries to reuse the game's player visual and uses the selected avatar when a reusable model is unavailable. The remote avatar should disappear when the players enter different scenes and return when they share a scene again.
+Use a separate Windows test profile with an empty game save directory. Disable Steam Cloud for this test profile before starting. Register the profile in Tandem on both PCs. Review and apply the catalog package for the matched build. Choose the same private network and shared rules, then prepare the host and join using **Jogar junto**. This pilot uses TCP port `27555`.
 
-Verify book placement with both players in the same scene and an empty matching stand and book available on both PCs. The host applies the placement and saves through DinoBones. Reopen the host's save in single-player to verify the result. The guest uses an isolated session copy. Other progression, inventory and world interactions still need dedicated synchronization. Use **View game diagnostics** (`Ver diagnóstico do jogo`) in the Library when reporting an issue.
-
-## Play the Can ’Em All pilot
-
-### Prepare a test save and mod on both PCs
-
-1. Use a separate Windows user profile for the test and disable Steam Cloud for the game in that profile before launching it. Start with an empty game save directory. Tandem checks this when you register the profile. The host's test progress is stored in that Windows profile.
-2. Open Tandem under the test profile. In **Library** (`Biblioteca`), select Can ’Em All from Steam or use **Add folder** (`Adicionar pasta`).
-3. Close the game. Open **Multiplayer mod** (`Mod multiplayer`), select **Review package** (`Revisar pacote`), then **Apply package** (`Aplicar pacote`) after reviewing the file list. If your game build has a different fingerprint, wait for a compatible profile before applying the package.
-
-### Connect the players
-
-1. Connect the PCs to the same virtual network with [Tailscale](https://tailscale.com/download) or [ZeroTier](https://www.zerotier.com/download/). Give the two devices permission to reach each other. Follow the [Tailscale quickstart](https://tailscale.com/docs/how-to/quickstart) or the [ZeroTier network setup guide](https://docs.zerotier.com/start/).
-2. In **Settings → Network and VPN** (`Configurações → Rede e VPN`), select that provider and verify the connection. A running ZeroTier service needs a joined network and an active Windows IPv4 before its interface appears. On a shared local network, choose **LAN** (`Rede local`).
-3. In **Play together** (`Jogar junto`), the host selects **Host** (`Hospedar`), chooses the network interface, and prepares the connection. The guest selects **Join** (`Entrar`), enters the host's IPv4 address from that network, and prepares the connection. The pilot uses TCP port `27555`. Share the address inside the trusted network and keep the port closed to the public internet.
-4. On both PCs, register the disposable Windows profile and open the game from Tandem. Start a test run as the host. Check the participant count in Tandem or the mod's `F7` panel, then sell one can and compare the wallet on both screens.
-
-To remove the mod, close the game and choose **Restore files** (`Restaurar arquivos`) in the Library. Use **Diagnostics** (`Diagnóstico`) to check runtime startup and copy a summary for a bug report. Include the game build, Tandem and mod versions, and VPN provider.
+Check the player count in the mod’s F7 panel. Compare the initial population with one and two players, sell one can and compare both wallets after reconnecting. The patched pilot defaults to keeping population scaling off. Use the same patch revision on both computers.
 
 ## Build from source
 
@@ -138,7 +120,9 @@ python3 tools/prepare_external_package.py \
 pnpm pack:win
 ```
 
-Open `apps/desktop/release/Tandem Setup 0.0.6.exe` on Windows. The build also creates an unpacked app in `apps/desktop/release/win-unpacked/`. The commands above stage the Can ’Em All catalog package. An installer that can compile Unity Mono mods also needs the Tandem adapter sources, pinned BepInEx runtime and its integrity manifest staged in `local/mono-authoring/`, plus the bundled compiler or an installed .NET 8 x64 SDK on the test PC.
+Open `apps/desktop/release/Tandem Setup 0.0.8.exe` on Windows. The build also creates an unpacked app in `apps/desktop/release/win-unpacked/`. The commands above stage the Can ’Em All catalog package. An installer that can compile Unity Mono mods also needs the shared HUD source, pinned BepInEx runtime and its integrity manifest staged in `local/mono-authoring/`, plus the bundled compiler or an installed .NET 8 x64 SDK on the test PC.
+
+The upstream archive alone does not include the Tandem gameplay patch. For a patched test package, review [the adapter builder](tools/build_canemall_adapter.py) and supply the matching local game files and .NET SDK. Keep those inputs outside version control. The optional [Windows signing script](apps/desktop/scripts/sign-windows.ps1) requires a valid code-signing certificate and timestamp service.
 
 ## Compatibility and contributions
 
@@ -152,4 +136,4 @@ When filing an issue, include the steps to reproduce, expected behavior, build i
 
 Tandem is licensed under the [MIT License](LICENSE). The pilot uses [CanEmAll-Coop](https://github.com/erencivril/CanEmAll-Coop) and its pinned BepInEx distribution. Third-party packages retain their respective licenses and notices. Engine detection draws on [Co-op Anything](https://github.com/cranebeaker/coop-anything). See [Third-party notices](THIRD_PARTY_NOTICES.md).
 
-Tandem Pose bundles two Mint models under CC0 1.0. Both are stored locally for offline use. [Orange Spacesuit Astronaut](https://mint.gg/free-3d-models/orange-spacesuit-astronaut) · [Archaeologist Character](https://mint.gg/free-3d-models/archaeologist-character)
+The current character studio uses four [KayKit Adventurers](https://kaylousberg.itch.io/kaykit-adventurers) by Kay Lousberg, distributed under CC0. The [conversion script](adapters/unity/mono-pose/kaykit/convert.py) records the source revision and the animation subset used by the in-game Mono adapter.
