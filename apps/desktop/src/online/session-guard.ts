@@ -21,7 +21,7 @@ export class GameMarker {
   constructor(userData: string) { this.path = join(userData, 'game-session.json'); }
 
   start(game: TrackedGame) {
-    writeFileSync(this.path + '.tmp', JSON.stringify(session.parse(game)), { mode: 0o600 });
+    writeFileSync(this.path + '.tmp', JSON.stringify(session.parse(game)), { mode: 0o600, flush: true });
     renameSync(this.path + '.tmp', this.path);
   }
 

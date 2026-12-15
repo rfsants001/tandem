@@ -280,6 +280,11 @@
     setRecipe(recipe);
     at('authoring-status').textContent = 'Receita da IA pronta. Confira os parâmetros antes de compilar.';
   }, 'authoring-status');
+  on('import-installed-recipe', async () => {
+    const revision = gameRevision;
+    const plan = await api.importMod(packageTarget());
+    if (plan && revision === gameRevision) showInstallPlan(plan);
+  }, 'package-state');
   on('import-shared-mod', async () => {
     const revision = gameRevision;
     const plan = await api.importMod(packageTarget());
@@ -290,7 +295,7 @@
   for (const [id, status] of [['export-installed-mod', 'package-state'], ['export-reviewed-mod', 'install-status']]) {
     on(id, async () => {
       const revision = gameRevision;
-      if (await api.exportMod(packageTarget()) && revision === gameRevision) {
+      if (await api.exportMod(packageTarget(), id === 'export-reviewed-mod') && revision === gameRevision) {
         at(status).textContent = 'Arquivo exportado. No outro PC, use Importar mod de outro PC.';
       }
     }, status);
@@ -385,7 +390,7 @@
     const supported = Boolean(entry?.profile);
     packagePhase = undefined;
     at('plan-package').hidden = true;
-    at('export-installed-mod').hidden = true;
+    at('import-installed-recipe').hidden = at('export-installed-mod').hidden = true;
     at('change-game-avatar').hidden = at('upgrade-avatar-mod').hidden = at('save-marker-panel').hidden = true;
     at('save-marker-list').replaceChildren();
     at('import-package').hidden = true;
@@ -419,6 +424,7 @@
         const [shareable, avatar] = await Promise.all([api.canExportMod?.(entry.id), api.gameAvatar?.(entry.id)]);
         if (request === packageRequest) {
           at('export-installed-mod').hidden = at('launch-solo').hidden = !shareable;
+          at('import-installed-recipe').hidden = !shareable;
           at('change-game-avatar').hidden = !avatar?.kaykitAvatars;
           at('upgrade-avatar-mod').hidden = !avatar?.canUpgrade;
           at('save-marker-panel').hidden = !avatar?.saveMarkers;
@@ -447,13 +453,14 @@
   }
   function showInstallPlan(plan, focus = true) {
     reviewRevision = gameRevision;
-    at('review-title').textContent = 'Revisar pacote · ' + plan.version;
+    at('review-title').textContent = (plan.replacing ? 'Revisar atualização · ' : 'Revisar pacote · ') + plan.version;
     at('review-files').replaceChildren(...plan.changes.map((change) => {
       const item = document.createElement('li');
       item.textContent = change.path + (change.before ? ' · backup e substituição' : ' · novo arquivo');
       return item;
     }));
-    at('install-status').textContent = plan.changes.length + ' arquivos a alterar.';
+    at('install-status').textContent = plan.changes.length + ' arquivos a alterar.'
+      + (plan.replacing ? ' A versão atual permanece até a confirmação.' : '');
     at('review-package').hidden = false;
     at('export-reviewed-mod').hidden = !plan.shareable;
     at('apply-package').disabled = false;
@@ -705,7 +712,7 @@
     try {
       const result = await api.restore(packageTarget());
       if (result && revision === gameRevision) {
-        const summary = result.conflicts.length ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ')
+        const summary = result.recovered ? 'Atualização interrompida. A versão anterior foi recuperada.' : result.conflicts.length ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ')
           : 'Arquivos gerenciados restaurados.';
         at('install-status').textContent = summary + (result.preserved?.length ? ' As preferências locais do HUD foram mantidas.' : '');
       }
@@ -956,7 +963,7 @@
       else if (result.customAvatar) at('session-instruction').textContent =
         'Este mod compartilha personagens, movimentos e emotes. Os objetos e o progresso deste jogo continuam locais.';
       if (result.version === '1.8.0') at('session-instruction').textContent += role === 'host'
-        ? ' Confira o IP. Shift+F2 aceita a entrada por até 30 s. Shift+F3 recusa ou desconecta e fecha o acesso. Shift+F4 reabre para novos pedidos.'
+        ? ' Confira o IP. Use Shift+F2 em até 30 s para aceitar. Shift+F3 recusa ou desconecta e fecha o acesso. Shift+F4 reabre para novos pedidos.'
         : ' Aguarde a autorização do anfitrião a cada conexão.' + (result.museum ? ' Entre no museu pelo perfil temporário e aguarde a sincronização.' : '');
       at('copy-prepared-address').hidden = role !== 'host';
       at('host-gameplay-options').hidden = !result.hostOptions;
@@ -1259,7 +1266,32 @@
       : modes.length ? 'ZeroTier e Tailscale detectados. Selecione qual rede usar.'
         : zeroTierMessages[network.zeroTierIssue] ?? 'Nenhum adaptador de VPN com IPv4 foi encontrado. Use os guias abaixo.';
   }, 'settings-network-status');
+  async function refreshUsage(update) {
+    const usage = await api.aiUsage(update);
+    at('usage-limit').value = usage.limits.daily;
+    at('usage-model').value = usage.limits.preferred;
+    at('usage-totals').textContent = 'Hoje · ' + usage.calls + ' chamadas · ' + usage.hits + ' reutilizadas localmente · '
+      + (usage.calls && usage.calls === usage.partial && !usage.input && !usage.output
+        ? 'Totais indisponíveis' : usage.input + ' tokens de entrada · ' + usage.output + ' de saída')
+      + (usage.partial ? ' · ' + usage.partial + ' com dados incompletos' : '');
+    at('usage-recent').replaceChildren(...usage.recent.map(row => {
+      const item = document.createElement('li');
+      item.textContent = [row.operation, row.provider, row.model, row.success ? 'Concluída' : 'Falhou', row.ms + ' ms',
+        'Entrada ' + (row.input ?? 'n/d'), 'Saída ' + (row.output ?? 'n/d'), 'Cache do provedor ' + (row.cached ?? 'n/d')].join(' · ');
+      return item;
+    }));
+  }
+  on('usage-refresh', () => refreshUsage(), 'usage-totals');
+  on('usage-save', async () => {
+    if (!at('usage-limit').reportValidity()) return;
+    const preferred = at('usage-model').value.trim();
+    if (preferred && !/^[\w./:+-]{1,160}$/.test(preferred)) throw new Error('Informe o identificador do modelo sem espaços.');
+    await refreshUsage({ daily: at('usage-limit').valueAsNumber, preferred });
+    at('usage-totals').textContent += ' · Preferências salvas';
+  }, 'usage-totals');
+
   function showScreen(screen) {
+    if (screen === 'settings') void refreshUsage().catch(error => { at('usage-totals').textContent = displayError(error); });
     for (const tab of screens) {
       const active = tab.dataset.screen === screen;
       at('screen-' + tab.dataset.screen).hidden = !active;

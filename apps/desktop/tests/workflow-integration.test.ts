@@ -158,7 +158,7 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const secondId = 'steam-1001';
   const directories = new Map([[gameId, game],[secondId, secondGame]]);
   const scan = vi.fn(async () => {});
-  registerWorkflow({ webContents } as unknown as BrowserWindow, (id) => directories.get(id), 'win32', scan);
+  const busy = registerWorkflow({ webContents } as unknown as BrowserWindow, (id) => directories.get(id), 'win32', scan);
   const invoke = (name: string, ...args: unknown[]) =>
     harness.handlers.get('tandem:workflow.' + name)!({ sender: webContents, senderFrame: frame }, ...args);
   expect(await invoke('packageStatus', gameId)).toBeNull();
@@ -216,10 +216,19 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(await invoke('sessionPlan', { role: 'host', mode: 'zerotier', local: '10.22.0.7', gameId })).toMatchObject({ address: '10.22.0.7:27555' });
   await invoke('copySessionAddress');
   expect(harness.copy).toHaveBeenLastCalledWith('10.22.0.7:27555');
+  await invoke('copyInvite');
+  const raw = String(harness.copy.mock.calls.at(-1)?.[0]);
+  const decoded = JSON.parse(Buffer.from(raw.slice(5), 'base64url').toString('utf8'));
+  expect(decoded.revision).toMatch(/^[a-f0-9]{64}$/);
+  const wrong = 'TDM1.' + Buffer.from(JSON.stringify({ ...decoded, revision: '0'.repeat(64) })).toString('base64url');
+  await expect(invoke('sessionPlan', { role: 'client', mode: 'zerotier', local: '10.22.0.7', gameId, invite: wrong }))
+    .rejects.toThrow('diferente do anfitrião');
+  await invoke('sessionPlan', { role: 'host', mode: 'zerotier', local: '10.22.0.7', gameId });
   const confirmAfterApply = harness.confirm.mock.calls.length;
   expect(await invoke('launchSession')).toBe(true);
   await invoke('copySessionAddress');
-  expect(harness.copy).toHaveBeenCalledTimes(2);
+  expect(harness.copy).toHaveBeenCalledTimes(3);
+  expect(busy()).toBe(true);
   expect(harness.confirm).toHaveBeenCalledTimes(confirmAfterApply);
   expect(harness.launch).toHaveBeenCalledWith(await realpath(join(game, 'pilot.exe')), ['--fixture-host=27555', '--fixture-state=2'], expect.objectContaining({ shell: false }));
   const log = join(game, 'runtime', 'session.log');
@@ -247,9 +256,11 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const [backup] = await readdir(backups);
   expect(await readFile(join(backups, backup!), 'utf8')).toBe('solo wallet');
   await writeFile(originalSave, 'session wallet');
-  child.emit('exit', 0, null);
+  child.emit('exit', 1, null);
+  expect(busy()).toBe(true);
   expect(await invoke('sessionStatus')).toEqual({ state: 'closed' });
   expect(await readFile(originalSave, 'utf8')).toBe('session wallet');
+  expect(busy()).toBe(false);
   const afterSession = await readdir(backups);
   expect(await Promise.all(afterSession.map((file) => readFile(join(backups, file), 'utf8'))))
     .toEqual(expect.arrayContaining(['solo wallet', 'session wallet']));

@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron';
 
 export const workflow = {
+  aiUsage: (limits?: unknown) => ipcRenderer.invoke('tandem:workflow.aiUsage', limits),
   customOutfit: (code?: number) => ipcRenderer.invoke('tandem:workflow.customOutfit', code),
   avatarModel: (avatar: string) => ipcRenderer.invoke('tandem:workflow.avatarModel', avatar),
   gameAvatar: (id: string, choice?: unknown) => ipcRenderer.invoke('tandem:workflow.gameAvatar', id, choice),
@@ -32,7 +33,7 @@ export const workflow = {
   chatgptAccount: (action: string, id?: string) => ipcRenderer.invoke('tandem:workflow.chatgptAccount', action, id),
   upgradeAvatarMod: (id: string) => ipcRenderer.invoke('tandem:workflow.upgradeAvatarMod', id),
   canExportMod: (id: string) => ipcRenderer.invoke('tandem:workflow.canExportMod', id),
-  exportMod: (id: string) => ipcRenderer.invoke('tandem:workflow.exportMod', id),
+  exportMod: (id: string, reviewed?: boolean) => ipcRenderer.invoke('tandem:workflow.exportMod', id, reviewed),
   importMod: (id: string) => ipcRenderer.invoke('tandem:workflow.importMod', id),
   copyModRecipe: (recipe: unknown) => ipcRenderer.invoke('tandem:workflow.copyModRecipe', recipe),
   compileNewMod: (id: string, recipe: string) => ipcRenderer.invoke('tandem:workflow.compileNewMod', id, recipe),

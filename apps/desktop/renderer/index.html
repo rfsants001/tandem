@@ -90,6 +90,7 @@
             <button type="button" class="button accent" id="plan-package" hidden>Revisar pacote</button>
             <button type="button" class="button" id="import-package" hidden>Importar pacote do catálogo</button>
             <button type="button" class="button" id="export-installed-mod" hidden>Exportar mod para outro PC</button>
+            <button type="button" class="button" id="import-installed-recipe" hidden>Atualizar com receita de outro PC</button>
             <button type="button" class="button" id="upgrade-avatar-mod" hidden>Atualizar mod para 1.8.0</button>
             <button type="button" class="button" id="change-game-avatar" hidden>Trocar personagem</button>
             <button type="button" class="button" id="launch-solo" hidden>Jogar solo</button>
@@ -392,6 +393,20 @@
         </div>
       </section>
     </div>
+    <section class="workflow-panel settings-card" aria-labelledby="usage-heading">
+      <h2 id="usage-heading">Consumo de IA neste PC</h2>
+      <p id="usage-totals" role="status"></p>
+      <div class="workflow-controls">
+        <label>Limite diário de tokens<input id="usage-limit" type="number" min="0" max="100000000" step="1" required></label>
+        <label>Modelo do catálogo<input id="usage-model" maxlength="160" placeholder="Automático · priorizar leves"></label>
+        <button class="button" type="button" id="usage-save">Salvar limites</button>
+        <button class="button" type="button" id="usage-refresh">Atualizar</button>
+      </div>
+      <p>Zero desativa o limite. O Tandem pausa as próximas gerações quando o total informado atinge o limite.
+        O provedor pode omitir dados. O total pode ultrapassar o limite na última chamada e não representa a cobrança.
+        O catálogo usa o modelo indicado quando disponível.</p>
+      <details class="settings-help"><summary>Últimas chamadas de hoje</summary><ol id="usage-recent"></ol></details>
+    </section>
     <p class="settings-feedback" id="settings-status" role="status"></p>
     <footer class="workflow-panel settings-about" aria-labelledby="settings-about-title">
       <div><h2 id="settings-about-title">Sobre o Tandem</h2><p>Código aberto · MIT · Windows x64</p></div>

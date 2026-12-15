@@ -1,3 +1,4 @@
+import type { ReportUsage } from './ai-usage.js';
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -254,7 +255,7 @@ export class ChatGPTPlan {
       .map(({ slug: id, display_name: label }) => ({ id, label }));
   }
 
-  async generate(model: string, prompt: string) {
+  async generate(model: string, prompt: string, report?: ReportUsage) {
     const response = await this.fetcher(resource + '/responses', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
       headers: { authorization: 'Bearer ' + await this.access(), 'content-type': 'application/json', accept: 'text/event-stream' },
@@ -275,8 +276,9 @@ export class ChatGPTPlan {
         pending = lines.pop() ?? '';
         for (const line of lines) {
           if (!line.startsWith('data:') || line.trim() === 'data: [DONE]') continue;
-          const event = z.object({ type: z.string(), delta: z.string().optional() })
+          const event = z.object({ type: z.string(), delta: z.string().optional(), response: z.object({ usage: z.unknown() }).nullish() })
             .parse(JSON.parse(line.slice(5)));
+          if (event.response?.usage) report?.(event.response.usage);
           if (event.type === 'response.completed') return text;
           if (event.type === 'response.output_text.delta') text += event.delta ?? '';
           if (text.length > 4096 || ['response.failed', 'response.incomplete', 'error'].includes(event.type)) {

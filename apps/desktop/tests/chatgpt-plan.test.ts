@@ -56,7 +56,7 @@ it('registers via loopback, validates identity, refreshes the plan, and uses onl
       code: 'subscription_sharing_unsupported_capability', param: 'input', message: 'private prompt text',
     } }, { status: 400, headers: { 'x-request-id': 'req_fixture' } });
     return new Response('data: {"type":"response.output_text.delta","delta":"{}"}\n\n'
-      + (finished ? 'data: {"type":"response.completed"}\n\n' : ''));
+      + (finished ? 'data: {"type":"response.completed","response":{"usage":{"input_tokens":17,"output_tokens":2}}}\n\n' : ''));
   };
   const plan = new ChatGPTPlan(join(directory, 'vault'), {
     encrypt: async (text) => Buffer.from(text), decrypt: async (data) => data.toString(),
@@ -76,7 +76,9 @@ it('registers via loopback, validates identity, refreshes the plan, and uses onl
     expect(await plan.connect()).toMatchObject({ active: id, profiles: [{ email: 'fixture@example.com', sharing: true }] });
     expect(await plan.models()).toEqual([{ id: 'fixture', label: 'Fixture' }]);
     expect(sawRefresh).toBe(true);
-    expect(await plan.generate('fixture', 'prompt')).toBe('{}');
+    let counters;
+    expect(await plan.generate('fixture', 'prompt', usage => { counters = usage; })).toBe('{}');
+    expect(counters).toEqual({ input_tokens: 17, output_tokens: 2 });
     finished = false;
     await expect(plan.generate('fixture', 'prompt')).rejects.toThrow('interrompida');
     rejected = true;

@@ -1,3 +1,4 @@
+import type { ReportUsage } from './ai-usage.js';
 import { z } from 'zod';
 
 const endpoint = 'http://127.0.0.1:11434';
@@ -18,12 +19,12 @@ export async function localModels(fetcher = fetch) {
   return modelsSchema.parse(await response.json()).models.map(({ name }) => name).sort();
 }
 
-export async function draftPilot(model: string, details: { game: string; slug: string; port: number }, fetcher = fetch) {
+export async function draftPilot(model: string, details: { game: string; slug: string; port: number }, fetcher = fetch, report?: ReportUsage) {
   const response = await fetcher(endpoint + '/api/chat', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      model, stream: false, format: z.toJSONSchema(draftSchema),
+      model, stream: false, options: { num_predict: 1024 }, format: z.toJSONSchema(draftSchema),
       messages: [{
         role: 'user',
         content: 'Write a short Portuguese-Brazil playtest guide as JSON for an existing pinned multiplayer mod. '
@@ -33,16 +34,18 @@ export async function draftPilot(model: string, details: { game: string; slug: s
     }),
   });
   if (!response.ok) throw new Error('O Ollama recusou o pedido.');
-  const answer = answerSchema.parse(await response.json());
+  const data = await response.json();
+  report?.(data);
+  const answer = answerSchema.parse(data);
   return draftSchema.parse(JSON.parse(answer.message.content));
 }
 
-export async function generateOptions(model: string, prompt: string, output: z.ZodType, fetcher = fetch) {
+export async function generateOptions(model: string, prompt: string, output: z.ZodType, fetcher = fetch, report?: ReportUsage) {
   const response = await fetcher(endpoint + '/api/chat', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      model, stream: false, format: z.toJSONSchema(output),
+      model, stream: false, options: { num_predict: 1024 }, format: z.toJSONSchema(output),
       messages: [
         { role: 'system', content: 'Choose game configuration values using the supplied schema. Return only JSON. Never produce commands or code.' },
         { role: 'user', content: prompt },
@@ -50,6 +53,8 @@ export async function generateOptions(model: string, prompt: string, output: z.Z
     }),
   });
   if (!response.ok) throw new Error('O Ollama recusou o pedido de criação.');
-  const answer = answerSchema.parse(await response.json());
+  const data = await response.json();
+  report?.(data);
+  const answer = answerSchema.parse(data);
   return output.parse(JSON.parse(answer.message.content));
 }

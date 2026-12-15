@@ -1,3 +1,4 @@
+import type { ReportUsage } from './ai-usage.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
@@ -114,7 +115,7 @@ export class MonoAuthoring {
   constructor(private readonly store: string, private readonly assets: string,
     private readonly sdkRoot = process.env.ProgramFiles ? join(process.env.ProgramFiles, 'dotnet') : '') {}
 
-  async propose(analysis: Analysis, model: string, generate?: (prompt: string) => Promise<string>): Promise<Recipe> {
+  async propose(analysis: Analysis, model: string, generate?: (prompt: string) => Promise<string>, report?: ReportUsage): Promise<Recipe> {
     const prompt = 'Planeje um marcador visual da posição do outro jogador em um jogo Unity Mono x64. '
       + 'Use camera por padrão e player-tag só se houver evidência. Prefira 30 Hz para uma LAN fluida. Escolha a frequência e a cor. '
       + JSON.stringify({ engine: analysis.engine, mechanic: 'remote-position-marker' });
@@ -124,7 +125,7 @@ export class MonoAuthoring {
       const text = await generate(prompt + '\nResponda apenas com um objeto JSON que siga este esquema. Não gere código nem comandos.\n'
         + JSON.stringify(z.toJSONSchema(MonoOptions)));
       try { answer = JSON.parse(text); } catch { throw new Error('A IA não retornou uma receita JSON válida.'); }
-    } else answer = await generateOptions(model, prompt, MonoOptions);
+    } else answer = await generateOptions(model, prompt, MonoOptions, fetch, report);
     const validated = MonoOptions.safeParse(answer);
     if (!validated.success) throw new Error('A IA retornou parâmetros fora do esquema da receita.');
     const options = validated.data;
