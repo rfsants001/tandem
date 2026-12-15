@@ -41,6 +41,7 @@ const journalSchema = z.object({
   files: z.array(change),
   verified: z.array(entry.omit({ bucket: true }).extend({ runtimeConfig: z.boolean() })).optional(),
   directories: z.array(z.string()),
+  rollback: z.array(change).optional(),
 });
 type Journal = z.infer<typeof journalSchema>;
 export type InstallPlan = { slug: string; version: string; changes: z.infer<typeof change>[] };
@@ -211,6 +212,78 @@ export class Installer {
     }
   }
 
+  private async rollbackUpgrade(root: string, path: string, journal: Journal) {
+    if (journal.target !== root || !journal.rollback) throw new Error('Atualização inválida.');
+    for (const [index, file] of journal.rollback.entries()) {
+      const target = await guarded(root, file.path);
+      const actual = await checksum(target);
+      if (actual === file.before) continue;
+      if (actual !== file.after || !file.before) throw new Error('Arquivo alterado durante a recuperação do mod.');
+      await replaceFile(join(path, 'previous-' + index), target, file.before);
+    }
+    const count = journal.rollback.length;
+    delete journal.rollback;
+    journal.phase = 'installed';
+    await this.save(path, journal);
+    await this.cleanPrevious(path, count);
+  }
+
+  private async cleanPrevious(path: string, count: number) {
+    for (let i = 0; i < count; i++) await rm(join(path, 'previous-' + i), { force: true }).catch(() => {});
+  }
+
+  async upgrade(target: string, payload: string, pkg: Package, reviewed: InstallPlan,
+    previous: string, generated?: ReadonlyMap<string, Buffer>) {
+    const root = await realpath(target);
+    const path = await this.transactionPath(root);
+    const payloadRoot = await realpath(payload);
+    const installed = await this.installedPackage(root);
+    const plan = await this.plan(root, payloadRoot, pkg, generated);
+    const old = journalSchema.parse(JSON.parse(await readFile(join(path, 'state.json'), 'utf8')));
+    if (installed.slug !== previous || old.slug !== previous || !old.verified || old.phase !== 'installed'
+      || JSON.stringify(plan) !== JSON.stringify(reviewed)) throw new Error('A instalação mudou. Revise novamente.');
+    const verified = pkg.files.filter(file => file.bucket === 'payload').map(file => ({
+      path: file.path, sha256: file.sha256, runtimeConfig: generated?.has(file.path) ?? false,
+    }));
+    if (verified.length !== old.verified.length || verified.some(file =>
+      !old.verified?.some(other => other.path === file.path && other.runtimeConfig === file.runtimeConfig))) {
+      throw new Error('A lista de arquivos mudou. A versão anterior foi preservada.');
+    }
+    // Keep original uninstall backups at their stable indices across any number of upgrades.
+    const files = old.files.map(file => ({ ...file }));
+    try {
+      for (const [index, file] of plan.changes.entries()) {
+        if (!file.before) throw new Error('Falta um arquivo do mod instalado.');
+        const current = await guarded(root, file.path);
+        await replaceFile(current, join(path, 'previous-' + index), file.before);
+        const original = files.find(entry => entry.path === file.path);
+        if (original) original.after = file.after;
+        else {
+          await replaceFile(current, join(path, 'backup', String(files.length)), file.before);
+          files.push(file);
+        }
+      }
+      await this.save(path, { ...old, phase: 'applying', rollback: plan.changes });
+    } catch (error) {
+      await this.cleanPrevious(path, plan.changes.length);
+      throw error;
+    }
+    try {
+      for (const file of plan.changes) {
+        this.beforeWrite(file.path);
+        const dest = await guarded(root, file.path);
+        if (await checksum(dest) !== file.before) throw new Error('O arquivo mudou durante a atualização.');
+        await replaceFile(generated?.get(file.path) ?? await guarded(payloadRoot, file.path), dest, file.after);
+      }
+      await this.save(path, { ...old, files, verified, slug: pkg.slug, releaseVersion: pkg.release.version,
+        buildFiles: pkg.buildCandidate.files });
+    } catch (error) {
+      await this.rollbackUpgrade(root, path, { ...old, rollback: plan.changes });
+      throw error;
+    }
+    await this.cleanPrevious(path, plan.changes.length);
+  }
+
   async verifyBuild(target: string, files: BuildFile[]) {
     const root = await realpath(target);
     const differences: BuildDifference[] = [];
@@ -239,7 +312,11 @@ export class Installer {
         throw new Error('O conteúdo do mod mudou. Revise a instalação.');
       }
     }
-    return { slug: journal.slug, version: journal.releaseVersion, buildFiles: journal.buildFiles };
+    const immutable = files.filter(file => !file.runtimeConfig)
+      .map(file => [file.path.toLowerCase(), file.sha256]).sort();
+    if (!immutable.length) throw new Error('O pacote não tem conteúdo fixo verificável.');
+    const revision = createHash('sha256').update(JSON.stringify(immutable)).digest('hex');
+    return { slug: journal.slug, version: journal.releaseVersion, buildFiles: journal.buildFiles, revision };
   }
 
   async status(target: string) {
@@ -257,6 +334,10 @@ export class Installer {
     const directory = await this.transactionPath(root);
     const journal = journalSchema.parse(JSON.parse(await readFile(join(directory, 'state.json'), 'utf8')));
     if (resolve(journal.target) !== root) throw new Error('O backup pertence a outra cópia.');
+    if (journal.rollback) {
+      await this.rollbackUpgrade(root, directory, journal);
+      return { conflicts: [], recovered: true };
+    }
     const preserveHud = journal.phase !== 'applying' ? journal.hudPath : undefined;
     journal.phase = 'restoring';
     await this.save(directory, journal);

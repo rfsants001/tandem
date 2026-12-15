@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os';
+import { cleanProfiles, GameMarker, isRunning, type TrackedGame } from '../online/session-guard.js';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { createHash } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -91,6 +93,7 @@ const outfitCode = z.int().min(1).max(1536);
 const avatarMode = z.enum(['auto', 'forced']);
 const avatarPreference = z.strictObject({ avatar: avatarChoice, mode: avatarMode });
 const inviteSchema = z.strictObject({
+  revision: z.string().regex(/^[a-f0-9]{64}$/),
   gameId: LibraryIdSchema, slug: z.string().regex(/^[a-z0-9-]{1,96}$/),
   version: z.string().regex(/^\d+\.\d+\.\d+$/), build: z.string().regex(/^[a-f0-9]{64}$/),
   mode: Mode, remote: z.ipv4(), port: z.int().min(1).max(65535),
@@ -153,9 +156,9 @@ export function registerWorkflow(
   const installer = new Installer(join(userData, 'install-journals'));
   const log = new DiagnosticLog();
   const findRoutes = createRouteFinder();
-  type Draft = { target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer> };
+  type Draft = { upgradeFrom?: string; target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer> };
   let prepared: { draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
-  let nextLaunch: { root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; invite?: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
+  let nextLaunch: { revision: string; root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; invite?: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
   let solo: ChildProcess | undefined;
   let active: {
     child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string; invite?: string;
@@ -237,11 +240,11 @@ export function registerWorkflow(
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
-          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
-          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
-          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
-          customAvatar: release === '1.7.0',
-          kaykitAvatars: ['1.4.0', '1.5.0', '1.6.0', '1.7.0'].includes(release),
+          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
+          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
+          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
+          customAvatar: release === '1.7.0' || release === '1.8.0',
+          kaykitAvatars: ['1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -311,7 +314,7 @@ export function registerWorkflow(
         await rename(pending, path);
       } finally { await rm(pending, { force: true }); }
     }
-    return { saveMarkers: Boolean((await authoring.find(slug))?.save), avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars, customAvatar: session.customAvatar,
+    return { canUpgrade: version !== '1.8.0', saveMarkers: Boolean((await authoring.find(slug))?.save), avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars, customAvatar: session.customAvatar,
       choice: choice ?? await savedAvatar(id, session) };
   });
 
@@ -535,13 +538,13 @@ export function registerWorkflow(
     const target = await selectedTarget(gameId);
     const installation = await installer.installedPackage(target);
     const previous = await authoring.find(installation.slug);
-    if (!previous || !/^1\.[0-6]\.0$/.test(previous.pkg.release.version)) {
+    if (!previous || !/^1\.[0-7]\.0$/.test(previous.pkg.release.version)) {
       throw new Error('Este mod não precisa da atualização de avatares.');
     }
     const answer = await dialog.showMessageBox(window, {
       type: 'question', buttons: ['Cancelar', 'Preparar atualização'], cancelId: 0, defaultId: 0,
-      message: 'Atualizar o mod para a versão 1.7.0?',
-      detail: 'Feche o jogo. O Tandem vai compilar a 30 Hz com o personagem personalizado, remover o pacote antigo e abrir a revisão do novo pacote. O save do jogo será preservado.',
+      message: 'Atualizar o mod para a versão 1.8.0?',
+      detail: 'Feche o jogo. O Tandem vai compilar a 30 Hz e abrir a revisão. O mod atual será mantido até você confirmar a substituição. O save do jogo será preservado.',
     });
     if (answer.response !== 1) return null;
     const analysis = await analyzeMono(target);
@@ -550,9 +553,7 @@ export function registerWorkflow(
       throw new Error('A instalação mudou durante a compilação. Feche o jogo e tente novamente.');
     }
     if (nextLaunch?.root === target) nextLaunch = undefined;
-    const result = await installer.restore(target);
-    if (result.conflicts.length) throw new Error('O pacote antigo tem arquivos alterados. Revise a restauração antes de instalar a atualização.');
-    return prepareReview({ target, pkg, payload, gameId });
+    return prepareReview({ target, pkg, payload, gameId, upgradeFrom: installation.slug });
   });
 
   register('canExportMod', async (...args) => {
@@ -812,11 +813,11 @@ export function registerWorkflow(
     }
     return prepareReview(prepared.draft, options);
   });
-  register('apply', async (...args) => {
+  registerSaveOperation('apply', async (...args) => {
     z.tuple([]).parse(args);
     if (!prepared) throw new Error('Revise o plano antes de aplicar.');
-    const { draft: { target, payload, gameId }, pkg, plan, generated } = prepared;
-    if (active?.root === target) throw new Error('Feche o jogo antes de aplicar o pacote.');
+    const { draft: { target, payload, gameId, upgradeFrom }, pkg, plan, generated } = prepared;
+    if (solo || active?.root === target) throw new Error('Feche o jogo antes de aplicar o pacote.');
     if (gameId) {
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Aplicar no jogo'], defaultId: 0, cancelId: 0,
@@ -829,19 +830,20 @@ export function registerWorkflow(
     if ((gameId ? await selectedTarget(gameId) : await testCopy(target)) !== target) throw new Error('O destino mudou depois da revisão.');
     if (nextLaunch?.root === target) nextLaunch = undefined;
     if (platform === 'win32') await scanPayload(payload);
-    await installer.apply(target, payload, pkg, plan, generated);
+    if (upgradeFrom) await installer.upgrade(target, payload, pkg, plan, upgradeFrom, generated);
+    else await installer.apply(target, payload, pkg, plan, generated);
     log.add('Pacote aplicado no destino revisado.');
     return true;
   });
-  register('restore', async (...args) => {
+  registerSaveOperation('restore', async (...args) => {
     const [gameId] = z.tuple([LibraryIdSchema.optional()]).parse(args);
     const target = gameId ? await selectedTarget(gameId) : await pickCopy();
     if (!target) return null;
-    if (active?.root === target) throw new Error('Feche o jogo antes de restaurar o pacote.');
+    if (solo || active?.root === target) throw new Error('Feche o jogo antes de restaurar o pacote.');
     if (!await installer.status(target)) throw new Error('A cópia selecionada não tem uma instalação gerenciada.');
     if (nextLaunch?.root === target) nextLaunch = undefined;
     const result = await installer.restore(target);
-    log.add(result.conflicts.length ? 'Restauração parcial: arquivos modificados foram preservados.' : 'Cópia restaurada.');
+    log.add('recovered' in result ? 'Atualização revertida para a versão anterior.' : result.conflicts.length ? 'Restauração parcial: arquivos modificados foram preservados.' : 'Cópia restaurada.');
     return result;
   });
   register('initialSetup', async (...args) => {
@@ -904,6 +906,46 @@ export function registerWorkflow(
 
   const saveBackups = (slug: string) => join(userData, 'save-backups', slug);
 
+  const marker = new GameMarker(userData);
+  let recovering = false;
+  let recoveryFailed = false;
+
+  async function finishGame(game: TrackedGame, interrupted: boolean) {
+    if (interrupted) log.add('Sessão interrompida. O backup de entrada foi preservado.');
+    if (game.backup) {
+      const { saveTree, saveDirectory, progressFile } = await lifecycle(game.slug, game.version);
+      const saved = saveTree ? await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key))
+        : saveDirectory && progressFile && await backupGameSave(home, saveDirectory, progressFile, saveBackups(game.slug));
+      if (saved) log.add('Cópia do progresso verificada após a sessão de ' + game.slug + '.');
+    }
+    await marker.clear();
+  }
+
+  function track(child: ChildProcess, game: Omit<TrackedGame, 'pid'>) {
+    const entry = { ...game, pid: child.pid ?? 0 };
+    if (child.pid) {
+      try { marker.start(entry); }
+      catch { log.add('Falha ao registrar a sessão. Mantenha o Tandem aberto até sair do jogo.'); }
+    }
+    child.once('exit', (code, signal) => {
+      postSessionSnapshot = finishGame(entry, code !== 0 || signal !== null)
+        .catch(() => log.add('Falha no backup final. O backup de entrada foi preservado.'))
+        .finally(() => { postSessionSnapshot = undefined; });
+      queue = Promise.all([queue, postSessionSnapshot]);
+      void cleanProfiles(tmpdir()).catch(() => {});
+    });
+  }
+
+  async function recoverGame() {
+    const previous = await marker.load();
+    if (!previous) return;
+    recovering = true;
+    if (isRunning(previous.pid)) log.add('Jogo ainda aberto. Aguardando o encerramento para verificar o progresso.');
+    while (isRunning(previous.pid)) await new Promise(resolve => setTimeout(resolve, 1000));
+    await finishGame(previous, true);
+    void cleanProfiles(tmpdir()).catch(() => {});
+  }
+
   let saveOperation = false;
   let postSessionSnapshot: Promise<void> | undefined;
   function registerSaveOperation(channel: string, handler: (...args: unknown[]) => Promise<unknown>) {
@@ -911,6 +953,7 @@ export function registerWorkflow(
       if (saveOperation) throw new Error('Aguarde a operação de save em andamento.');
       saveOperation = true;
       try {
+        if (recovering || recoveryFailed) throw new Error('Confira o jogo e o backup da sessão anterior antes de continuar.');
         await postSessionSnapshot;
         return await handler(...args);
       } finally {
@@ -999,12 +1042,12 @@ export function registerWorkflow(
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
     }
     const installation = await installer.installedPackage(root);
-    const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0', '1.7.0'].includes(installation.version ?? '');
+    const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(installation.version ?? '');
     const disposable = canUseHostOptions && hostOptions?.disposable === true;
     const readonlyGuest = canUseHostOptions && hostOptions?.readonlyGuest === true;
     const { executable, saveDirectory, progressFile, guestPreservesSave, observation, saveTree } = await lifecycle(slug, installation.version);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
-    if (installation.slug !== slug) throw new Error('O pacote instalado mudou.');
+    if (installation.slug !== slug || installation.revision !== nextLaunch.revision) throw new Error('O pacote instalado mudou.');
     const { buildCandidate, acceptance } = await sessionMetadata(slug, installation.version);
     const buildFiles = installation.buildFiles ?? buildCandidate.files;
     if (!buildFiles.some((file) => file.path === executable)) throw new Error('Executável fora do manifesto.');
@@ -1037,7 +1080,7 @@ export function registerWorkflow(
     if (saveTree && disposable) launchArgs.push('--tandem-disposable-save');
     if (saveTree && readonlyGuest) launchArgs.push('--tandem-guest-readonly');
     if (avatar === 'custom') {
-      if (!avatarSelection || !slug.startsWith('lab-') || installation.version !== '1.7.0') {
+      if (!avatarSelection || !slug.startsWith('lab-') || !['1.7.0', '1.8.0'].includes(installation.version ?? '')) {
         throw new Error('Atualize o mod nos dois PCs para usar o personagem personalizado.');
       }
       const outfit = await savedOutfit();
@@ -1050,9 +1093,10 @@ export function registerWorkflow(
       child.once('error', () => reject(new Error('Não foi possível abrir o jogo.')));
       child.once('spawn', resolve);
     });
+    track(child, { slug, version: installation.version, backup: role === 'host' && !disposable && Boolean(saveTree || saveDirectory) });
     active = { child, program, root, mode, address, observe, ...(invite ? { invite } : {}), ...(role === 'host' ? { hostEndpoint: endpoint } : {}) };
     lastStatus = 'waiting';
-    child.once('exit', (code, signal) => {
+    child.once('exit', () => {
       if (active?.child === child) {
         if (active.network) {
           lastNetwork = { root: active.root, sample: active.network };
@@ -1061,18 +1105,6 @@ export function registerWorkflow(
         active = undefined;
         lastStatus = 'closed';
         log.add('Jogo encerrado. Sessão finalizada.');
-        if (role === 'host' && saveTree && !disposable && code === 0 && signal === null) {
-          postSessionSnapshot = snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key)).then((saved) => {
-            if (saved) log.add('Backup verificado após a sessão de ' + saveTree.key + '.');
-          }).catch(() => log.add('Falha ao copiar o save após a sessão de ' + saveTree.key + '.'));
-        }
-        if (role === 'host' && saveDirectory && progressFile && code === 0 && signal === null) {
-          queue = queue.then(async () => {
-            if (await backupGameSave(home, saveDirectory, progressFile, saveBackups(slug))) {
-              log.add('Cópia do progresso atual verificada após a sessão de ' + slug + '.');
-            }
-          }).catch(() => { log.add('Falha ao criar a cópia do progresso após a sessão.'); });
-        }
       }
     });
     child.unref();
@@ -1124,7 +1156,7 @@ export function registerWorkflow(
     const buildFiles = installation.buildFiles ?? buildCandidate.files;
     await installer.verifyBuild(target, buildFiles);
     const build = buildDigest(buildFiles);
-    if (invite && (invite.slug !== installation.slug || invite.version !== installation.version || invite.build !== build)) {
+    if (invite && (invite.slug !== installation.slug || invite.version !== installation.version || invite.build !== build || invite.revision !== installation.revision)) {
       throw new Error('O mod ou o build instalado é diferente do anfitrião. Peça o mesmo pacote ou a receita exportada.');
     }
     const remote = invite?.remote ?? choice.remote;
@@ -1139,16 +1171,16 @@ export function registerWorkflow(
     const argument = choice.role === 'host' ? session.hostFlag + '=' + (session.bindAddress ? address : session.defaultPort)
       : session.joinFlag + '=' + address;
     const code = choice.role === 'host' && choice.gameId ? 'TDM1.' + Buffer.from(JSON.stringify({
-      gameId: choice.gameId, slug: installation.slug, version: installation.version, build,
+      gameId: choice.gameId, slug: installation.slug, version: installation.version, build, revision: installation.revision,
       mode, remote: route.address, port: session.defaultPort,
     })).toString('base64url') : undefined;
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
-    nextLaunch = { root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
+    nextLaunch = { revision: installation.revision, root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
       endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
       archaeologistAvatar: session.archaeologistAvatar };
     const museum = session.customAvatar && Boolean((await authoring.find(installation.slug))?.save);
     return { address, argument, version: installation.version, participants: null, museum,
-      hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0', '1.7.0'].includes(installation.version ?? '')
+      hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(installation.version ?? '')
         && Boolean((await authoring.find(installation.slug))?.save), ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
       ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),
@@ -1186,6 +1218,7 @@ export function registerWorkflow(
       });
       child.once('spawn', resolve);
     });
+    track(child, { slug: installation.slug, version: installation.version, backup: false });
     child.unref();
     return true;
   });
@@ -1239,4 +1272,14 @@ export function registerWorkflow(
     clipboard.writeText(log.export());
     return true;
   });
+
+  recovering = true;
+  void recoverGame().catch(() => {
+    recoveryFailed = true;
+    log.add('Não foi possível verificar a última partida. Confira os backups antes de reiniciar o Tandem.');
+  }).finally(() => { recovering = false; });
+  // Do not stall unrelated IPC while waiting for a game left running by a previous instance.
+
+  if (process.platform === 'win32') void cleanProfiles(tmpdir()).catch(() => {});
+  return () => Boolean(active || solo || saveOperation || postSessionSnapshot || recovering);
 }

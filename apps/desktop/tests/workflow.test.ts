@@ -1,3 +1,4 @@
+import { cleanProfiles, GameMarker, isRunning } from '../src/online/session-guard.js';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir, type NetworkInterfaceInfo } from 'node:os';
@@ -236,4 +237,54 @@ it('revalidates unchanged package files and preserves a configuration rewritten 
   await expect(installer.installedSlug(target)).rejects.toThrow('mudou');
   expect(await installer.restore(target)).toEqual({ conflicts: [config.path] });
   expect(await readFile(join(target, config.path), 'utf8')).toContain('Written by the runtime');
+});
+
+it('keeps the previous revision on review and write failure, then upgrades without losing the original backup', async () => {
+  const installer = new Installer(journal);
+  const pkg = fixture();
+  await installer.apply(target, source, pkg, await installer.plan(target, source, pkg));
+  const original = await installer.installedPackage(target);
+  for (const file of pkg.files) {
+    const bytes = 'update-' + file.path;
+    await writeFile(join(source, file.path), bytes);
+    file.sha256 = hash(bytes);
+  }
+  const plan = await installer.plan(target, source, pkg);
+  expect(await installer.installedPackage(target)).toEqual(original);
+  const failing = new Installer(journal, path => { if (path.startsWith('mod/')) throw new Error('interrupted'); });
+  await expect(failing.upgrade(target, source, pkg, plan, original.slug)).rejects.toThrow('interrupted');
+  expect(await installer.installedPackage(target)).toEqual(original);
+  await installer.upgrade(target, source, pkg, plan, original.slug);
+  expect((await installer.installedPackage(target)).revision).not.toEqual(original.revision);
+  await installer.restore(target);
+  expect(await readFile(join(target, 'loader.fixture'), 'utf8')).toBe('original');
+  await expect(readFile(join(target, 'mod/plugin.fixture'))).rejects.toHaveProperty('code', 'ENOENT');
+});
+
+it('excludes runtime preferences from the multiplayer identity', async () => {
+  const installer = new Installer(journal);
+  const pkg = fixture();
+  const preferences = new Map([['mod/plugin.fixture', Buffer.from('plugin')]]);
+  await installer.apply(target, source, pkg, await installer.plan(target, source, pkg, preferences), preferences);
+  const original = await installer.installedPackage(target);
+  await writeFile(join(target, 'mod/plugin.fixture'), 'another color');
+  expect(await installer.installedPackage(target)).toEqual(original);
+});
+
+it('recovers only a process identity and leaves active or unmarked disposable directories intact', async () => {
+  const marker = new GameMarker(root);
+  const entry = { slug: 'game', version: '1.0.0', pid: process.pid, backup: true };
+  marker.start(entry);
+  expect(await new GameMarker(root).load()).toEqual(entry);
+  expect(isRunning(process.pid)).toBe(true);
+  await marker.clear();
+  expect(await marker.load()).toBeUndefined();
+  const name = (pid: number) => 'TandemGuest-' + pid + '-' + '1'.repeat(32);
+  for (const pid of [1, 2, 3]) {
+    await mkdir(join(root, name(pid)));
+    if (pid !== 3) await writeFile(join(root, name(pid), '.tandem-session'), name(pid));
+  }
+  await cleanProfiles(root, pid => pid === 1);
+  expect(await readdir(root)).toEqual(expect.arrayContaining([name(1), name(3)]));
+  expect(await readdir(root)).not.toContain(name(2));
 });

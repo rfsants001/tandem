@@ -27,7 +27,24 @@ function createWindow(): void {
   });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   const library = registerLibrary(win);
-  registerWorkflow(win, (id) => library.getGameDirectory(id));
+  const busy = registerWorkflow(win, (id) => library.getGameDirectory(id));
+  let closing: NodeJS.Timeout | undefined;
+  const waitForSave = (event: Electron.Event) => {
+    if (!busy()) return;
+    event.preventDefault();
+    win.hide();
+    closing ??= setInterval(() => {
+      if (!busy()) app.quit();
+    }, 500);
+  };
+  const cancelClose = () => { clearInterval(closing); closing = undefined; };
+  win.on('close', waitForSave);
+  app.on('before-quit', waitForSave);
+  win.on('show', cancelClose);
+  win.once('closed', () => {
+    cancelClose();
+    app.off('before-quit', waitForSave);
+  });
   void win.loadFile(path.join(__dirname, '../../renderer/index.html'));
 }
 
@@ -39,6 +56,7 @@ ipcMain.handle('tandem:info', () => ({
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.show();
     mainWindow?.focus();
   });
   app.whenReady().then(createWindow);

@@ -13,7 +13,7 @@ export const Observation = z.strictObject({
   checksMovement: z.boolean().default(false),
 });
 type Observation = z.infer<typeof Observation>;
-export type NetworkSample = { backlog: number; stalls: number; sendFailures: number; rttMs?: number; framePeakMs?: number };
+export type NetworkSample = { backlog?: number; rttP95Ms?: number; jitterMs?: number; jitterP95Ms?: number; actionMs?: number; actionP95Ms?: number; stalls: number; sendFailures: number; rttMs?: number; framePeakMs?: number };
 export type SessionStatus =
   | { state: 'idle' | 'waiting' | 'startup-timeout' | 'stale' | 'route-lost' | 'closed' | 'left' }
   | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample; movementObserved?: boolean; scene?: 'same' | 'different' | 'unknown' };
@@ -33,17 +33,22 @@ function networkSample(suffix: string): NetworkSample | undefined {
   const rttMs = value('rttMs');
   const framePeak = sections.find((section) => section.startsWith('Debug: '))
     ?.match(/\bframeMs avg=[\d.,]+ max=([0-9]{1,7})(?:\s|$)/)?.[1];
-  if (backlog === undefined || stalls === undefined || sendFailures === undefined) return undefined;
+  if ((backlog === undefined && value('jitterMs') === undefined) || stalls === undefined || sendFailures === undefined) return undefined;
   return {
-    backlog, stalls, sendFailures,
+    ...(backlog === undefined ? {} : { backlog }), stalls, sendFailures,
+    ...Object.fromEntries(['rttP95Ms', 'jitterMs', 'jitterP95Ms', 'actionMs', 'actionP95Ms']
+      .map(field => [field, value(field)]).filter(([, number]) => number !== undefined)),
     ...(rttMs === undefined ? {} : { rttMs }),
     ...(framePeak === undefined ? {} : { framePeakMs: Number(framePeak) }),
   };
 }
 
 export function describeSample(sample: NetworkSample) {
-  return 'Fila de rede: ' + sample.backlog + ' · pausas reportadas: ' + sample.stalls + ' · falhas de envio: ' + sample.sendFailures
+  return 'Fila de rede: ' + (sample.backlog ?? 'indisponível') + ' · pausas reportadas: ' + sample.stalls + ' · falhas de envio: ' + sample.sendFailures
     + ' · RTT: ' + (sample.rttMs === undefined ? 'indisponível' : sample.rttMs + ' ms')
+    + ([['RTT p95', sample.rttP95Ms], ['Variação', sample.jitterMs], ['Variação p95', sample.jitterP95Ms],
+      ['Confirmação', sample.actionMs], ['Confirmação p95', sample.actionP95Ms]] as const)
+      .map(([name, ms]) => ms === undefined ? '' : ' · ' + name + ' ' + ms + ' ms').join('')
     + (sample.framePeakMs === undefined ? '' : ' · pico de frame na amostra: ' + sample.framePeakMs + ' ms');
 }
 
@@ -124,7 +129,7 @@ export async function observeSession(root: string, logPath: string, config: Obse
                   && players.every(({ name, slot }) => name && slot < config.maxPlayers);
                 const suffix = line.slice(parsed.index + parsed[0].length);
                 const network = networkSample(suffix);
-                const observation = config.checksMovement ? suffix.match(/^ \| proof: movementRx=([01])(?: scene=(same|different|unknown))?\s*$/) : null;
+                const observation = config.checksMovement ? suffix.match(/^(?: \| net: [A-Za-z0-9= ]{1,300})? \| proof: movementRx=([01])(?: scene=(same|different|unknown))?\s*$/) : null;
                 const scene = observation?.[2] as 'same' | 'different' | 'unknown' | undefined;
                 const proof = config.checksMovement
                   ? { movementObserved: observation?.[1] === '1' && (scene === undefined || scene === 'same'), ...(scene ? { scene } : {}) }

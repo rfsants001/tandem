@@ -94,3 +94,11 @@ it('suppresses movement proof when scenes differ and supports earlier movement p
   expect(await observe()).toMatchObject({ movementObserved: true });
   expect(await observe()).not.toHaveProperty('scene');
 });
+
+it('keeps movement proof alongside measured network and action timings', async () => {
+  const observe = await observeSession(root, logPath, { ...config, checksMovement: true }, 'host');
+  await writeFile(join(root, logPath), online.trimEnd()
+    + ' | net: stalls=0 sendFail=0 rttMs=5 rttP95Ms=7 jitterMs=2 jitterP95Ms=4 actionMs=60 actionP95Ms=95 | proof: movementRx=1 scene=same\n');
+  expect(await observe()).toMatchObject({ movementObserved: true, scene: 'same',
+    network: { stalls: 0, rttMs: 5, rttP95Ms: 7, jitterP95Ms: 4, actionMs: 60, actionP95Ms: 95 } });
+});

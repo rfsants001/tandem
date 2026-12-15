@@ -420,7 +420,7 @@
         if (request === packageRequest) {
           at('export-installed-mod').hidden = at('launch-solo').hidden = !shareable;
           at('change-game-avatar').hidden = !avatar?.kaykitAvatars;
-          at('upgrade-avatar-mod').hidden = !avatar || avatar.customAvatar;
+          at('upgrade-avatar-mod').hidden = !avatar?.canUpgrade;
           at('save-marker-panel').hidden = !avatar?.saveMarkers;
           if (avatar?.saveMarkers) await loadSaveMarkers(entry.id);
         }
@@ -947,14 +947,17 @@
         ? 'Você pode continuar seu save no jogo. O Tandem faz um backup antes de abrir e mantém o progresso gravado na partida.'
         : 'Abra pelo Tandem e aguarde a conexão no menu principal do jogo.';
       at('session-status').textContent = 'Parâmetros preparados. A conexão ainda precisa ser confirmada pelo mod.';
-      if (['1.5.0', '1.6.0', '1.7.0'].includes(result.version)) at('session-instruction').textContent +=
+      if (['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(result.version)) at('session-instruction').textContent +=
         ' No jogo: F7 para pronto, F8 para Vem aqui, F9 para Olha isso e F10 para Preciso de ajuda.';
-      if (['1.6.0', '1.7.0'].includes(result.version)) at('session-instruction').textContent +=
+      if (['1.6.0', '1.7.0', '1.8.0'].includes(result.version)) at('session-instruction').textContent +=
         ' Emotes: Shift+F5 para acenar e Shift+F6 para comemorar.';
       if (result.museum) at('session-instruction').textContent +=
         ' No museu, os dois podem pegar, soltar e encaixar ossos e colocar livros. O anfitrião mantém o progresso. Outras tarefas podem ser locais.';
       else if (result.customAvatar) at('session-instruction').textContent =
         'Este mod compartilha personagens, movimentos e emotes. Os objetos e o progresso deste jogo continuam locais.';
+      if (result.version === '1.8.0') at('session-instruction').textContent += role === 'host'
+        ? ' Confira o IP. Shift+F2 aceita a entrada por até 30 s. Shift+F3 recusa ou desconecta e fecha o acesso. Shift+F4 reabre para novos pedidos.'
+        : ' Aguarde a autorização do anfitrião a cada conexão.' + (result.museum ? ' Entre no museu pelo perfil temporário e aguarde a sincronização.' : '');
       at('copy-prepared-address').hidden = role !== 'host';
       at('host-gameplay-options').hidden = !result.hostOptions;
       at('host-disposable').checked = at('host-readonly').checked = false;
@@ -1022,9 +1025,12 @@
     }
     at('session-report').hidden = status.state !== 'closed' || !sessionContext;
     at('session-network').hidden = !network;
-    if (network) at('session-network').textContent = 'Fila de rede: ' + network.backlog
+    if (network) at('session-network').textContent = 'Fila de rede: ' + (network.backlog ?? 'indisponível')
       + ' · Pausas reportadas: ' + network.stalls + ' · Falhas de envio: ' + network.sendFailures
       + ' · RTT: ' + (network.rttMs === undefined ? 'indisponível' : network.rttMs + ' ms')
+      + [['rttP95Ms', 'RTT p95'], ['jitterMs', 'Variação'], ['jitterP95Ms', 'Variação p95'],
+        ['actionMs', 'Confirmação'], ['actionP95Ms', 'Confirmação p95']]
+        .map(([field, title]) => Number.isFinite(network[field]) ? ' · ' + title + ' ' + network[field] + ' ms' : '').join('')
       + (network.framePeakMs === undefined ? '' : ' · Pico de frame na amostra: ' + network.framePeakMs + ' ms');
     at('leave-session').hidden = status.state === 'closed';
     at('dismiss-session').hidden = status.state !== 'closed';
