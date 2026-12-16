@@ -60,13 +60,47 @@ export async function inspectCampaign(directory: string, id: string, catalog: st
     const engine = match?.engine ?? detection.engine.name;
     const title = match?.name ?? 'Jogo Windows';
     const fingerprint = createHash('sha256').update(JSON.stringify([build, events, title, engine])).digest('hex');
-    return { title, engine, machine, executable, build, fingerprint, events };
+    const catalogId = profile?.steamId ? 'catalog-' + profile.steamId : null;
+    return { title, engine, machine, executable, build, fingerprint, events, catalogId };
   }
   throw new Error('Executável do jogo não encontrado. Confira o jogo selecionado e se a instalação terminou.');
 }
 export type CampaignBuild = Awaited<ReturnType<typeof inspectCampaign>>;
 
-export function campaignPrompt(info: CampaignBuild) {
+// Catalog-only designs have no executable. A private namespace isolates rehearsal IDs
+// from installable build hashes. Only the installed-game flow may export a module.
+export async function catalogCampaign(id: string, catalog: string) {
+  const game = (await readDiscovery(catalog)).find(item => item.steamId && 'catalog-' + item.steamId === id);
+  if (!game) throw new Error('Este jogo não tem uma ficha de campanha.');
+  const fingerprint = createHash('sha256').update(JSON.stringify(['draft/1', id, game.name, game.engine])).digest('hex');
+  return {
+    draft: true as const, title: game.name, engine: game.engine, machine: 'unknown',
+    events: [] as string[], fingerprint,
+  };
+}
+export type CampaignDraft = Awaited<ReturnType<typeof catalogCampaign>>;
+
+export function rehearseDraft(info: CampaignDraft, rules: unknown) {
+  const mod = readMod({ schema: 'tandem.campaign/1', build: info.fingerprint, rules });
+  const revision = revisionOf(mod);
+  return { rules: mod.rules, revision, checks: rehearse(mod, revision) };
+}
+
+export async function loadDraft(storage: string, info: CampaignDraft) {
+  const data = await readJson(join(storage, info.fingerprint + '.draft')).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+    return null;
+  });
+  return data === null ? null : rehearseDraft(info, data);
+}
+
+export async function saveDraft(storage: string, info: CampaignDraft, rules: unknown) {
+  const checked = rehearseDraft(info, rules);
+  await storeRules(storage, info.fingerprint + '.draft', checked.rules);
+  return checked;
+}
+
+export function campaignPrompt(info: CampaignBuild | CampaignDraft) {
   return [
     'Design a two-player story mod using the Tandem campaign runtime. Return a single JSON object. No prose, code or file paths.',
     'Fields: bindings (array of objects with event and op), guestChoice (boolean), startDelayMs (integer 150..2000), maxDriftMs (integer 30..250).',
@@ -101,14 +135,18 @@ export async function loadCampaign(storage: string, info: CampaignBuild) {
 
 export async function saveCampaign(storage: string, info: CampaignBuild, mod: CampaignMod) {
   const checked = reviewCampaign(info, mod);
+  await storeRules(storage, info.fingerprint + '.tandemcampaign', checked.mod);
+  return checked;
+}
+
+async function storeRules(storage: string, name: string, data: unknown) {
   await mkdir(storage, { recursive: true });
-  const destination = join(storage, info.fingerprint + '.tandemcampaign');
+  const destination = join(storage, name);
   const pending = destination + '.' + randomUUID() + '.tmp';
   try {
-    await writeFile(pending, JSON.stringify(checked.mod, null, 2), { mode: 0o600, flag: 'wx' });
+    await writeFile(pending, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
     await rename(pending, destination);
   } finally { await rm(pending, { force: true }); }
-  return checked;
 }
 
 export async function importCampaign(file: string, info: CampaignBuild) {

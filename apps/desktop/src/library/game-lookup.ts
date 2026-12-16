@@ -62,6 +62,7 @@ export async function lookupGame(id: string, directory: string, fetcher = fetch)
   const remotePlayTogether = categories.some(({ description }) => description.toLowerCase() === 'remote play together');
   const engines = curated ? [curated.engine] : community?.names ?? [];
   const assessment = !platforms.windows ? 'A ficha não indica uma versão Windows.'
+    : curated?.status === 'needs-adaptation' ? 'Ficha de pesquisa. Ainda falta integrar o jogo.'
     : curated ? 'Há uma ficha no Tandem. A instalação ainda depende do build.'
       : !engines.length ? 'Sem evidência suficiente. Identifique a engine e o runtime no build instalado.'
         : engines.some((value) => /unity/i.test(value)) ? 'Candidato a análise. Confirme Unity Mono ou IL2CPP no build.'

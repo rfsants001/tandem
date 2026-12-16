@@ -456,11 +456,12 @@
         <p id="campaign-model-status" role="status"></p>
         <details>
           <summary>O que a IA recebe?</summary>
-          <p>Nome de catálogo, engine, arquitetura e nomes de eventos disponíveis. A seleção do build, os arquivos e os saves ficam no PC. Cada geração válida substitui as regras locais deste build.</p>
+          <p>Nome de catálogo, engine, arquitetura e nomes de eventos disponíveis. Os arquivos e saves ficam no PC. Cada geração válida substitui o rascunho ou as regras locais do build selecionado.</p>
           <p id="campaign-events"></p>
         </details>
         <div class="workflow-controls">
           <button type="button" class="button accent" id="campaign-generate" disabled>Gerar e testar regras</button>
+          <button type="button" class="button" id="campaign-bind" hidden>Usar rascunho neste build</button>
           <button type="button" class="button" id="campaign-import">Importar do outro PC</button>
         </div>
       </section>

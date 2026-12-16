@@ -11,6 +11,7 @@
     reward: 'Recompensa', choice: 'Decisão', travel: 'Troca de mapa', cinematic: 'Cutscene', checkpoint: 'Gravação',
   };
   let selection;
+  let returnFocus;
   let current;
   let epoch = 0;
   let providerRequest = 0;
@@ -18,6 +19,7 @@
 
   function message(error) {
     const text = error?.message?.split('Error: ').pop() || '';
+    if (text.includes('fetch failed')) return 'Provedor indisponível. Confira a conexão e as configurações de IA.';
     return !text || text.length > 240 || /[\\/]|^[A-Z_]+:/.test(text) ? 'Não foi possível concluir. Confira a instalação e o provedor.' : text;
   }
   function controls() {
@@ -25,6 +27,7 @@
     provider.disabled = disabled;
     model.disabled = disabled || !model.value;
     el('generate').disabled = disabled || !model.value;
+    el('bind').disabled = disabled;
     el('import').disabled = disabled;
     el('export').disabled = disabled || !current?.review;
   }
@@ -49,6 +52,8 @@
   }
   function render(review) {
     current.review = review;
+    el('bind').hidden = !current.draftRevision || !!review;
+    el('export').hidden = el('import').hidden = !!current.info.draft;
     el('result').hidden = !review;
     if (!review) return;
     el('revision').textContent = 'Ensaio aprovado · ' + review.revision.slice(0, 12);
@@ -57,7 +62,7 @@
       li.textContent = check;
       return li;
     }));
-    const rules = review.mod.rules;
+    const rules = review.mod?.rules ?? review.rules;
     el('timing').textContent = 'Início em ' + rules.startDelayMs + ' ms · corrigir desvios acima de '
       + rules.maxDriftMs + ' ms · decisões ' + (rules.guestChoice ? 'dos dois, validadas pelo host.' : 'do host.');
     el('bindings').replaceChildren(...rules.bindings.flatMap(({ event, op }) => {
@@ -69,25 +74,29 @@
     }));
   }
 
-  async function openCampaign() {
-    if (!selection || dialog.open) return;
-    const id = selection.id;
+  async function openCampaign(target = selection) {
+    if (!target || dialog.open) return;
+    const id = target.id;
+    returnFocus = id.startsWith('catalog-') ? document.activeElement : el('open');
     const version = ++epoch;
     current = null;
     busy = false;
     el('form').hidden = el('result').hidden = true;
-    el('game').textContent = selection.name;
-    el('build').textContent = 'Conferindo o executável…';
+    el('game').textContent = target.name;
+    el('build').textContent = id.startsWith('catalog-') ? 'Consultando ficha…' : 'Conferindo o executável…';
     el('support').textContent = '';
     feedback.textContent = '';
     dialog.showModal();
     dialog.scrollTop = 0;
     try {
-      const { info, current: saved } = await api.campaignInfo(id);
+      const { info, current: saved, draftRevision } = await api.campaignInfo(id);
       if (epoch !== version) return;
-      current = { id, info };
-      el('build').textContent = [info.engine, info.machine, info.executable, info.build.slice(0, 12)].join(' · ');
-      el('support').textContent = info.events.length
+      current = { id, info, draftRevision };
+      el('build').textContent = info.draft ? info.engine + ' · Rascunho do catálogo · sem executável'
+        : [info.engine, info.machine, info.executable, info.build.slice(0, 12)].join(' · ');
+      el('support').textContent = info.draft
+        ? 'A IA pode propor as regras. Para exportar, instale o jogo e vincule o rascunho ao build na Biblioteca. Jogar exige uma integração nativa.'
+        : info.events.length
         ? 'Inventário encontrado. O jogo precisa de um adaptador que implemente esses eventos.'
         : 'Sem integração nativa verificada. A IA pode criar regras portáteis para ensaio e exportação. Ainda não dá para jogar esta campanha.';
       el('events').textContent = info.events.length ? info.events.join(', ') : 'Nenhum evento nativo informado.';
@@ -119,11 +128,13 @@
       }
       const result = action === 'generate'
         ? await api.generateCampaign(id, info.fingerprint, provider.value, model.value)
+        : action === 'bind' ? await api.bindCampaign(id, info.fingerprint, current.draftRevision)
         : await api.importCampaign(id, info.fingerprint);
       if (epoch !== version) return;
       if (!result) { feedback.textContent = 'Importação cancelada.'; return; }
       render(result);
-      feedback.textContent = 'Módulo validado e salvo neste PC. Nenhum arquivo do jogo foi alterado.';
+      feedback.textContent = info.draft ? 'Rascunho salvo neste PC. Aguardando a instalação do jogo.'
+        : 'Regras salvas neste PC. Nenhum arquivo do jogo foi alterado.';
       el('result').scrollIntoView({ block: 'nearest' });
     } catch (error) {
       if (epoch === version) feedback.textContent = message(error);
@@ -132,11 +143,12 @@
     }
   }
   document.addEventListener('tandem:game-selected', ({ detail }) => {
-    if (selection?.id !== detail?.id && dialog.open) dialog.close();
+    if (selection?.id !== detail?.id && dialog.open && returnFocus === el('open')) dialog.close();
     selection = detail;
     el('open').hidden = !detail?.executable || detail.status === 'unavailable';
   });
-  el('open').addEventListener('click', openCampaign);
+  document.addEventListener('tandem:campaign-draft', ({ detail }) => openCampaign(detail));
+  el('open').addEventListener('click', () => openCampaign());
   el('choice').addEventListener('click', () => {
     document.getElementById('mod-choice-dialog').close();
     openCampaign();
@@ -146,8 +158,16 @@
     epoch++;
     providerRequest++;
     current = null;
-    if (!el('open').hidden) el('open').focus();
+    // A Steam refresh can replace the entire catalog while the model is running.
+    const steamId = returnFocus?.dataset.campaignId;
+    if (steamId && !returnFocus.isConnected) {
+      returnFocus = Array.from(document.querySelectorAll('[data-campaign-id]'))
+        .find(node => node.dataset.campaignId === steamId) ?? document.getElementById('catalog-search');
+      const details = returnFocus.closest('details');
+      if (details) details.open = true;
+    }
+    if (returnFocus?.isConnected && !returnFocus.hidden) returnFocus.focus();
   });
-  for (const action of ['export', 'generate', 'import']) el(action).addEventListener('click', () => execute(action));
+  for (const action of ['export', 'generate', 'import', 'bind']) el(action).addEventListener('click', () => execute(action));
   provider.addEventListener('change', chooseModels);
 })();

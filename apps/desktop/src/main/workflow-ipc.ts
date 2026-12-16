@@ -1,4 +1,7 @@
-import { campaignPrompt, exportCampaign, importCampaign, inspectCampaign, loadCampaign, reviewCampaign, saveCampaign } from '../campaign/authoring.js';
+import {
+  campaignPrompt, catalogCampaign, exportCampaign, importCampaign, inspectCampaign, loadCampaign,
+  loadDraft, rehearseDraft, reviewCampaign, saveCampaign, saveDraft,
+} from '../campaign/authoring.js';
 import { digest, proposal } from '../campaign/rules.js';
 import { AiUsage, limits, type ReportUsage } from '../authoring/ai-usage.js';
 import { tmpdir } from 'node:os';
@@ -450,18 +453,42 @@ export function registerWorkflow(
     pendingCampaigns.add(id);
     try { return await task(); } finally { pendingCampaigns.delete(id); }
   }
+  const campaignId = z.union([LibraryIdSchema, z.string().regex(/^catalog-[1-9]\d{0,9}$/)]);
+  async function campaignSource(id: string, expected?: string) {
+    if (!id.startsWith('catalog-')) return campaignBuild(id, expected);
+    const draft = await catalogCampaign(id, catalog);
+    if (expected && expected !== draft.fingerprint) throw new Error('A ficha mudou. Reabra a campanha.');
+    return draft;
+  }
   register('campaignInfo', async (...args) => {
-    const [id] = z.tuple([LibraryIdSchema]).parse(args);
-    const info = await campaignBuild(id);
-    return { info, current: await loadCampaign(campaignStorage, info) };
+    const [id] = z.tuple([campaignId]).parse(args);
+    const info = await campaignSource(id);
+    if ('draft' in info) return { info, current: await loadDraft(campaignStorage, info) };
+    const current = await loadCampaign(campaignStorage, info);
+    const draft = !current && info.catalogId && !info.events.length
+      ? await loadDraft(campaignStorage, await catalogCampaign(info.catalogId, catalog)).catch(() => null)
+      : null;
+    return { info, current, draftRevision: draft?.revision };
   });
-  register('generateCampaign', async (...args) => {
-    const [id, fingerprint, provider, model] = z.tuple([LibraryIdSchema, digest,
-      z.enum(['ollama', 'codex-account', 'claude-api']), z.string().min(1).max(160)]).parse(args);
+  register('bindCampaign', async (...args) => {
+    const [id, fingerprint, revision] = z.tuple([LibraryIdSchema, digest, digest]).parse(args);
     return protectCampaign(id, async () => {
       const info = await campaignBuild(id, fingerprint);
+      if (!info.catalogId || info.events.length || await loadCampaign(campaignStorage, info)) {
+        throw new Error('Gere as regras diretamente para este build.');
+      }
+      const draft = await loadDraft(campaignStorage, await catalogCampaign(info.catalogId, catalog));
+      if (!draft || draft.revision !== revision) throw new Error('O rascunho mudou. Reabra a campanha.');
+      return saveCampaign(campaignStorage, info, { schema: 'tandem.campaign/1', build: info.build, rules: draft.rules });
+    });
+  });
+  register('generateCampaign', async (...args) => {
+    const [id, fingerprint, provider, model] = z.tuple([campaignId, digest,
+      z.enum(['ollama', 'codex-account', 'claude-api']), z.string().min(1).max(160)]).parse(args);
+    return protectCampaign(id, async () => {
+      const info = await campaignSource(id, fingerprint);
       const prompt = campaignPrompt(info);
-      const mod = await usage.run(provider, model, 'campanha', [fingerprint, prompt], async report => {
+      const generated = await usage.run(provider, model, 'campanha', [fingerprint, prompt], async report => {
         let rules: unknown;
         if (provider === 'ollama') {
           rules = await generateOptions(model, prompt, proposal, fetch, report);
@@ -473,10 +500,12 @@ export function registerWorkflow(
           try { rules = JSON.parse(reply); } catch { throw new Error('A IA não retornou um módulo JSON válido.'); }
         }
         if (!proposal.safeParse(rules).success) throw new Error('A IA enviou regras de campanha incompletas ou inválidas.');
-        return reviewCampaign(info, { schema: 'tandem.campaign/1', build: info.build, rules }).mod;
+        if ('draft' in info) return rehearseDraft(info, rules).rules;
+        return reviewCampaign(info, { schema: 'tandem.campaign/1', build: info.build, rules }).mod.rules;
       });
-      const current = await campaignBuild(id, fingerprint);
-      return saveCampaign(campaignStorage, current, mod);
+      const current = await campaignSource(id, fingerprint);
+      if ('draft' in current) return saveDraft(campaignStorage, current, generated);
+      return saveCampaign(campaignStorage, current, { schema: 'tandem.campaign/1', build: current.build, rules: generated });
     });
   });
   register('exportCampaign', async (...args) => {

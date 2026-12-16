@@ -2,6 +2,8 @@ import { ipcRenderer } from 'electron';
 
 export const workflow = {
   campaignInfo: (id: string) => ipcRenderer.invoke('tandem:workflow.campaignInfo', id),
+  bindCampaign: (id: string, fingerprint: string, revision: string) =>
+    ipcRenderer.invoke('tandem:workflow.bindCampaign', id, fingerprint, revision),
   generateCampaign: (id: string, build: string, provider: string, model: string) =>
     ipcRenderer.invoke('tandem:workflow.generateCampaign', id, build, provider, model),
   exportCampaign: (id: string, build: string, revision: string) =>

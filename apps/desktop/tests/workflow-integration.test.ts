@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { afterEach, expect, it, vi } from 'vitest';
 import { registerWorkflow } from '../src/main/workflow-ipc.js';
+import { operations } from '../src/campaign/rules.js';
 
 type Handler = (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => Promise<unknown>;
 const harness = vi.hoisted(() => ({
@@ -65,6 +66,64 @@ afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true });
   harness.handlers.clear();
   vi.unstubAllGlobals();
+});
+
+it('keeps AI catalog drafts out of installation and rechecks both the selected build and the revision', async () => {
+  root = await mkdtemp(join(tmpdir(), 'tandem-story-'));
+  const resources = join(root, 'resources');
+  const game = join(root, 'game');
+  harness.home = join(root, 'home');
+  harness.data = join(harness.home, 'data');
+  Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resources });
+  for (const dir of [game, harness.data, join(resources, 'catalog')]) await mkdir(dir, { recursive: true });
+  await writeFile(join(resources, 'catalog/discovery.json'), await readFile(join(__dirname, '../../../games/discovery.json')));
+  const exe = join(game, 'Bioshock2HD.exe');
+  const data = Buffer.alloc(256);
+  data.write('MZ');
+  data.writeUInt32LE(128, 60);
+  data.writeUInt32LE(0x4550, 128);
+  data.writeUInt16LE(0x14c, 132);
+  await writeFile(exe, data);
+  const rules = {
+    bindings: operations.map(op => ({ op, event: 'fixture.' + op })),
+    guestChoice: false, startDelayMs: 400, maxDriftMs: 120,
+  };
+  const model = vi.fn(async () => Response.json({ message: { content: JSON.stringify(rules) } }));
+  vi.stubGlobal('fetch', model);
+  const frame = {};
+  const webContents = { mainFrame: frame, send: vi.fn() };
+  const draft = 'catalog-409720';
+  const id = 'steam-409720';
+  registerWorkflow({ webContents } as unknown as BrowserWindow, key => key === id ? game : undefined, 'win32');
+  const invoke = (name: string, ...args: unknown[]) =>
+    harness.handlers.get('tandem:workflow.' + name)!({ sender: webContents, senderFrame: frame }, ...args);
+  const inspect = async (key: string) => await invoke('campaignInfo', key) as {
+    info: { fingerprint: string; build?: string }; draftRevision?: string;
+  };
+  await expect(inspect('catalog-123456789')).rejects.toThrow();
+  const source = await inspect(draft);
+  expect(source.info.build).toBeUndefined();
+  const generated = await invoke('generateCampaign', draft, source.info.fingerprint, 'ollama', 'fixture-model') as {
+    revision: string;
+  };
+  expect(generated).toMatchObject({ rules });
+  expect(await inspect(draft)).toMatchObject({ current: generated });
+  await expect(invoke('exportCampaign', draft, source.info.fingerprint, generated.revision)).rejects.toThrow();
+  await expect(invoke('importCampaign', draft, source.info.fingerprint)).rejects.toThrow();
+  const installed = await inspect(id);
+  expect(installed.draftRevision).toBe(generated.revision);
+  const bind = (fingerprint: string, revision: string) => invoke('bindCampaign', id, fingerprint, revision);
+  await expect(bind(installed.info.fingerprint, hash('old'))).rejects.toThrow('rascunho');
+  data[255] = 1;
+  await writeFile(exe, data);
+  await expect(bind(installed.info.fingerprint, generated.revision)).rejects.toThrow('build');
+  const updated = await inspect(id);
+  const linked = await bind(updated.info.fingerprint, generated.revision);
+  expect(linked).toMatchObject({ mod: { build: updated.info.build, rules } });
+  expect(await inspect(id)).toMatchObject({ current: linked });
+  await expect(bind(updated.info.fingerprint, generated.revision)).rejects.toThrow();
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(await readdir(game)).toEqual(['Bioshock2HD.exe']);
 });
 
 it('takes a synthetic pilot from AI review through VPN multiplayer and a reversible install', async () => {

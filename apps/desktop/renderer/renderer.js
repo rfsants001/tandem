@@ -162,6 +162,16 @@ function renderCatalog() {
       });
       more.append(button);
     } else more.append(node('p', 'Jogo não detectado neste PC.'));
+    if (!game.installed?.executable && game.steamId && window.tandem?.workflow?.campaignInfo) {
+      const draft = node('button', 'Planejar campanha com IA', 'button');
+      draft.type = 'button';
+      draft.setAttribute('aria-haspopup', 'dialog');
+      draft.dataset.campaignId = game.steamId;
+      draft.addEventListener('click', () => document.dispatchEvent(new CustomEvent('tandem:campaign-draft', {
+        detail: { id: 'catalog-' + game.steamId, name: game.name },
+      })));
+      more.append(draft);
+    }
     title.append(more);
     item.append(title, ...Object.keys(catalogFeatures).map((id) => {
       const value = game.matrix[id] || 'unknown';
