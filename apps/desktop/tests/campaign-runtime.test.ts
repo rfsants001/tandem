@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { operations, readMod } from '../src/campaign/rules.js';
-import { createGuest, createHost } from '../src/campaign/runtime.js';
+import { createGuest, createHost, type Checkpoint } from '../src/campaign/runtime.js';
 import { rehearse } from '../src/campaign/rehearsal.js';
 
 const connection = { build: 'a'.repeat(64), revision: 'b'.repeat(64), run: 'session-a' };
@@ -12,7 +12,7 @@ const mod = readMod({
   },
 });
 function pair() {
-  const engine = { reconcile: vi.fn(() => true), authorize: vi.fn(() => true), persist: vi.fn(() => true) };
+  const engine = { reconcile: vi.fn(() => true), authorize: vi.fn(() => true), persist: vi.fn<(save: Checkpoint) => boolean>(() => true) };
   const host = createHost(mod, connection, engine, 'one');
   const guest = createGuest(mod, connection, { isolateGuest: () => true, reconcile: () => true });
   function start(now: number) {
@@ -77,6 +77,56 @@ describe('campaign protocol', () => {
     expect(guest.receive(old)).toBe(false);
     expect(guest.cue(6700, 0)).toBeNull();
     expect(host.local({ event: 'game.cinematic', id: 'intro' })).toBe(false);
+  });
+  it('fails closed while disconnect cannot pause the engine and requires a fresh load barrier', () => {
+    const { host, guest, start, engine } = pair();
+    const action = { event: 'game.objective', id: 'step' };
+    const queued = guest.request(action);
+    engine.reconcile.mockReturnValueOnce(false);
+    expect(host.disconnect(1)).toBe(false);
+    expect(host.local(action)).toBe(false);
+    expect(host.remote(queued)).toBe(false);
+    expect(host.local({ event: 'game.checkpoint', id: 'save' })).toBe(false);
+    expect(host.disconnect(2)).toBe(true);
+    expect(host.remote(queued)).toBe(false);
+    start(5);
+    expect(host.local(action)).toBe(true);
+  });
+  it('rejects ledger rewrites, duplicate facts, contradictory outcomes and invalid travel on restore', () => {
+    const { host, guest, engine } = pair();
+    host.local({ event: 'game.spawn', id: 'item' });
+    const current = host.snapshot();
+    expect(guest.receive(current)).toBe(true);
+    const next = { ...current, seq: current.seq + 1 };
+    const item = { kind: 'spawn', id: 'item' } as const;
+    for (const state of [
+      { ...current.state, facts: [item, item] },
+      { ...current.state, facts: [{ ...item, kind: 'collect' as const }] },
+      { ...current.state, facts: [item, { ...item, kind: 'collect' as const }, { ...item, kind: 'defeat' as const }] },
+      { ...current.state, generation: 1 },
+      { ...current.state, generation: 1, facts: [item, { id: 'travel', kind: 'travel' as const, value: 'other' }] },
+    ]) {
+      expect(guest.receive({ ...next, state })).toBe(false);
+      expect(() => createHost(mod, connection, engine, 'one', { revision: connection.revision, state })).toThrow();
+    }
+    expect(guest.receive({ ...next, state: { ...current.state, facts: [] } })).toBe(false);
+    expect(guest.receive(null)).toBe(false);
+    host.local({ event: 'game.collect', id: 'item' });
+    expect(guest.receive(host.snapshot())).toBe(true);
+  });
+  it('persists each checkpoint request once, including after reload, then permits later progress', () => {
+    const { host, engine } = pair();
+    const checkpoint = { event: 'game.checkpoint', id: 'save' };
+    expect(host.local(checkpoint)).toBe(true);
+    expect(host.local(checkpoint)).toBe(false);
+    const save = vi.mocked(engine.persist).mock.calls.at(0)![0];
+    const restored = createHost(mod, { ...connection, run: 'new' }, engine, 'one', save);
+    restored.localReady(0, 1);
+    restored.remoteReady({ run: 'new', revision: connection.revision, seq: 0 }, 1);
+    expect(restored.local(checkpoint)).toBe(false);
+    expect(restored.local({ event: 'game.objective', id: 'next' })).toBe(true);
+    expect(restored.local(checkpoint)).toBe(true);
+    expect(engine.persist).toHaveBeenCalledTimes(2);
   });
   it('rejects foreign builds, sessions and revisions and checks host-side gameplay permission', () => {
     const { host, guest, engine } = pair();

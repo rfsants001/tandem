@@ -8,7 +8,21 @@ const fact = z.strictObject({
 });
 const progress = z.strictObject({
   scene: key, generation: tick, facts: z.array(fact).max(50000),
-});
+}).refine(({ scene, generation, facts }) => {
+  const seen = new Set<string>();
+  let moves = 0;
+  let lastScene;
+  for (const { kind, id, value } of facts) {
+    if (seen.has(kind + ':' + id)) return false;
+    if ((kind === 'choice' || kind === 'travel') !== (value !== undefined)) return false;
+    if (kind === 'collect' || kind === 'defeat') {
+      if (!seen.has('spawn:' + id) || seen.has('collect:' + id) || seen.has('defeat:' + id)) return false;
+    }
+    if (kind === 'travel') { moves++; lastScene = value; }
+    seen.add(kind + ':' + id);
+  }
+  return generation === moves && (!moves || scene === lastScene);
+}, 'Progresso de campanha inconsistente.');
 const movie = z.strictObject({
   id: key, phase: z.enum(['loading', 'playing', 'paused', 'ending']),
   offset: tick, start: tick, skip: z.boolean(),
@@ -16,8 +30,13 @@ const movie = z.strictObject({
 const frame = z.strictObject({
   run: key, revision: digest, seq: tick, state: progress,
   waiting: z.boolean(), movie: movie.nullable(),
+}).refine(({ waiting, movie, state }) => {
+  if (!movie) return true;
+  if (!waiting && movie.phase !== 'playing' && movie.phase !== 'paused') return false;
+  if ((waiting && movie.phase === 'playing') || (movie.skip && movie.phase !== 'ending')) return false;
+  return !state.facts.some(f => f.kind === 'cinematic' && f.id === movie.id);
 });
-const checkpoint = z.strictObject({ revision: digest, state: progress });
+const checkpoint = z.strictObject({ revision: digest, state: progress, lastRequest: key.optional() });
 const request = z.strictObject({
   run: key, revision: digest, seq: tick, action: intent,
 });
@@ -75,23 +94,39 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
   const mod = connect(raw, connection);
   if (bridge.isolateGuest() !== true) throw new Error('Gravação local do convidado ainda ativa.');
   let current: Frame | undefined;
+  let applying = false;
   return {
     receive(payload: unknown) {
-      const next = frame.parse(payload);
+      if (applying) return false;
+      const result = frame.safeParse(payload);
+      if (!result.success) return false;
+      const next = result.data;
       if (!accepts(next, connection) || (current && current.seq >= next.seq)) return false;
-      if (bridge.reconcile(structuredClone(next)) !== true) return false;
-      current = next;
-      return true;
+      // Progress within a session is append-only. A save reload requires a fresh run.
+      if (current) {
+        const old = current.state;
+        if (old.generation === next.state.generation && old.scene !== next.state.scene) return false;
+        if (old.facts.some(({ kind, id, value }, index) => {
+          const row = next.state.facts[index];
+          return !row || row.kind !== kind || row.id !== id || row.value !== value;
+        })) return false;
+      }
+      applying = true;
+      try {
+        if (bridge.reconcile(structuredClone(next)) !== true) return false;
+        current = next;
+        return true;
+      } finally { applying = false; }
     },
     request(input: Intent) {
-      if (!current || current.waiting || current.movie) return null;
+      if (applying || !current || current.waiting || current.movie) return null;
       const action = resolveEvent(mod, input);
       if (!action || !guestAllowed(action.op, mod.rules.guestChoice)) return null;
       return { run: current.run, revision: current.revision, seq: current.seq, action: intent.parse(input) };
     },
     // Only acknowledge the exact frame after the engine reports the load / end has completed.
     acknowledge(seq: number) {
-      if (!current?.waiting || current.seq !== seq) return null;
+      if (applying || !current?.waiting || current.seq !== seq) return null;
       return { run: current.run, revision: current.revision, seq };
     },
     cue(now: number, localPosition: number) {
@@ -114,18 +149,24 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
   });
   let ready = new Set<Actor>();
   let updating = false;
+  let suspended = false;
+  let lastRequest = saved?.lastRequest;
   if (bridge.reconcile(structuredClone(state)) !== true) throw new Error('Mundo do anfitrião indisponível.');
 
   // Callbacks may cause the game to emit events again. Never accept a nested write.
-  function commit(next: Frame, save = false) {
+  function commit(next: Frame, saveId?: string) {
     if (updating) return false;
     updating = true;
     try {
       next.seq = state.seq + 1;
       const validated = frame.parse(next);
-      if (save) {
-        if (bridge.persist({ revision: state.revision, state: structuredClone(state.state) }) !== true) return false;
-      } else if (bridge.reconcile(structuredClone(validated)) !== true) return false;
+      if (saveId) {
+        if (bridge.persist({ revision: state.revision, state: structuredClone(state.state), lastRequest: saveId }) !== true) return false;
+        lastRequest = saveId;
+      } else {
+        if (bridge.reconcile(structuredClone(validated)) !== true) return false;
+        if (validated.state.facts.length !== state.state.facts.length) lastRequest = undefined;
+      }
       state = validated;
       ready = new Set();
       return true;
@@ -133,13 +174,13 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
   }
 
   function apply(actor: Actor, input: unknown) {
-    if (updating || state.waiting || state.movie) return false;
+    if (updating || suspended || state.waiting || state.movie) return false;
     const action = resolveEvent(mod, input);
     if (!action) return false;
     const { op, id, value } = action;
     if (actor === 'guest' && !guestAllowed(op, mod.rules.guestChoice)) return false;
     const exists = (kind: Operation) => state.state.facts.some(x => x.id === id && x.kind === kind);
-    if (exists(op)) return false;
+    if (exists(op) || (op === 'checkpoint' && lastRequest === id)) return false;
     if ((op === 'collect' || op === 'defeat') && (!exists('spawn') || exists('collect') || exists('defeat'))) return false;
     if (op !== 'checkpoint' && state.state.facts.length >= 50000) return false;
     updating = true;
@@ -147,7 +188,7 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
       if (bridge.authorize(actor, { ...action }) !== true) return false;
     } finally { updating = false; }
     const next = structuredClone(state);
-    if (op === 'checkpoint') return commit(next, true);
+    if (op === 'checkpoint') return commit(next, id);
     if (op === 'cinematic') {
       next.waiting = true;
       next.movie = { id, phase: 'loading', start: 0, offset: 0, skip: false };
@@ -163,7 +204,7 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
   }
 
   function signal(actor: Actor, seq: number, now: number) {
-    if (updating || !state.waiting || seq !== state.seq) return false;
+    if (updating || suspended || !state.waiting || seq !== state.seq) return false;
     tick.parse(now);
     ready.add(actor);
     if (ready.size < 2) return true;
@@ -193,7 +234,7 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
       return r.success && accepts(state, r.data) && signal('guest', r.data.seq, now);
     },
     control(command: 'pause' | 'resume' | 'skip' | 'end', now: number) {
-      if (updating || state.waiting || !state.movie) return false;
+      if (updating || suspended || state.waiting || !state.movie) return false;
       tick.parse(now);
       const next = structuredClone(state);
       const m = next.movie!;
@@ -211,6 +252,9 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
       return commit(next);
     },
     disconnect(now: number) {
+      // A failed game-side pause must not let either player keep changing the world.
+      suspended = true;
+      ready.clear();
       tick.parse(now);
       const next = structuredClone(state);
       next.waiting = true;
@@ -218,8 +262,10 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
         next.movie.offset = position(next.movie, now);
         next.movie.phase = 'loading';
       }
-      return commit(next);
+      const paused = commit(next);
+      suspended = !paused;
+      return paused;
     },
-    cue: (now: number, localPosition: number) => movieCue(state, now, localPosition, mod.rules.maxDriftMs),
+    cue: (now: number, localPosition: number) => suspended ? null : movieCue(state, now, localPosition, mod.rules.maxDriftMs),
   };
 }
