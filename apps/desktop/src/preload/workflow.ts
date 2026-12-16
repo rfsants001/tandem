@@ -3,6 +3,8 @@ import { ipcRenderer } from 'electron';
 export const workflow = {
   campaignInfo: (id: string) => ipcRenderer.invoke('tandem:workflow.campaignInfo', id),
   nativeInfo: (id: string, build: string) => ipcRenderer.invoke('tandem:workflow.nativeInfo', id, build),
+  previewNative: (id: string, build: string, signature: string, archiveId: string) =>
+    ipcRenderer.invoke('tandem:workflow.previewNative', id, build, signature, archiveId),
   generateNative: (id: string, build: string, signature: string, provider: string, model: string) =>
     ipcRenderer.invoke('tandem:workflow.generateNative', id, build, signature, provider, model),
   exportNative: (id: string, build: string, signature: string, revision: string) =>

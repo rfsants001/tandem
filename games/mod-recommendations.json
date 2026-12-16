@@ -1,6 +1,32 @@
 {
   "entries": [
     {
+      "id": "bioshock-2-together-legacy",
+      "name": "BioShock 2 Together (Legacy Hotfix)",
+      "version": "0.77 (arquivo 2)",
+      "source": "https://www.nexusmods.com/bioshock/mods/214?tab=files&file_id=735",
+      "steamIds": ["409720"],
+      "executables": ["Bioshock2HD.exe"],
+      "supportedExecutable": "Bioshock2HD.exe",
+      "releases": [],
+      "connection": {
+        "mode": "steam-friends",
+        "join": "Convite pela lista de amigos da Steam ou conexão direta por LAN (UDP 27015)"
+      },
+      "dependencies": [
+        { "name": "Steam", "delivery": "separate" },
+        { "name": "BS1SDK.dll e winmm.dll", "delivery": "bundled" }
+      ],
+      "scriptReview": {
+        "program": "Build/Final/Bioshock2HD.exe",
+        "buildLabel": "1.0.29853 · Steam 27329463",
+        "build": "4ed92c550254a0d31822e3edb0d65b838dd5bdf1a23fa20e5003beaf59b384a0",
+        "original": "44238308d2f1acb2b4d37504b1f60ec8ab99dbcb8a11296bade6a5d270459467",
+        "archive": "a73e01b4e534ba9929d85f6bed45c15620c18c2d729853a354d56c877b86a67c",
+        "script": "BioShock 2 Remastered/Build/Final/BakedScripts/pc/ShockGame.U"
+      }
+    },
+    {
       "id": "skyrim-together-reborn",
       "name": "Skyrim Together Reborn",
       "version": "1.8.4",

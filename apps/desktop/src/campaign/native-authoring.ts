@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { storeRules, type CampaignBuild } from './authoring.js';
 import { channels, decodeTable, encodeRoutes, hash, routing, type Channel, type NativeTable } from './native-map.js';
 import { scanScripts } from './unreal-index.js';
+import type { ArchiveIndex } from './native-archive.js';
 import { managedScripts } from './managed-index.js';
 
 const groups: Record<Channel, RegExp> = {
@@ -44,13 +45,22 @@ export function indexSurface(info: CampaignBuild, packages: Module[]) {
   return { fingerprint, modules, candidates, count: symbols.length };
 }
 
-export async function nativeSurface(root: string, info: CampaignBuild) {
+export async function nativeSurface(root: string, info: CampaignBuild, preview?: ArchiveIndex) {
   if (!['x86', 'x64'].includes(info.machine)) throw new Error('Arquitetura sem compilador nativo disponível.');
   const packages = info.events.length
     ? [{ name: 'SDK', digest: hash(info.events), symbols: info.events.map((name, i) => ({ name, id: i + 1 })) }]
     : /Unity.*Mono/i.test(info.engine) ? await managedScripts(root, info.executable)
     : await scanScripts(root);
-  return indexSurface(info, packages);
+  if (!preview) return indexSurface(info, packages);
+  const i = packages.findIndex(p => p.name === preview.patch.name && p.digest === preview.original);
+  if (i < 0 || info.events.length || !info.engine.startsWith('Unreal')) {
+    throw new Error('O script original mudou. Confira o mod novamente.');
+  }
+  packages[i] = preview.patch;
+  const surface = indexSurface(info, packages);
+  // A preview must never be mistaken for the installed game, even if scripts match.
+  surface.fingerprint = hash(['archive-preview/v1', preview.archive, surface.fingerprint]);
+  return surface;
 }
 type Surface = ReturnType<typeof indexSurface>;
 

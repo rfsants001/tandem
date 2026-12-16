@@ -1,7 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { archiveOptions, inspectArchive } from '../src/campaign/native-archive.js';
 import { compileRoutes, currentNative, indexSurface, nativePrompt, nativeSurface, readNative, saveNative, verifyRoutes } from '../src/campaign/native-authoring.js';
 import { channels, encodeRoutes, hash } from '../src/campaign/native-map.js';
 import { scriptFunctions } from '../src/campaign/unreal-index.js';
@@ -34,6 +36,84 @@ function makePackage() {
   header.writeUInt32LE(36 + names.length, 32);
   return Buffer.concat([header, names, imports, entries]);
 }
+
+const checksum = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+
+it('keeps the script preview separate from the installed game and rechecks every build', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tandem-preview-'));
+  try {
+    const installed = makePackage();
+    const changed = Buffer.from(installed);
+    changed.write('Spawn', changed.indexOf(Buffer.from('Equip','utf16le')), 'utf16le');
+    const dir = join(root, 'System');
+    await mkdir(dir);
+    const game = join(dir,'SampleGame.u');
+    await writeFile(game, installed);
+    const file = join(root,'package.7z');
+    const bytes = Buffer.from('fixture archive');
+    await writeFile(file, bytes);
+    const pin = { program: 'private.exe', buildLabel: 'local', build: build.build, original: checksum(installed),
+      archive: checksum(bytes), script: 'Game/System/SampleGame.u' };
+    const entry = { id: 'demo', name: 'Example', version: '2', source: 'https://example.com/mod', steamIds: ['12'],
+      executables: ['private.exe'], supportedExecutable: 'private.exe', releases: [], dependencies: [],
+      connection: {mode:'steam-friends', join:'friends'}, scriptReview: pin };
+    const catalog = join(root, 'mod-recommendations.json');
+    await writeFile(catalog, JSON.stringify({ entries:[entry] }));
+    const base = await nativeSurface(root, build);
+    expect(await archiveOptions(root, build, base.modules)).toHaveLength(1);
+    expect(await archiveOptions(root, {...build, build:hash('other')}, base.modules)).toEqual([]);
+    expect(await archiveOptions(root, build, [{name:'SampleGame', digest:hash('other')}])).toEqual([]);
+    let cleaned = '';
+    let checked = false;
+    const index = await inspectArchive(file, pin, async copy => {
+      expect(copy).not.toBe(file);
+      expect(await readFile(copy)).toEqual(bytes);
+      cleaned = copy;
+      checked = true;
+    }, async (copy, member) => {
+      expect(checked).toBe(true);
+      expect(copy).toBe(cleaned);
+      expect(member).toBe(pin.script);
+      return changed;
+    });
+    await expect(stat(cleaned)).rejects.toMatchObject({code:'ENOENT'});
+    expect(await readFile(game)).toEqual(installed);
+    const overlay = await nativeSurface(root, build, index);
+    expect(base.candidates.map(c => c.op)).toEqual(['equip']);
+    expect(overlay.candidates.map(c => c.op)).toEqual(['spawn']);
+    const table = compileRoutes(build, overlay, {routes:[{slot:0,op:'spawn'}],sampleHz:30,bufferMs:100});
+    expect(() => verifyRoutes(build,base,table)).toThrow();
+    expect(nativePrompt(build,overlay)).not.toContain(pin.archive);
+    expect(nativePrompt(build,overlay)).not.toContain(pin.script);
+    await writeFile(game,changed);
+    await expect(nativeSurface(root,build,index)).rejects.toThrow('original');
+    expect((await nativeSurface(root,build)).fingerprint).not.toBe(overlay.fingerprint);
+    await writeFile(catalog,JSON.stringify({entries:[{...entry,scriptReview:{...pin,script:'../SampleGame.u'}}]}));
+    await expect(archiveOptions(root,build,base.modules)).rejects.toThrow();
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+it('rejects wrong, replaced, unscanned and malformed archive content before using any symbols', async () => {
+  const dir = await mkdtemp(join(tmpdir(),'tandem-untrusted-'));
+  try {
+    const data = Buffer.from('known content');
+    const file = join(dir,'f.zip');
+    const pin = { program:'private.exe', buildLabel:'local', build:build.build, original:hash('game'),
+      archive:checksum(data), script:'Game/System/Sample.u' };
+    const scan = vi.fn(async () => {});
+    const extract = vi.fn(async () => Buffer.from('invalid'));
+    await writeFile(file,Buffer.from('other content'));
+    await expect(inspectArchive(file,pin,scan,extract)).rejects.toThrow('SHA-256');
+    expect(scan).not.toHaveBeenCalled();
+    await writeFile(file,data);
+    await expect(inspectArchive(file,pin,async () => {throw Error('scan failure');},extract)).rejects.toThrow('scan failure');
+    await expect(inspectArchive(file,pin,copy=>writeFile(copy,'other content'),extract)).rejects.toThrow('mudou');
+    expect(extract).not.toHaveBeenCalled();
+    await expect(inspectArchive(file,pin,scan,extract)).rejects.toThrow('Unreal');
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(await readFile(file)).toEqual(data);
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
 
 it('reads function exports and owner names without treating every string in the package as an event', () => {
   const data = makePackage();

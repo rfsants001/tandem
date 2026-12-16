@@ -5,6 +5,7 @@ import {
 import { digest, proposal } from '../campaign/rules.js';
 import { compileRoutes, currentNative, exportNative, nativePrompt, nativeSurface, readNative, saveNative } from '../campaign/native-authoring.js';
 import { hash as nativeRevision, routing } from '../campaign/native-map.js';
+import { archiveOptions, inspectArchive, type ArchiveIndex } from '../campaign/native-archive.js';
 import { AiUsage, limits, type ReportUsage } from '../authoring/ai-usage.js';
 import { tmpdir } from 'node:os';
 import { cleanProfiles, GameMarker, isRunning, type TrackedGame } from '../online/session-guard.js';
@@ -494,18 +495,44 @@ export function registerWorkflow(
       : await generateClaude(token!, model, prompt, report);
     try { return JSON.parse(reply); } catch { throw new Error('A IA não retornou um módulo JSON válido.'); }
   }
+  // Keep only the parsed identifiers for the active preview, never the DLLs or archive path.
+  let preview: { id: string; signature: string; index: ArchiveIndex } | undefined;
   async function nativeBuild(id: string, fingerprint: string, expected?: string) {
     const target = await selectedTarget(id);
     const info = await inspectCampaign(target, id, catalog);
     if (info.fingerprint !== fingerprint) throw new Error('O build mudou. Reabra a campanha.');
-    const surface = await nativeSurface(target, info);
+    const index = preview?.id === id && preview.signature === expected ? preview.index : undefined;
+    const surface = await nativeSurface(target, info, index);
     if (expected && expected !== surface.fingerprint) throw new Error('Os scripts mudaram. Reabra a campanha.');
     return { info, surface, target };
   }
   register('nativeInfo', async (...args) => {
     const [id, build] = z.tuple([LibraryIdSchema, digest]).parse(args);
     const { info, surface } = await nativeBuild(id, build);
-    return currentNative(campaignStorage, info, surface);
+    const choices = await archiveOptions(catalog, info, surface.modules);
+    const archives = choices.map(({ id, name, version, source }) => ({ id, name, version, source }));
+    return { ...await currentNative(campaignStorage, info, surface), archives };
+  });
+  register('previewNative', async (...args) => {
+    const [id, build, signature, archiveId] = z.tuple([LibraryIdSchema, digest, digest, z.string().max(100)]).parse(args);
+    return protectCampaign(id, async () => {
+      const { info, surface } = await nativeBuild(id, build);
+      if (surface.fingerprint !== signature) throw new Error('Os scripts mudaram. Reabra a campanha.');
+      const options = await archiveOptions(catalog, info, surface.modules);
+      const choice = options.find(item => item.id === archiveId);
+      if (!choice) throw new Error('Nenhum arquivo oficial cadastrado para este build.');
+      const file = await dialog.showOpenDialog(window, {
+        title: choice.name + ' · ' + choice.version, properties: ['openFile'],
+        filters: [{ name: 'Pacote original do publicador', extensions: ['zip', '7z', 'rar'] }],
+      });
+      if (file.canceled || !file.filePaths[0]) return null;
+      const index = await inspectArchive(file.filePaths[0], choice.pin, scanPayload);
+      const fresh = await nativeBuild(id, build, signature);
+      const inspected = await nativeSurface(fresh.target, fresh.info, index);
+      const data = await currentNative(campaignStorage, fresh.info, inspected);
+      preview = { id, signature: inspected.fingerprint, index };
+      return data;
+    });
   });
   register('generateNative', async (...args) => {
     const [id, build, signature, provider, model] = z.tuple([LibraryIdSchema, digest, digest,

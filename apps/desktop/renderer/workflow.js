@@ -543,8 +543,9 @@
     }
     if (mod.connection) {
       const line = document.createElement('p');
-      line.textContent = (mod.connection.mode === 'direct' ? 'Conexão direta' : 'Servidor dedicado')
-        + ' · ' + mod.connection.port + '/' + mod.connection.transport.toUpperCase() + ' · ' + mod.connection.join;
+      line.textContent = mod.connection.mode === 'steam-friends' ? mod.connection.join
+        : (mod.connection.mode === 'direct' ? 'Conexão direta' : 'Servidor dedicado')
+          + ' · ' + mod.connection.port + '/' + mod.connection.transport.toUpperCase() + ' · ' + mod.connection.join;
       item.append(line);
     }
     item.append(officialModLink(mod.source));
@@ -581,6 +582,7 @@
       const install = document.createElement('p');
       install.textContent = mod.id === 'skyrim-together-reborn'
         ? 'Use o painel Skyrim Together na Biblioteca para conferir as dependências e revisar o ZIP.'
+        : mod.canReview ? 'Em Campanha, confira o arquivo do mod antes de gerar vínculos com a IA. A análise não instala o mod.'
         : 'A instalação exige um pacote aprovado para este build.';
       item.append(install);
       return item;
@@ -596,7 +598,8 @@
       const index = choice.mods.findIndex(({ slug, version }) => slug + '@' + version === result.id);
       const recommendation = index >= 0 ? choice.mods[index] : choice.external.find((mod) => mod.id === result.id);
       if (index >= 0) at('mod-choice-list').querySelectorAll('input')[index].checked = true;
-      const text = recommendation ? 'A IA indicou ' + recommendation.name + '. '
+      const text = recommendation
+        ? result.explanation.includes(recommendation.name) ? 'A IA recomenda este mod. ' : 'A IA indicou ' + recommendation.name + '. '
         : result.suggestion ? 'Sugestão sem verificação: ' + result.suggestion + '. ' : '';
       at('mod-ai-result').textContent = text + result.explanation;
     } catch (error) {
@@ -635,6 +638,7 @@
     at('export-integration-kit').hidden = !result.projectKit;
     at('confirm-mod-choice').textContent = action === 'draft' ? 'Planejar teste com este mod' : 'Revisar mod selecionado';
     at('mod-choice-summary').textContent = found ? 'Escolha o pacote que você quer usar.'
+      : modChoices.external.some(mod => mod.canReview) ? 'Há um mod para análise. A instalação automática ainda não foi validada.'
       : result.hasOtherBuild ? 'Os pacotes encontrados correspondem a outro build deste jogo.'
         : 'Nenhum pacote aprovado para este build foi encontrado.';
     at('mod-choice-status').textContent = result.projectKit

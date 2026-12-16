@@ -31,6 +31,8 @@
     el('native-generate').disabled = disabled || !model.value || !current?.native?.options;
     el('native-import').disabled = disabled || !current?.native?.options;
     el('native-export').disabled = disabled || !current?.native?.current;
+    el('native-preview').disabled = disabled || !current?.archives?.length;
+    el('native-options').disabled = disabled || !!current?.preview;
     el('bind').disabled = disabled;
     el('import').disabled = disabled;
     el('export').disabled = disabled || !current?.review;
@@ -79,6 +81,17 @@
   }
 
   function renderNative(data) {
+    if (data.archives) {
+      current.archives = data.archives;
+      current.preview = null;
+      el('native-options').replaceChildren(...data.archives.map(a => new Option(a.name + ' · versão ' + a.version, a.id)));
+      el('native-archive').hidden = !data.archives.length || !api.previewNative;
+      updateSource();
+    }
+    el('native-preview').textContent = current.preview ? 'Voltar ao jogo instalado' : 'Conferir arquivo do mod';
+    el('native-mode').textContent = current.preview
+      ? 'Prévia do mod · SHA-256 conferido e verificação do Defender concluída. Somente o script foi lido. Compatibilidade em jogo pendente.'
+      : 'Analisando o jogo instalado. Selecione o arquivo original para conferir o SHA-256 e analisar os scripts sem instalar nem executar o mod.';
     current.native = data;
     const table = data.current;
     el('native-index').textContent = data.count ? data.count.toLocaleString('pt-BR') + ' funções · '
@@ -107,6 +120,12 @@
     }
     controls();
   }
+  function updateSource() {
+    const option = current?.archives?.find(a => a.id === el('native-options').value);
+    if (option) el('native-source').href = option.source;
+    else el('native-source').removeAttribute('href');
+  }
+  el('native-options').addEventListener('change', updateSource);
   async function analyzeNative(version, id, info) {
     if (!api.nativeInfo || info.draft) return;
     el('native').hidden = false;
@@ -128,10 +147,23 @@
     status.textContent = action === 'generate' ? 'Analisando funções com IA…' : 'Conferindo o build e os scripts…';
     try {
       const args = [id, info.fingerprint, native.fingerprint];
+      if (action === 'preview') {
+        const restore = current.preview;
+        const option = el('native-options').value;
+        status.textContent = restore ? 'Lendo o jogo instalado…' : 'Conferindo o pacote e verificando com o Microsoft Defender…';
+        const result = restore ? await api.nativeInfo(id, info.fingerprint) : await api.previewNative(...args, option);
+        if (epoch !== version) return;
+        if (!result) { status.textContent = 'Análise cancelada. O mapa anterior foi preservado.'; return; }
+        current.preview = restore ? null : option;
+        renderNative(result);
+        status.textContent = restore ? 'Jogo instalado selecionado.' : 'Prévia pronta. Você pode gerar um mapa com IA ou importar o mapa do outro PC.';
+        return;
+      }
       if (action === 'export') {
         const folder = await api.exportNative(...args, native.revision);
         if (epoch === version) status.textContent = folder ? 'Exportado em ' + folder
-          + '. No segundo PC, importe apenas campaign.tandemnative. Nenhum arquivo foi instalado.' : 'Exportação cancelada.';
+          + (current.preview ? '. No PC 2, confira o mesmo mod e importe apenas campaign.tandemnative.' :
+            '. No segundo PC, importe apenas campaign.tandemnative. Nenhum arquivo foi instalado.') : 'Exportação cancelada.';
         return;
       }
       const data = action === 'generate' ? await api.generateNative(...args, provider.value, model.value)
@@ -153,6 +185,7 @@
     current = null;
     busy = false;
     el('form').hidden = el('result').hidden = el('native').hidden = true;
+    el('native-archive').hidden = true;
     el('native-export').hidden = el('native-review').hidden = true;
     el('native-review').open = false;
     for (const key of ['native-summary', 'native-gaps', 'native-feedback']) el(key).textContent = '';
@@ -243,7 +276,7 @@
     if (returnFocus?.isConnected && !returnFocus.hidden) returnFocus.focus();
   });
   for (const action of ['export', 'generate', 'import', 'bind']) el(action).addEventListener('click', () => execute(action));
-  for (const action of ['generate', 'import', 'export']) {
+  for (const action of ['generate', 'import', 'export', 'preview']) {
     el('native-' + action).addEventListener('click', () => nativeAction(action));
   }
   provider.addEventListener('change', chooseModels);
