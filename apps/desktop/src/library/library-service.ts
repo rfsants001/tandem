@@ -102,7 +102,8 @@ export async function findExecutables(directory: string, name: string): Promise<
   const title = normalized(name);
   const rank = (path: string) => {
     const stem = normalized(basename(path, '.exe'));
-    return (stem === title ? 0 : stem.startsWith(title) ? 1 : 2) + (path.includes('/') ? 3 : 0);
+    const mode = /(?:^|\/)(?:MP|Multiplayer|DedicatedServer)\//i.test(path) ? 12 : 0;
+    return mode + (stem === title ? 0 : stem.startsWith(title) ? 1 : 2) + (path.includes('/') ? 3 : 0);
   };
   return candidates.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)).slice(0, 12);
 }

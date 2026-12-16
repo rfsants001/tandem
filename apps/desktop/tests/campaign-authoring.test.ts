@@ -1,5 +1,7 @@
 import { beforeEach, afterEach, expect, it } from 'vitest';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { findExecutables } from '../src/library/library-service.js';
 import { tmpdir } from 'node:os';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { campaignPrompt, importCampaign, inspectCampaign, loadCampaign, reviewCampaign, saveCampaign } from '../src/campaign/authoring.js';
@@ -28,6 +30,8 @@ it.each([
   ['409720', 'Build/Final', 'Bioshock2HD.exe', 0x8664, 'BioShock 2: Legacy Edition'],
   ['409710', 'Build/Final', 'BioshockHD.exe', 0x8664, 'BioShock: Legacy Edition'],
   ['8870', 'Binaries/Win32', 'BioShockInfinite.exe', 0x14c, 'BioShock Infinite: Legacy Edition'],
+  ['8850', 'SP/Builds/Binaries', 'Bioshock2.exe', 0x14c, 'BioShock 2'],
+  ['7670', 'Builds/Release', 'Bioshock.exe', 0x14c, 'BioShock'],
 ] as const)('identifies the campaign build for Steam %s using synthetic files, never a launcher alone', async (id, folder, file, machine, title) => {
   await writeFile(join(root, 'LauncherPatcher.exe'), exe(machine));
   await expect(inspectCampaign(root, 'steam-' + id, catalog)).rejects.toThrow('não encontrado');
@@ -51,6 +55,20 @@ it.each([
   const updated = await inspectCampaign(root, 'steam-' + id, catalog);
   expect(await loadCampaign(storage, updated)).toBeNull();
   await expect(importCampaign(saved, updated)).rejects.toThrow('mudou');
+});
+
+it('never selects the multiplayer executable when both modes use the same name', async () => {
+  const target = 'Builds/Binaries/Bioshock2.exe';
+  const load = () => inspectCampaign(root, 'steam-8850', catalog);
+  await mkdir(join(root, 'MP/Builds/Binaries'), { recursive: true });
+  await writeFile(join(root, 'MP', target), exe(0x14c, 1));
+  await expect(load()).rejects.toThrow('não encontrado');
+  const sp = exe(0x14c, 2);
+  await mkdir(join(root, 'SP/Builds/Binaries'), { recursive: true });
+  await writeFile(join(root, 'SP', target), sp);
+  expect((await findExecutables(root, 'BioShock 2'))[0]).toBe('SP/' + target);
+  expect((await load()).build).toEqual(createHash('sha256').update(sp).digest('hex'));
+  await expect(inspectCampaign(root, 'steam-409720', catalog)).rejects.toThrow('não encontrado');
 });
 
 it('accepts a distinct game and pins its event inventory without trusting paths, scripts or duplicate operations', async () => {

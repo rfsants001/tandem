@@ -45,10 +45,11 @@ export async function inspectCampaign(directory: string, id: string, catalog: st
   const profile = profiles.find(g => g.steamId && 'steam-' + g.steamId === id);
   const paths = await findExecutables(root, profile?.name ?? basename(root));
   // A launcher, updater or crash handler is not evidence of a supported game build.
-  const candidates = paths.filter(p => profile
+  const standalone = paths.filter(p => !/(?:^|\/)(?:MP|Multiplayer|DedicatedServer|Server)\//i.test(p));
+  const candidates = standalone.filter(p => profile
     ? basename(p).toLowerCase() === profile.executable.toLowerCase()
     : !/(?:launcher|patcher|updater|crashreport|redist)/i.test(basename(p)));
-  const priority = (p: string) => /(?:^|\/)Final\//i.test(p) ? 0 : 1;
+  const priority = (p: string) => /(?:^|\/)(?:SP|SinglePlayer)\//i.test(p) ? 0 : /(?:^|\/)Final\//i.test(p) ? 1 : 2;
   candidates.sort((a, b) => priority(a) - priority(b));
   for (const path of candidates) {
     const file = await readExecutable(root, path);

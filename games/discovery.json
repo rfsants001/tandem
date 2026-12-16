@@ -79,5 +79,43 @@
     },
     "capabilities": [],
     "details": "A Biblioteca permite gerar regras de campanha com IA. Ainda falta integrar os eventos do jogo e testar em dois PCs."
+  },
+  {
+    "slug": "bioshock-2-classic",
+    "name": "BioShock 2",
+    "engine": "Unreal Engine 2",
+    "genre": "Campanha",
+    "steamId": "8850",
+    "executable": "Bioshock2.exe",
+    "status": "needs-adaptation",
+    "matrix": {
+      "presence": "unknown",
+      "avatars": "unknown",
+      "world": "unknown",
+      "progress": "unknown",
+      "host-save": "unknown",
+      "reconnect": "unknown"
+    },
+    "capabilities": [],
+    "details": "Edição clássica. A análise de campanha usa o executável de SP. O multiplayer separado não comprova suporte a co-op na história."
+  },
+  {
+    "slug": "bioshock-classic",
+    "name": "BioShock",
+    "engine": "Unreal Engine 2",
+    "genre": "Campanha",
+    "steamId": "7670",
+    "executable": "Bioshock.exe",
+    "status": "needs-adaptation",
+    "matrix": {
+      "presence": "unknown",
+      "avatars": "unknown",
+      "world": "unknown",
+      "progress": "unknown",
+      "host-save": "unknown",
+      "reconnect": "unknown"
+    },
+    "capabilities": [],
+    "details": "Edição clássica. Tem executável próprio e requer regras e integração independentes da edição Legacy."
   }
 ]
