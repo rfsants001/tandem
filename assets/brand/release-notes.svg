@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="224" height="66" viewBox="0 0 224 66" role="img" aria-labelledby="title">
+  <title id="title">Release notes and SHA-256 checksum</title>
+  <rect y="4" width="224" height="62" rx="10" fill="#7865b5"/>
+  <rect width="224" height="62" rx="10" fill="#c8b7ff"/>
+  <g fill="#181633">
+    <path fill-rule="evenodd" d="M19 17h17v4h4v4h4v21H19zm3 3v23h19V28h-8v-8z"/>
+    <path d="M25 31h13v3H25zm0 6h9v3h-9z"/>
+    <text x="57" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700">Release notes</text>
+    <text x="58" y="46" font-family="Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1">SHA-256 CHECKSUM</text>
+    <path d="M192 22h15v15h-3V28h-3v3h-3v3h-3v3h-3v3h-3v-3h3v-3h3v-3h3v-3h3v-3h-9z"/>
+  </g>
+</svg>
