@@ -3,6 +3,8 @@ import {
   loadDraft, rehearseDraft, reviewCampaign, saveCampaign, saveDraft,
 } from '../campaign/authoring.js';
 import { digest, proposal } from '../campaign/rules.js';
+import { compileRoutes, currentNative, exportNative, nativePrompt, nativeSurface, readNative, saveNative } from '../campaign/native-authoring.js';
+import { hash as nativeRevision, routing } from '../campaign/native-map.js';
 import { AiUsage, limits, type ReportUsage } from '../authoring/ai-usage.js';
 import { tmpdir } from 'node:os';
 import { cleanProfiles, GameMarker, isRunning, type TrackedGame } from '../online/session-guard.js';
@@ -177,7 +179,7 @@ export function registerWorkflow(
   let queue: Promise<unknown> = Promise.resolve();
   let aiQueue: Promise<unknown> = Promise.resolve();
   let aiWaiting = 0;
-  const aiOperations = new Set(['generateCampaign', 'generateNewMod', 'recipeModels', 'chatgptAccount', 'adviseCatalogGame',
+  const aiOperations = new Set(['generateNative', 'generateCampaign', 'generateNewMod', 'recipeModels', 'chatgptAccount', 'adviseCatalogGame',
     'recommendMod', 'testAiProvider', 'removeAiKey', 'draftPilot', 'createVariant', 'aiUsage', 'recoverUsage', 'detectAi']);
   const liveOperations = new Set(['sessionStatus', 'leaveSession', 'copySessionAddress', 'copyInvite', 'routes']);
   log.add('Tandem ' + app.getVersion() + ' iniciado.');
@@ -482,6 +484,78 @@ export function registerWorkflow(
       return saveCampaign(campaignStorage, info, { schema: 'tandem.campaign/1', build: info.build, rules: draft.rules });
     });
   });
+  const campaignProvider = z.enum(['ollama', 'codex-account', 'claude-api']);
+  async function askCampaign(provider: z.infer<typeof campaignProvider>, model: string, prompt: string,
+    schema: z.ZodType, report: ReportUsage): Promise<unknown> {
+    if (provider === 'ollama') return generateOptions(model, prompt, schema, fetch, report);
+    const token = provider === 'claude-api' ? await savedKey(provider) : undefined;
+    if (provider === 'claude-api' && !token) throw new Error('Configure uma chave do Claude em Configurações.');
+    const reply = provider === 'codex-account' ? await chatgpt.generate(model, prompt, report)
+      : await generateClaude(token!, model, prompt, report);
+    try { return JSON.parse(reply); } catch { throw new Error('A IA não retornou um módulo JSON válido.'); }
+  }
+  async function nativeBuild(id: string, fingerprint: string, expected?: string) {
+    const target = await selectedTarget(id);
+    const info = await inspectCampaign(target, id, catalog);
+    if (info.fingerprint !== fingerprint) throw new Error('O build mudou. Reabra a campanha.');
+    const surface = await nativeSurface(target, info);
+    if (expected && expected !== surface.fingerprint) throw new Error('Os scripts mudaram. Reabra a campanha.');
+    return { info, surface, target };
+  }
+  register('nativeInfo', async (...args) => {
+    const [id, build] = z.tuple([LibraryIdSchema, digest]).parse(args);
+    const { info, surface } = await nativeBuild(id, build);
+    return currentNative(campaignStorage, info, surface);
+  });
+  register('generateNative', async (...args) => {
+    const [id, build, signature, provider, model] = z.tuple([LibraryIdSchema, digest, digest,
+      campaignProvider, z.string().min(1).max(160)]).parse(args);
+    return protectCampaign(id, async () => {
+      const { info, surface } = await nativeBuild(id, build, signature);
+      if (!surface.candidates.length) throw new Error('Nenhum evento reconhecido. A IA não foi acionada.');
+      const prompt = nativePrompt(info, surface);
+      const table = await usage.run(provider, model, 'integração', [signature, prompt], async report =>
+        compileRoutes(info, surface, await askCampaign(provider, model, prompt, routing, report)));
+      const fresh = await nativeBuild(id, build, signature);
+      await saveNative(campaignStorage, fresh.info, fresh.surface, table);
+      return currentNative(campaignStorage, fresh.info, fresh.surface);
+    });
+  });
+  register('exportNative', async (...args) => {
+    const [id, build, signature, revision] = z.tuple([LibraryIdSchema, digest, digest, digest]).parse(args);
+    return protectCampaign(id, async () => {
+      const folder = await dialog.showOpenDialog(window, { title: 'Exportar integração nativa', properties: ['openDirectory', 'createDirectory'] });
+      if (folder.canceled || !folder.filePaths[0]) return null;
+      const { info, surface, target } = await nativeBuild(id, build, signature);
+      const { current } = await currentNative(campaignStorage, info, surface);
+      if (!current || nativeRevision(current) !== revision) throw new Error('O mapa de eventos mudou. Reabra a campanha.');
+      const parent = await realpath(folder.filePaths[0]);
+      const path = relative(target, parent);
+      if (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)) throw new Error('Escolha uma pasta fora do jogo.');
+      return exportNative(parent, join(app.getAppPath(), 'dist/main'), current);
+    });
+  });
+  register('importNative', async (...args) => {
+    const [id, build, signature] = z.tuple([LibraryIdSchema, digest, digest]).parse(args);
+    return protectCampaign(id, async () => {
+      const file = await dialog.showOpenDialog(window, {
+        title: 'Importar integração nativa', properties: ['openFile'],
+        filters: [{ name: 'Mapa de eventos', extensions: ['tandemnative'] }],
+      });
+      if (file.canceled || !file.filePaths[0]) return null;
+      const { info, surface } = await nativeBuild(id, build, signature);
+      const table = await readNative(file.filePaths[0], info, surface);
+      const result = await dialog.showMessageBox(window, {
+        type: 'question', buttons: ['Cancelar', 'Importar mapa'], defaultId: 0, cancelId: 0,
+        message: 'Usar os ' + table.routes.length + ' vínculos deste mapa?',
+        detail: 'Substitui o mapa local do build. Apenas as regras são importadas. Nenhuma DLL externa será carregada.',
+      });
+      if (result.response !== 1) return null;
+      const fresh = await nativeBuild(id, build, signature);
+      await saveNative(campaignStorage, fresh.info, fresh.surface, table);
+      return currentNative(campaignStorage, fresh.info, fresh.surface);
+    });
+  });
   register('generateCampaign', async (...args) => {
     const [id, fingerprint, provider, model] = z.tuple([campaignId, digest,
       z.enum(['ollama', 'codex-account', 'claude-api']), z.string().min(1).max(160)]).parse(args);
@@ -489,16 +563,7 @@ export function registerWorkflow(
       const info = await campaignSource(id, fingerprint);
       const prompt = campaignPrompt(info);
       const generated = await usage.run(provider, model, 'campanha', [fingerprint, prompt], async report => {
-        let rules: unknown;
-        if (provider === 'ollama') {
-          rules = await generateOptions(model, prompt, proposal, fetch, report);
-        } else {
-          const token = provider === 'claude-api' ? await savedKey(provider) : undefined;
-          if (provider === 'claude-api' && !token) throw new Error('Configure uma chave do Claude em Configurações.');
-          const reply = provider === 'codex-account' ? await chatgpt.generate(model, prompt, report)
-            : await generateClaude(token!, model, prompt, report);
-          try { rules = JSON.parse(reply); } catch { throw new Error('A IA não retornou um módulo JSON válido.'); }
-        }
+        const rules = await askCampaign(provider, model, prompt, proposal, report);
         if (!proposal.safeParse(rules).success) throw new Error('A IA enviou regras de campanha incompletas ou inválidas.');
         if ('draft' in info) return rehearseDraft(info, rules).rules;
         return reviewCampaign(info, { schema: 'tandem.campaign/1', build: info.build, rules }).mod.rules;

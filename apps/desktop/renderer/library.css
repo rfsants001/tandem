@@ -445,9 +445,17 @@ dialog::backdrop { background: #090515b8; }
 #campaign-checks li::before { content: '[+] '; font-family: var(--font-code); color: var(--good); }
 #campaign-bindings { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 14px; margin-top: 12px; }
 #campaign-bindings dd { margin: 0; font-family: var(--font-code); }
+#campaign-native { padding: 14px; border-radius: 8px; background: var(--raised); border-left: 4px solid var(--accent); }
+#campaign-native-title { color: var(--accent); }
+#campaign-native-list { margin: 12px 0 0; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 7px 16px; }
+#campaign-native-list dd { margin: 0; font-family: var(--font-code); }
+#campaign-native-index, #campaign-native-list dt { color: var(--violet); }
+#campaign-native-gaps { color: var(--warn); }
+#campaign .native-note { font-size: .89rem; line-height: 1.5; }
+#campaign-native-feedback { color: var(--accent); }
 #campaign p:empty { display: none; }
 @media (max-width: 450px) {
   #campaign { padding: 14px; }
-  #campaign-bindings { grid-template-columns: 1fr; }
+  #campaign-bindings, #campaign-native-list { grid-template-columns: 1fr; }
   #campaign .button { white-space: normal; }
 }

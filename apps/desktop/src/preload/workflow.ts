@@ -2,6 +2,13 @@ import { ipcRenderer } from 'electron';
 
 export const workflow = {
   campaignInfo: (id: string) => ipcRenderer.invoke('tandem:workflow.campaignInfo', id),
+  nativeInfo: (id: string, build: string) => ipcRenderer.invoke('tandem:workflow.nativeInfo', id, build),
+  generateNative: (id: string, build: string, signature: string, provider: string, model: string) =>
+    ipcRenderer.invoke('tandem:workflow.generateNative', id, build, signature, provider, model),
+  exportNative: (id: string, build: string, signature: string, revision: string) =>
+    ipcRenderer.invoke('tandem:workflow.exportNative', id, build, signature, revision),
+  importNative: (id: string, build: string, signature: string) =>
+    ipcRenderer.invoke('tandem:workflow.importNative', id, build, signature),
   bindCampaign: (id: string, fingerprint: string, revision: string) =>
     ipcRenderer.invoke('tandem:workflow.bindCampaign', id, fingerprint, revision),
   generateCampaign: (id: string, build: string, provider: string, model: string) =>

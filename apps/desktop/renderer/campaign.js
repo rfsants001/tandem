@@ -8,6 +8,7 @@
   const model = el('model');
   const labels = {
     spawn: 'Aparecimento', collect: 'Coleta', defeat: 'Derrota', objective: 'Objetivo',
+    pose: 'Movimento', equip: 'Equipamento', animation: 'Animação', ability: 'Poder', action: 'Ação',
     reward: 'Recompensa', choice: 'Decisão', travel: 'Troca de mapa', cinematic: 'Cutscene', checkpoint: 'Gravação',
   };
   let selection;
@@ -27,6 +28,9 @@
     provider.disabled = disabled;
     model.disabled = disabled || !model.value;
     el('generate').disabled = disabled || !model.value;
+    el('native-generate').disabled = disabled || !model.value || !current?.native?.options;
+    el('native-import').disabled = disabled || !current?.native?.options;
+    el('native-export').disabled = disabled || !current?.native?.current;
     el('bind').disabled = disabled;
     el('import').disabled = disabled;
     el('export').disabled = disabled || !current?.review;
@@ -74,6 +78,73 @@
     }));
   }
 
+  function renderNative(data) {
+    current.native = data;
+    const table = data.current;
+    el('native-index').textContent = data.count ? data.count.toLocaleString('pt-BR') + ' funções · '
+      + data.modules + ' módulos · ' + data.options + ' candidatos' : 'Nenhuma função reconhecida para este build.';
+    el('native-export').hidden = el('native-review').hidden = !table;
+    el('native-summary').textContent = !data.options
+      ? 'É preciso um inventário de eventos compatível. A geração nativa está desativada.'
+      : 'A IA vincula funções deste build a eventos de campanha e do personagem. A sessão exige suporte do jogo em execução.';
+    el('native-gaps').textContent = '';
+    if (table) {
+      const missing = data.channels.filter(op => !table.routes.some(r => r.op === op));
+      el('native-summary').textContent = table.routes.length + ' de ' + data.channels.length
+        + ' vínculos propostos · ' + data.revision.slice(0, 12);
+      el('native-gaps').textContent = missing.length ? 'Co-op indisponível. Sem vínculo para ' +
+        missing.map(op => labels[op].toLowerCase()).join(', ') + '.'
+        : 'Vínculos ainda sem validação em jogo. É preciso confirmar cada evento e isolar o save do convidado.';
+      el('native-time').textContent = 'Configuração proposta de ' + table.sampleHz + ' Hz e ' + table.bufferMs
+        + ' ms de interpolação. A latência real ainda não foi medida aqui.';
+      el('native-list').replaceChildren(...data.channels.flatMap(op => {
+        const term = document.createElement('dt');
+        term.textContent = labels[op];
+        const value = document.createElement('dd');
+        value.textContent = table.routes.find(r => r.op === op)?.symbol ?? 'Indisponível';
+        return [term, value];
+      }));
+    }
+    controls();
+  }
+  async function analyzeNative(version, id, info) {
+    if (!api.nativeInfo || info.draft) return;
+    el('native').hidden = false;
+    el('native-index').textContent = 'Lendo as funções desta versão…';
+    try {
+      const data = await api.nativeInfo(id, info.fingerprint);
+      if (version === epoch) renderNative(data);
+    } catch (error) {
+      if (version === epoch) el('native-index').textContent = message(error);
+    }
+  }
+  async function nativeAction(action) {
+    if (busy || !current?.native) return;
+    const { id, info, native } = current;
+    const version = epoch;
+    const status = el('native-feedback');
+    busy = true;
+    controls();
+    status.textContent = action === 'generate' ? 'Analisando funções com IA…' : 'Conferindo o build e os scripts…';
+    try {
+      const args = [id, info.fingerprint, native.fingerprint];
+      if (action === 'export') {
+        const folder = await api.exportNative(...args, native.revision);
+        if (epoch === version) status.textContent = folder ? 'Exportado em ' + folder
+          + '. No segundo PC, importe apenas campaign.tandemnative. Nenhum arquivo foi instalado.' : 'Exportação cancelada.';
+        return;
+      }
+      const data = action === 'generate' ? await api.generateNative(...args, provider.value, model.value)
+        : await api.importNative(...args);
+      if (epoch !== version) return;
+      if (!data) { status.textContent = 'Importação cancelada.'; return; }
+      renderNative(data);
+      status.textContent = 'Mapa salvo no Tandem. A instalação do jogo continua intacta.';
+      el('native').scrollIntoView({ block: 'nearest' });
+    } catch (error) {
+      if (epoch === version) status.textContent = message(error);
+    } finally { if (epoch === version) { busy = false; controls(); } }
+  }
   async function openCampaign(target = selection) {
     if (!target || dialog.open) return;
     const id = target.id;
@@ -81,7 +152,10 @@
     const version = ++epoch;
     current = null;
     busy = false;
-    el('form').hidden = el('result').hidden = true;
+    el('form').hidden = el('result').hidden = el('native').hidden = true;
+    el('native-export').hidden = el('native-review').hidden = true;
+    el('native-review').open = false;
+    for (const key of ['native-summary', 'native-gaps', 'native-feedback']) el(key).textContent = '';
     el('game').textContent = target.name;
     el('build').textContent = id.startsWith('catalog-') ? 'Consultando ficha…' : 'Conferindo o executável…';
     el('support').textContent = '';
@@ -98,13 +172,13 @@
         ? 'A IA pode propor as regras. Para exportar, instale o jogo e vincule o rascunho ao build na Biblioteca. Jogar exige uma integração nativa.'
         : info.events.length
         ? 'Inventário encontrado. O jogo precisa de um adaptador que implemente esses eventos.'
-        : 'Sem integração nativa verificada. A IA pode criar regras portáteis para ensaio e exportação. Ainda não dá para jogar esta campanha.';
+        : 'Sem sessão validada no jogo. O ensaio de regras abaixo usa dois jogadores simulados.';
       el('events').textContent = info.events.length ? info.events.join(', ') : 'Nenhum evento nativo informado.';
       const preference = document.getElementById('setting-provider').value;
       provider.value = ['codex-account', 'claude-api'].includes(preference) ? preference : 'ollama';
       el('form').hidden = false;
       render(saved);
-      await chooseModels();
+      await Promise.all([chooseModels(), analyzeNative(version, id, info)]);
     } catch (error) {
       if (epoch !== version) return;
       el('build').textContent = 'Análise interrompida';
@@ -169,5 +243,8 @@
     if (returnFocus?.isConnected && !returnFocus.hidden) returnFocus.focus();
   });
   for (const action of ['export', 'generate', 'import', 'bind']) el(action).addEventListener('click', () => execute(action));
+  for (const action of ['generate', 'import', 'export']) {
+    el('native-' + action).addEventListener('click', () => nativeAction(action));
+  }
   provider.addEventListener('change', chooseModels);
 })();

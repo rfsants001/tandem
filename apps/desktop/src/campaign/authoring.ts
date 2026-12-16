@@ -140,7 +140,7 @@ export async function saveCampaign(storage: string, info: CampaignBuild, mod: Ca
   return checked;
 }
 
-async function storeRules(storage: string, name: string, data: unknown) {
+export async function storeRules(storage: string, name: string, data: unknown) {
   await mkdir(storage, { recursive: true });
   const destination = join(storage, name);
   const pending = destination + '.' + randomUUID() + '.tmp';

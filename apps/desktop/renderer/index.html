@@ -454,13 +454,31 @@
           <label>Modelo<select id="campaign-model" disabled></select></label>
         </div>
         <p id="campaign-model-status" role="status"></p>
+        <section id="campaign-native" aria-labelledby="campaign-native-title" class="stack" hidden>
+          <h3 id="campaign-native-title">Integração nativa</h3>
+          <p id="campaign-native-index" role="status"></p>
+          <p id="campaign-native-summary"></p>
+          <p id="campaign-native-gaps"></p>
+          <details id="campaign-native-review" hidden>
+            <summary>Revisar vínculos e frequência</summary>
+            <p id="campaign-native-time"></p>
+            <dl id="campaign-native-list"></dl>
+          </details>
+          <div class="workflow-controls">
+            <button type="button" class="button accent" id="campaign-native-generate" disabled>Gerar integração com IA</button>
+            <button type="button" class="button" id="campaign-native-import" disabled>Importar mapa</button>
+            <button type="button" class="button" id="campaign-native-export" hidden>Exportar integração</button>
+          </div>
+          <p id="campaign-native-feedback" role="status"></p>
+          <p class="native-note">A IA recebe apenas o título de catálogo, a engine, a arquitetura e nomes de funções selecionadas. Código, arquivos e saves ficam no PC.</p>
+        </section>
         <details>
           <summary>O que a IA recebe?</summary>
           <p>Nome de catálogo, engine, arquitetura e nomes de eventos disponíveis. Os arquivos e saves ficam no PC. Cada geração válida substitui o rascunho ou as regras locais do build selecionado.</p>
           <p id="campaign-events"></p>
         </details>
         <div class="workflow-controls">
-          <button type="button" class="button accent" id="campaign-generate" disabled>Gerar e testar regras</button>
+          <button type="button" class="button" id="campaign-generate" disabled>Ensaiar regras com IA</button>
           <button type="button" class="button" id="campaign-bind" hidden>Usar rascunho neste build</button>
           <button type="button" class="button" id="campaign-import">Importar do outro PC</button>
         </div>
