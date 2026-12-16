@@ -151,6 +151,7 @@
             <button type="button" class="button" id="restore-save" hidden>Backups do save</button>
             <button type="button" class="button" id="game-diagnostic" hidden>Ver diagnóstico do jogo</button>
             <button type="button" class="button accent" id="create-mod" aria-controls="mod-authoring" aria-expanded="false" hidden>Criar mod multiplayer</button>
+            <button type="button" class="button" id="campaign-open" aria-haspopup="dialog" hidden>Campanha com IA</button>
           </div>
           <section class="workflow-panel stack" id="skyrim-panel" aria-labelledby="skyrim-title" hidden>
             <h3 id="skyrim-title">Skyrim Together Reborn</h3>
@@ -426,6 +427,57 @@
       <div><button class="button accent" type="submit">Fechar</button></div>
     </form>
   </dialog>
+  <dialog id="campaign" aria-labelledby="campaign-title">
+    <div class="stack">
+      <header>
+        <h2 id="campaign-title">Campanha com IA</h2>
+        <button type="button" id="campaign-close" class="button">Fechar</button>
+      </header>
+      <div class="campaign-identity">
+        <strong id="campaign-game"></strong>
+        <p id="campaign-build"></p>
+      </div>
+      <div class="campaign-scope">
+        <strong>Regras em teste</strong>
+        <p>O host confirma as interações e grava o progresso. Os dois jogadores aguardam o início das cenas.</p>
+        <p id="campaign-support"></p>
+      </div>
+      <section id="campaign-form" class="stack" aria-label="Geração do módulo" hidden>
+        <div class="campaign-models">
+          <label>Provedor
+            <select id="campaign-provider">
+              <option value="ollama">Ollama local</option>
+              <option value="codex-account">Codex · ChatGPT</option>
+              <option value="claude-api">Claude · API</option>
+            </select>
+          </label>
+          <label>Modelo<select id="campaign-model" disabled></select></label>
+        </div>
+        <p id="campaign-model-status" role="status"></p>
+        <details>
+          <summary>O que a IA recebe?</summary>
+          <p>Nome de catálogo, engine, arquitetura e nomes de eventos disponíveis. A seleção do build, os arquivos e os saves ficam no PC. Cada geração válida substitui as regras locais deste build.</p>
+          <p id="campaign-events"></p>
+        </details>
+        <div class="workflow-controls">
+          <button type="button" class="button accent" id="campaign-generate" disabled>Gerar e testar regras</button>
+          <button type="button" class="button" id="campaign-import">Importar do outro PC</button>
+        </div>
+      </section>
+      <p id="campaign-feedback" role="status"></p>
+      <section id="campaign-result" class="stack" aria-labelledby="campaign-revision" hidden>
+        <h3 id="campaign-revision"></h3>
+        <p>Ensaio local com dois participantes simulados. A integração no jogo ainda precisa ser testada.</p>
+        <ul id="campaign-checks"></ul>
+        <details>
+          <summary>Revisar regras e eventos</summary>
+          <p id="campaign-timing"></p>
+          <dl id="campaign-bindings"></dl>
+        </details>
+        <button type="button" class="button" id="campaign-export">Exportar módulo para outro PC</button>
+      </section>
+    </div>
+  </dialog>
   <dialog class="avatar-dialog" id="mod-choice-dialog" aria-labelledby="mod-choice-title">
     <div class="stack">
       <h2 id="mod-choice-title">Escolher mod multiplayer</h2>
@@ -438,6 +490,7 @@
         <button type="button" class="button" id="recommend-mod">Recomendar com IA</button>
         <button type="button" class="button" id="cancel-mod-choice">Cancelar</button>
         <button type="button" class="button" id="export-integration-kit" hidden>Exportar arquivos de integração</button>
+        <button type="button" class="button" id="campaign-choice" hidden>Campanha com IA</button>
         <button type="button" class="button" id="new-mod-choice">Criar do zero com IA</button>
         <button type="button" class="button accent" id="confirm-mod-choice">Revisar mod selecionado</button>
       </div>
@@ -514,6 +567,7 @@
     </form>
   </dialog>
   <script src="workflow.js"></script>
+  <script src="campaign.js"></script>
   <script src="renderer.js"></script>
   <script src="gamepad.js"></script>
   <script src="../dist/renderer/avatar-studio.js"></script>

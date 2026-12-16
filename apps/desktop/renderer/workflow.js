@@ -631,6 +631,7 @@
     const found = result.mods.length > 0;
     at('mod-choice-field').hidden = at('confirm-mod-choice').hidden = !found;
     at('new-mod-choice').hidden = !result.canCreate;
+    at('campaign-choice').hidden = !api.campaignInfo || !game?.executable;
     at('export-integration-kit').hidden = !result.projectKit;
     at('confirm-mod-choice').textContent = action === 'draft' ? 'Planejar teste com este mod' : 'Revisar mod selecionado';
     at('mod-choice-summary').textContent = found ? 'Escolha o pacote que você quer usar.'
@@ -639,7 +640,7 @@
     at('mod-choice-status').textContent = result.projectKit
       ? 'A integração experimental exige acesso ao projeto ou ao ponto de extensão autorizado do jogo.'
       : result.canCreate ? ''
-      : 'A autoria de um mod novo está disponível para builds Unity Mono x64.';
+      : 'Você pode ensaiar uma campanha com IA. Jogar exige uma integração compatível com este build.';
     if (!modDialog.open) modDialog.showModal();
     (list.querySelector('input') || (result.canCreate ? at('new-mod-choice') : at('cancel-mod-choice'))).focus();
   }

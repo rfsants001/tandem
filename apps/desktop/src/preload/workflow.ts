@@ -1,6 +1,12 @@
 import { ipcRenderer } from 'electron';
 
 export const workflow = {
+  campaignInfo: (id: string) => ipcRenderer.invoke('tandem:workflow.campaignInfo', id),
+  generateCampaign: (id: string, build: string, provider: string, model: string) =>
+    ipcRenderer.invoke('tandem:workflow.generateCampaign', id, build, provider, model),
+  exportCampaign: (id: string, build: string, revision: string) =>
+    ipcRenderer.invoke('tandem:workflow.exportCampaign', id, build, revision),
+  importCampaign: (id: string, build: string) => ipcRenderer.invoke('tandem:workflow.importCampaign', id, build),
   recoverUsage: () => ipcRenderer.invoke('tandem:workflow.recoverUsage'),
   aiUsage: (limits?: unknown) => ipcRenderer.invoke('tandem:workflow.aiUsage', limits),
   customOutfit: (code?: number) => ipcRenderer.invoke('tandem:workflow.customOutfit', code),

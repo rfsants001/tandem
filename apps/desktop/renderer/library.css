@@ -430,3 +430,24 @@ dialog::backdrop { background: #090515b8; }
 #session-instruction { line-height: 1.6; }
 #session-result details { width: 100%; min-width: 0; }
 #session-result #launch-session { min-width: min(100%, 180px); }
+
+#campaign { width: min(670px, calc(100% - 24px)); max-height: 92vh; overflow: auto; }
+#campaign header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; align-items: center; }
+#campaign h2 { font: 700 1.85rem/1.12 var(--font-pixel); color: var(--accent); }
+#campaign :is(p, dd, strong, h3) { overflow-wrap: anywhere; }
+#campaign-build, #campaign-revision { font-family: var(--font-code); color: var(--violet); }
+.campaign-models { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); }
+#campaign :is(label, select, .stack, section, details) { min-width: 0; }
+.campaign-scope, #campaign-result { padding: 14px; border-radius: 8px; background: var(--raised); }
+.campaign-scope { border-left: 4px solid var(--warn); }
+#campaign-support { margin-top: 6px; color: var(--warn); }
+#campaign-checks, #campaign-bindings { margin: 0; padding: 0; list-style: none; }
+#campaign-checks li::before { content: '[+] '; font-family: var(--font-code); color: var(--good); }
+#campaign-bindings { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 14px; margin-top: 12px; }
+#campaign-bindings dd { margin: 0; font-family: var(--font-code); }
+#campaign p:empty { display: none; }
+@media (max-width: 450px) {
+  #campaign { padding: 14px; }
+  #campaign-bindings { grid-template-columns: 1fr; }
+  #campaign .button { white-space: normal; }
+}

@@ -61,7 +61,7 @@ async function readGameFile(directory: string, path: string): Promise<string | n
   return real;
 }
 
-async function readExecutable(directory: string, path: string): Promise<Executable | null> {
+export async function readExecutable(directory: string, path: string): Promise<Executable | null> {
   const real = await readGameFile(directory, path);
   if (!real) return null;
   const identity = await readPeIdentity(real).catch(() => null);
@@ -83,7 +83,7 @@ async function matchesFingerprints(directory: string, evidence: CatalogEvidence)
   return true;
 }
 
-async function findExecutables(directory: string, name: string): Promise<string[]> {
+export async function findExecutables(directory: string, name: string): Promise<string[]> {
   const candidates: string[] = [];
   const pending = [{ path: '', depth: 0 }];
   for (let index = 0; index < pending.length && index < 128; index++) {

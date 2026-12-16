@@ -1,3 +1,5 @@
+import { campaignPrompt, exportCampaign, importCampaign, inspectCampaign, loadCampaign, reviewCampaign, saveCampaign } from '../campaign/authoring.js';
+import { digest, proposal } from '../campaign/rules.js';
 import { AiUsage, limits, type ReportUsage } from '../authoring/ai-usage.js';
 import { tmpdir } from 'node:os';
 import { cleanProfiles, GameMarker, isRunning, type TrackedGame } from '../online/session-guard.js';
@@ -172,7 +174,7 @@ export function registerWorkflow(
   let queue: Promise<unknown> = Promise.resolve();
   let aiQueue: Promise<unknown> = Promise.resolve();
   let aiWaiting = 0;
-  const aiOperations = new Set(['generateNewMod', 'recipeModels', 'chatgptAccount', 'adviseCatalogGame',
+  const aiOperations = new Set(['generateCampaign', 'generateNewMod', 'recipeModels', 'chatgptAccount', 'adviseCatalogGame',
     'recommendMod', 'testAiProvider', 'removeAiKey', 'draftPilot', 'createVariant', 'aiUsage', 'recoverUsage', 'detectAi']);
   const liveOperations = new Set(['sessionStatus', 'leaveSession', 'copySessionAddress', 'copyInvite', 'routes']);
   log.add('Tandem ' + app.getVersion() + ' iniciado.');
@@ -433,6 +435,82 @@ export function registerWorkflow(
   register('aiUsage', async (...args) => {
     const [update] = z.tuple([limits.optional()]).parse(args);
     return usage.settings(update);
+  });
+
+  const campaignStorage = join(userData, 'campaign-mods');
+  const pendingCampaigns = new Set<string>();
+  async function campaignBuild(id: string, expected?: string) {
+    const target = await selectedTarget(id);
+    const info = await inspectCampaign(target, id, catalog);
+    if (expected && expected !== info.fingerprint) throw new Error('O build ou os eventos mudaram. Reabra a campanha.');
+    return info;
+  }
+  async function protectCampaign<T>(id: string, task: () => Promise<T>) {
+    if (pendingCampaigns.has(id)) throw new Error('Aguarde a operação de campanha em andamento.');
+    pendingCampaigns.add(id);
+    try { return await task(); } finally { pendingCampaigns.delete(id); }
+  }
+  register('campaignInfo', async (...args) => {
+    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const info = await campaignBuild(id);
+    return { info, current: await loadCampaign(campaignStorage, info) };
+  });
+  register('generateCampaign', async (...args) => {
+    const [id, fingerprint, provider, model] = z.tuple([LibraryIdSchema, digest,
+      z.enum(['ollama', 'codex-account', 'claude-api']), z.string().min(1).max(160)]).parse(args);
+    return protectCampaign(id, async () => {
+      const info = await campaignBuild(id, fingerprint);
+      const prompt = campaignPrompt(info);
+      const mod = await usage.run(provider, model, 'campanha', [fingerprint, prompt], async report => {
+        let rules: unknown;
+        if (provider === 'ollama') {
+          rules = await generateOptions(model, prompt, proposal, fetch, report);
+        } else {
+          const token = provider === 'claude-api' ? await savedKey(provider) : undefined;
+          if (provider === 'claude-api' && !token) throw new Error('Configure uma chave do Claude em Configurações.');
+          const reply = provider === 'codex-account' ? await chatgpt.generate(model, prompt, report)
+            : await generateClaude(token!, model, prompt, report);
+          try { rules = JSON.parse(reply); } catch { throw new Error('A IA não retornou um módulo JSON válido.'); }
+        }
+        if (!proposal.safeParse(rules).success) throw new Error('A IA enviou regras de campanha incompletas ou inválidas.');
+        return reviewCampaign(info, { schema: 'tandem.campaign/1', build: info.build, rules }).mod;
+      });
+      const current = await campaignBuild(id, fingerprint);
+      return saveCampaign(campaignStorage, current, mod);
+    });
+  });
+  register('exportCampaign', async (...args) => {
+    const [id, fingerprint, revision] = z.tuple([LibraryIdSchema, digest, digest]).parse(args);
+    return protectCampaign(id, async () => {
+      const folder = await dialog.showOpenDialog(window, { title: 'Exportar módulo de campanha', properties: ['openDirectory', 'createDirectory'] });
+      if (folder.canceled || !folder.filePaths[0]) return null;
+      const info = await campaignBuild(id, fingerprint);
+      const current = await loadCampaign(campaignStorage, info);
+      if (!current || current.revision !== revision) throw new Error('A revisão mudou. Reabra a campanha.');
+      const parent = await realpath(folder.filePaths[0]);
+      const path = relative(await selectedTarget(id), parent);
+      if (!isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)) throw new Error('Escolha uma pasta fora do jogo.');
+      return exportCampaign(parent, join(app.getAppPath(), 'dist/main/campaign.cjs'), info, current.mod);
+    });
+  });
+  register('importCampaign', async (...args) => {
+    const [id, fingerprint] = z.tuple([LibraryIdSchema, digest]).parse(args);
+    return protectCampaign(id, async () => {
+      const file = await dialog.showOpenDialog(window, {
+        title: 'Importar regras da campanha', properties: ['openFile'],
+        filters: [{ name: 'Campanha do Tandem', extensions: ['tandemcampaign'] }],
+      });
+      if (file.canceled || !file.filePaths[0]) return null;
+      const info = await campaignBuild(id, fingerprint);
+      const checked = await importCampaign(file.filePaths[0], info);
+      const result = await dialog.showMessageBox(window, {
+        type: 'question', buttons: ['Cancelar', 'Importar regras'], defaultId: 0, cancelId: 0,
+        message: 'Usar a campanha ' + checked.revision.slice(0, 12) + ' neste PC?',
+        detail: 'Substitui somente as regras locais deste build. O jogo e seus saves permanecem intactos.',
+      });
+      if (result.response !== 1) return null;
+      return saveCampaign(campaignStorage, await campaignBuild(id, fingerprint), checked.mod);
+    });
   });
 
   register('generateNewMod', async (...args) => {

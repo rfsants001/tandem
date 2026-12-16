@@ -22,5 +22,62 @@
     "matrix": { "presence": "experimental", "avatars": "unknown", "world": "experimental", "progress": "experimental", "host-save": "unknown" },
     "capabilities": ["Pacote CanEmAll-Coop 0.1.3", "Conexão direta por IP", "Saldo compartilhado no piloto"],
     "details": "Revise o pacote na Biblioteca. A instalação exige os arquivos e a versão declarados no catálogo."
+  },
+  {
+    "slug": "bioshock-2-legacy",
+    "name": "BioShock 2: Legacy Edition",
+    "engine": "Unreal Engine 2",
+    "genre": "Campanha",
+    "steamId": "409720",
+    "executable": "Bioshock2HD.exe",
+    "status": "needs-adaptation",
+    "matrix": {
+      "presence": "unknown",
+      "avatars": "unknown",
+      "world": "unknown",
+      "progress": "unknown",
+      "host-save": "unknown",
+      "reconnect": "unknown"
+    },
+    "capabilities": [],
+    "details": "A Biblioteca permite gerar regras de campanha com IA. Ainda falta integrar os eventos do jogo e testar em dois PCs."
+  },
+  {
+    "slug": "bioshock-legacy",
+    "name": "BioShock: Legacy Edition",
+    "engine": "Unreal Engine 2",
+    "genre": "Campanha",
+    "steamId": "409710",
+    "executable": "BioshockHD.exe",
+    "status": "needs-adaptation",
+    "matrix": {
+      "presence": "unknown",
+      "avatars": "unknown",
+      "world": "unknown",
+      "progress": "unknown",
+      "host-save": "unknown",
+      "reconnect": "unknown"
+    },
+    "capabilities": [],
+    "details": "A Biblioteca permite gerar regras de campanha com IA. Ainda falta integrar os eventos do jogo e testar em dois PCs."
+  },
+  {
+    "slug": "bioshock-infinite",
+    "name": "BioShock Infinite: Legacy Edition",
+    "engine": "Unreal Engine 3",
+    "genre": "Campanha",
+    "steamId": "8870",
+    "executable": "BioShockInfinite.exe",
+    "status": "needs-adaptation",
+    "matrix": {
+      "presence": "unknown",
+      "avatars": "unknown",
+      "world": "unknown",
+      "progress": "unknown",
+      "host-save": "unknown",
+      "reconnect": "unknown"
+    },
+    "capabilities": [],
+    "details": "A Biblioteca permite gerar regras de campanha com IA. Ainda falta integrar os eventos do jogo e testar em dois PCs."
   }
 ]

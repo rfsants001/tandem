@@ -17,7 +17,7 @@ export const limits = z.strictObject({
   preferred: z.union([z.literal(''), modelId]),
 });
 const entry = z.object({
-  provider: providerId, model: modelId, operation: z.enum(['receita', 'compatibilidade', 'recomendação', 'variante', 'guia']),
+  provider: providerId, model: modelId, operation: z.enum(['receita', 'compatibilidade', 'recomendação', 'variante', 'guia', 'campanha']),
   success: z.boolean(), ms: count, input: count.optional(), output: count.optional(), cached: count.optional(),
 });
 type Entry = z.infer<typeof entry>;
