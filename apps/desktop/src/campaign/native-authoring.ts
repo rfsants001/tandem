@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import { storeRules, type CampaignBuild } from './authoring.js';
 import { channels, decodeTable, encodeRoutes, hash, routing, type Channel, type NativeTable } from './native-map.js';
 import { scanScripts } from './unreal-index.js';
+import { managedScripts } from './managed-index.js';
 
 const groups: Record<Channel, RegExp> = {
   spawn: /spawned|postbeginplay|onspawn|createactor|^spawn$|spawnactor/i,
@@ -47,6 +48,7 @@ export async function nativeSurface(root: string, info: CampaignBuild) {
   if (!['x86', 'x64'].includes(info.machine)) throw new Error('Arquitetura sem compilador nativo disponível.');
   const packages = info.events.length
     ? [{ name: 'SDK', digest: hash(info.events), symbols: info.events.map((name, i) => ({ name, id: i + 1 })) }]
+    : /Unity.*Mono/i.test(info.engine) ? await managedScripts(root, info.executable)
     : await scanScripts(root);
   return indexSurface(info, packages);
 }
