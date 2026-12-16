@@ -135,12 +135,18 @@ function renderCatalog() {
     && [game.name, game.engine, game.genre, ...game.capabilities].some((text) => normalizeCatalog(text).includes(query)));
   elements['catalog-feedback'].textContent = visible.length ? (visible.length === 1 ? '1 jogo' : visible.length + ' jogos')
     : 'Nenhum jogo corresponde aos filtros.';
-  elements['catalog-games'].replaceChildren(...visible.map((game) => {
+  const table = elements['catalog-games'];
+  const expanded = new Set(Array.from(table.querySelectorAll('details[open]'), item => item.dataset.game));
+  const focused = document.activeElement?.closest?.('details[data-game]')?.dataset.game;
+  const focusTarget = document.activeElement?.dataset.campaignId ? '[data-campaign-id]' : 'summary';
+  table.replaceChildren(...visible.map((game) => {
     const item = node('tr');
     const title = node('th', game.name);
     title.scope = 'row';
     title.append(node('small', game.engine + ' · ' + game.genre));
     const more = node('details');
+    more.dataset.game = game.slug;
+    more.open = expanded.has(game.slug);
     more.append(node('summary', 'Escopo e origem'), node('p', game.details));
     if (game.capabilities.length) {
       const list = node('ul');
@@ -184,6 +190,10 @@ function renderCatalog() {
     }));
     return item;
   }));
+  if (focused) {
+    const previousRow = Array.from(table.querySelectorAll('details')).find(item => item.dataset.game === focused);
+    (previousRow?.querySelector(focusTarget) ?? previousRow?.querySelector('summary') ?? elements['catalog-search']).focus();
+  }
 }
 
 function showLibraryMode(compatibility) {
