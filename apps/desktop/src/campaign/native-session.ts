@@ -60,7 +60,7 @@ export function connectNative(input: unknown, game: NativeEngine) {
     present: visuals.publish, receiveVisual: visuals.receive, draw: visuals.draw, metrics: visuals.metrics,
     onDisconnect() {
       visuals.suspend();
-      return session.role === 'host' ? session.onDisconnect() : true;
+      return session.onDisconnect();
     },
   };
 }

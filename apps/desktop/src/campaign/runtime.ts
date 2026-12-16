@@ -95,12 +95,31 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
   if (bridge.isolateGuest() !== true) throw new Error('Gravação local do convidado ainda ativa.');
   let current: Frame | undefined;
   let applying = false;
+  let offline = false;
+  let resumeSeq: number | undefined;
   return {
+    disconnect(now: number) {
+      offline = true;
+      resumeSeq = undefined;
+      if (applying) return false;
+      if (!current) return true;
+      // Freeze a private copy. Only a newer host load barrier can unlock this replica.
+      const frozen = structuredClone(current);
+      frozen.waiting = true;
+      if (frozen.movie?.phase === 'playing') {
+        frozen.movie.offset = position(frozen.movie, tick.parse(now));
+        frozen.movie.phase = 'loading';
+      }
+      applying = true;
+      try { return bridge.reconcile(frozen) === true; }
+      finally { applying = false; }
+    },
     receive(payload: unknown) {
       if (applying) return false;
       const result = frame.safeParse(payload);
       if (!result.success) return false;
       const next = result.data;
+      if (offline && !next.waiting) return false;
       if (!accepts(next, connection) || (current && current.seq >= next.seq)) return false;
       // Progress within a session is append-only. A save reload requires a fresh run.
       if (current) {
@@ -115,22 +134,25 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
       try {
         if (bridge.reconcile(structuredClone(next)) !== true) return false;
         current = next;
+        if (offline) resumeSeq = next.seq;
         return true;
       } finally { applying = false; }
     },
     request(input: Intent) {
-      if (applying || !current || current.waiting || current.movie) return null;
+      if (applying || offline || !current || current.waiting || current.movie) return null;
       const action = resolveEvent(mod, input);
       if (!action || !guestAllowed(action.op, mod.rules.guestChoice)) return null;
       return { run: current.run, revision: current.revision, seq: current.seq, action: intent.parse(input) };
     },
     // Only acknowledge the exact frame after the engine reports the load / end has completed.
     acknowledge(seq: number) {
-      if (applying || !current?.waiting || current.seq !== seq) return null;
+      if (applying || !current?.waiting || current.seq !== seq || (offline && seq !== resumeSeq)) return null;
+      offline = false;
+      resumeSeq = undefined;
       return { run: current.run, revision: current.revision, seq };
     },
     cue(now: number, localPosition: number) {
-      return current ? movieCue(current, now, localPosition, mod.rules.maxDriftMs) : null;
+      return current && !offline ? movieCue(current, now, localPosition, mod.rules.maxDriftMs) : null;
     },
   };
 }

@@ -34,7 +34,9 @@ export function readMod(data: unknown): CampaignMod {
 }
 
 export function resolveEvent(mod: CampaignMod, input: unknown) {
-  const action = intent.parse(input);
+  const result = intent.safeParse(input);
+  if (!result.success) return null;
+  const action = result.data;
   const op = mod.rules.bindings.find(b => b.event === action.event)?.op;
   if (!op || (op === 'choice' || op === 'travel') !== (action.value !== undefined)) {
     return null;

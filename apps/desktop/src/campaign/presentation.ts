@@ -16,7 +16,7 @@ const body = z.strictObject({
 type Body = z.infer<typeof body>;
 const packet = z.strictObject({
   kind: z.literal('tandem.presentation/1'), actor: z.enum(['host', 'guest']),
-  revision: digest, run: key, generation: mark, scene: key, serial: mark, time: mark, body,
+  revision: digest, run: key, generation: mark, scene: key, seq: mark, serial: mark, time: mark, body,
 });
 type Packet = z.infer<typeof packet>;
 type Clip = z.infer<typeof clip>;
@@ -55,6 +55,8 @@ export function presentation(bridge: VisualBridge, revision: string, sampleHz: n
   let generation = -1;
   let enabled = false;
   let epoch = -1;
+  let seq = -1;
+  let minSeq = 0;
   let serial = 0;
   let lastSent = -Infinity;
   let playhead = 0;
@@ -84,7 +86,13 @@ export function presentation(bridge: VisualBridge, revision: string, sampleHz: n
   }
   return {
     transition(f: Frame) {
-      if (f.waiting || f.movie) { suspend(); return; }
+      seq = f.seq;
+      if (f.waiting || f.movie) {
+        // Pre-barrier poses can arrive after resume, even in the same clock tick.
+        minSeq = seq + 1;
+        suspend();
+        return;
+      }
       if (enabled && f.state.scene === scene && f.state.generation === generation) return;
       suspend();
       scene = f.state.scene;
@@ -100,7 +108,7 @@ export function presentation(bridge: VisualBridge, revision: string, sampleHz: n
       const value = body.safeParse(input);
       if (!value.success || !allowed(value.data)) return false;
       const message: Packet = { kind: 'tandem.presentation/1', actor: bridge.role, run: bridge.run, revision,
-        generation, scene, serial: ++serial, time, body: value.data };
+        generation, scene, seq, serial: ++serial, time, body: value.data };
       lastSent = time;
       bridge.sendVisual(message);
       return true;
@@ -113,7 +121,7 @@ export function presentation(bridge: VisualBridge, revision: string, sampleHz: n
       const now = clock();
       const elapsed = now - p.time;
       if (p.actor === bridge.role || p.revision !== revision || p.run !== bridge.run || p.generation !== generation
-        || p.scene !== scene || p.time < epoch || elapsed < -30 || elapsed > 600
+        || p.scene !== scene || p.seq < minSeq || p.time < epoch || elapsed < -30 || elapsed > 600
         || (newest && (p.serial <= newest.serial || p.time <= newest.time))
         || [p.body.movement, p.body.action, p.body.power].some(c => c && c.started > p.time)
         || !allowed(p.body)) {

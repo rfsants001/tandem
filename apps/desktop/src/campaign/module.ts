@@ -59,6 +59,7 @@ export function attach(raw: unknown, game: Host | Guest, variant?: string) {
     event: (intent: Intent) => forward(guest.request(intent)),
     ready: (seq: number) => forward(guest.acknowledge(seq)),
     receive: guest.receive,
+    onDisconnect: () => guest.disconnect(game.hostTimeMs()),
     cue: (positionMs: number) => guest.cue(game.hostTimeMs(), positionMs),
   };
 }

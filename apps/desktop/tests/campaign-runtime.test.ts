@@ -78,6 +78,36 @@ describe('campaign protocol', () => {
     expect(guest.cue(6700, 0)).toBeNull();
     expect(host.local({ event: 'game.cinematic', id: 'intro' })).toBe(false);
   });
+  it('freezes both movie clocks on link loss until the new barrier is acknowledged', () => {
+    const { host, guest, start } = pair();
+    expect(host.local({ event: 'game.cinematic', id: 'intro' })).toBe(true);
+    start(100);
+    expect(guest.cue(1100, 0)).toMatchObject({ play: true, seekTo: 650 });
+    expect(guest.disconnect(1100)).toBe(true);
+    expect(guest.cue(3000, 0)).toBeNull();
+    expect(host.disconnect(1150)).toBe(true);
+    const next = host.snapshot();
+    expect(guest.receive(next)).toBe(true);
+    expect(guest.acknowledge(next.seq - 1)).toBeNull();
+    expect(host.localReady(next.seq, 3000)).toBe(true);
+    expect(host.remoteReady(guest.acknowledge(next.seq), 3000)).toBe(true);
+    expect(guest.receive(host.snapshot())).toBe(true);
+    expect(guest.cue(3300, 0)).toMatchObject({ play: false, seekTo: 700 });
+    expect(guest.cue(3500, 0)).toEqual(host.cue(3500, 0));
+  });
+  it('keeps guest writes blocked when the engine rejects pause and refuses an old acknowledgement', () => {
+    const { host } = pair();
+    const reconcile = vi.fn(() => true);
+    const guest = createGuest(mod, connection, { isolateGuest: () => true, reconcile });
+    expect(guest.receive(host.snapshot())).toBe(true);
+    reconcile.mockReturnValueOnce(false);
+    expect(guest.disconnect(500)).toBe(false);
+    expect(guest.request({ event:'game.objective', id:'x' })).toBeNull();
+    expect(host.disconnect(600)).toBe(true);
+    expect(guest.receive(host.snapshot())).toBe(true);
+    expect(guest.disconnect(700)).toBe(true);
+    expect(guest.acknowledge(host.snapshot().seq)).toBeNull();
+  });
   it('fails closed while disconnect cannot pause the engine and requires a fresh load barrier', () => {
     const { host, guest, start, engine } = pair();
     const action = { event: 'game.objective', id: 'step' };

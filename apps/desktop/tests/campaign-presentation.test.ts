@@ -138,6 +138,32 @@ it('resists packet jitter, loss and reordering without rewinding, then snaps on 
   expect(guest.draw()?.x).toBe(888);
 });
 
+it('freezes guest actions and rejects delayed pre-reconnect visuals even on the same tick', () => {
+  const {host,guest,clock,index,hostFrames,requests,poses,barrier,save} = setup();
+  if (host.role !== 'host') throw Error('host');
+  clock(20);
+  expect(host.present(sample)).toBe(true);
+  expect(host.observe(1,index('spawn'),{id:'item'})).toBe(true);
+  const late = hostFrames.at(-1)!;
+  expect(guest.onDisconnect()).toBe(true);
+  expect(guest.receive(late)).toBe(false);
+  expect(guest.observe(1,index('collect'),{id:'item'})).toBe(false);
+  expect(guest.present(sample)).toBe(false);
+  expect(requests).toHaveLength(0);
+  expect(host.onDisconnect()).toBe(true);
+  host.broadcast();
+  barrier();
+  expect(guest.receiveVisual(poses[0])).toBe(false);
+  expect(host.present(sample)).toBe(true);
+  expect(guest.receiveVisual(poses[1])).toBe(true);
+  expect(guest.draw()?.right).toBe('custom.item');
+  expect(guest.observe(1,index('collect'),{id:'item'})).toBe(true);
+  expect(host.receive(requests[0])).toBe(true);
+  expect(host.receive(requests[0])).toBe(false);
+  expect(host.observe(1,index('checkpoint'),{id:'../bad'})).toBe(false);
+  expect(save).not.toHaveBeenCalled();
+});
+
 it('requires supported live callbacks, full coverage, the same build and guest isolation', () => {
   expect(() => setup('checkpoint')).toThrow('checkpoint');
   const {table,peer}=setup();
