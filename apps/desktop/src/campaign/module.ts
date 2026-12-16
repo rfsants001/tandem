@@ -18,9 +18,9 @@ interface Adapter {
 interface Host extends Adapter, HostBridge { role: 'host'; scene: string; save?: Checkpoint }
 interface Guest extends Adapter, CampaignBridge { role: 'guest' }
 
-export function attach(raw: unknown, game: Host | Guest) {
+export function attach(raw: unknown, game: Host | Guest, variant?: string) {
   const mod = readMod(raw);
-  const revision = revisionOf(mod);
+  const revision = variant ? createHash('sha256').update(revisionOf(mod) + variant).digest('hex') : revisionOf(mod);
   const connection = { build: game.build, run: game.run, revision };
   if (mod.rules.bindings.some(b => game.supports(b.event, b.op) !== true)) {
     throw new Error('A integração do jogo não implementa todos os eventos da campanha.');
