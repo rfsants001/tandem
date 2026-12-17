@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="304" height="66" viewBox="0 0 304 66" role="img" aria-labelledby="title">
-  <title id="title">Download for Windows x64 · 0.0.8 test build</title>
+  <title id="title">Download for Windows x64 · 0.0.8 Test 2</title>
   <rect y="4" width="304" height="62" rx="10" fill="#338779"/>
   <rect width="304" height="62" rx="10" fill="#76ffde"/>
   <g fill="#12142b">
     <path d="M18 18h12v12H18zm15 0h12v12H33zM18 33h12v12H18zm15 0h12v12H33z"/>
     <text x="60" y="28" font-family="Segoe UI, Arial, sans-serif" font-size="17" font-weight="700">Download for Windows</text>
-    <text x="61" y="46" font-family="Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1">x64 · 0.0.8 · TEST BUILD</text>
+    <text x="61" y="46" font-family="Consolas, monospace" font-size="12" font-weight="700" letter-spacing="1">x64 · 0.0.8 · TEST 2</text>
     <path d="M274 18h4v14h4v-4h4v4h-4v4h-4v4h-4v-4h-4v-4h-4v-4h4v4h4zM265 43h22v3h-22z"/>
   </g>
 </svg>

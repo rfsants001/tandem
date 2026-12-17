@@ -3,9 +3,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rfsants001/tandem/releases/download/v0.0.8-test.1/Tandem-Setup-0.0.8-windows-x64.exe"><img src="assets/brand/windows-x64.svg" width="304" height="66" alt="Download Tandem 0.0.8 for Windows x64 (unsigned test installer)" /></a>
+  <a href="https://github.com/rfsants001/tandem/releases/download/v0.0.8-test.2/Tandem-Setup-0.0.8-Mods-IA.exe"><img src="assets/brand/windows-x64.svg" width="304" height="66" alt="Download Tandem 0.0.8 Test 2 for Windows x64 (unsigned installer)" /></a>
   &nbsp;
-  <a href="https://github.com/rfsants001/tandem/releases/tag/v0.0.8-test.1"><img src="assets/brand/release-notes.svg" width="224" height="66" alt="Read the release notes and check the SHA-256 hash" /></a>
+  <a href="https://github.com/rfsants001/tandem/releases/tag/v0.0.8-test.2"><img src="assets/brand/release-notes.svg" width="224" height="66" alt="Read the release notes and check the SHA-256 hash" /></a>
 </p>
 
 # Tandem
@@ -18,7 +18,7 @@ Tandem helps two players find a co-op mod for their Windows game, check the inst
 
 ## Install on Windows
 
-1. Install the same Windows x64 build on both PCs. The [0.0.8 test installer](https://github.com/rfsants001/tandem/releases/download/v0.0.8-test.1/Tandem-Setup-0.0.8-windows-x64.exe) is **unsigned**. Check its SHA-256 against the [release notes](https://github.com/rfsants001/tandem/releases/tag/v0.0.8-test.1) before running it. You can also [build from source](#build-from-source).
+1. Install the same Windows x64 build on both PCs. The [0.0.8 Test 2 installer](https://github.com/rfsants001/tandem/releases/download/v0.0.8-test.2/Tandem-Setup-0.0.8-Mods-IA.exe) is **unsigned**. Check its SHA-256 against the [release notes](https://github.com/rfsants001/tandem/releases/tag/v0.0.8-test.2) before running it. You can also [build from source](#build-from-source).
 2. Open **Biblioteca**. Select a Steam game or use **Adicionar pasta**. Compare the game build, engine, mod version and prerequisites on both PCs before installing. Each player needs a legitimate copy of the game.
 3. Close the game. Review the package source and file changes. Apply only the plan you just reviewed. For a managed installation, use **Restaurar arquivos** after closing the game to remove the mod. Save backups are managed separately.
 4. Under **Jogar junto**, choose **Hospedar** on the host. Select the private network, review the session and copy the invite. On the second PC, use **Recebi um convite** or **Entrar**. A matching invite checks the build, mod revision and supported shared rules. A manual IP carries less information.
