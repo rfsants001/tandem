@@ -143,3 +143,18 @@ When filing an issue, include the steps to reproduce, expected behavior, build i
 Tandem is licensed under the [MIT License](LICENSE). The pilot uses [CanEmAll-Coop](https://github.com/erencivril/CanEmAll-Coop) and its pinned BepInEx distribution. Third-party packages retain their respective licenses and notices. Engine detection draws on [Co-op Anything](https://github.com/cranebeaker/coop-anything). See [Third-party notices](THIRD_PARTY_NOTICES.md).
 
 The current character studio uses four [KayKit Adventurers](https://kaylousberg.itch.io/kaykit-adventurers) by Kay Lousberg, distributed under CC0. The [conversion script](adapters/unity/mono-pose/kaykit/convert.py) records the source revision and the animation subset used by the in-game Mono adapter.
+
+## Engine compatibility
+
+Match the game build on both PCs before installing a mod. Tandem [recognizes additional engines](packages/engine-detector/src/index.ts), but detection alone cannot confirm co-op support. Developers need to integrate and test each **kit** with the target game.
+
+| Engine | Support in 0.0.8 Test 2 | What you can do |
+| --- | --- | --- |
+| Unity Mono · Windows x64 | [In-app compiler](adapters/unity/mono-pose/) | Build a mod that shows the other player in the same scene. DinoBones has an experimental adapter for placing books. |
+| Unity IL2CPP | [Can ’Em All pilot](games/can-em-all/) and [integration kit](adapters/unity/il2cpp-presence/) | Install CanEmAll-Coop 0.1.3 on a matching build. Other projects can adapt the player position plugin. |
+| Unreal Engine 2 family | [BioShock 2 Legacy setup](games/mod-recommendations.json) | Install BioShock 2 Together (Legacy Hotfix) 0.77 on Steam build `27329463` and share settings by code. Campaign sync and host-only saves still need two-PC testing. |
+| Creation Engine | [Skyrim Special Edition setup](apps/desktop/src/online/skyrim-together.ts) | Check the build and dependencies, prepare Skyrim Together Reborn 1.8.4, host a server and copy an invite. |
+| RPG Maker MV and MZ | [JavaScript integration kit](adapters/rpg-maker/) | Show the other player on the same map and share one switch controlled by the host. |
+| Godot 4 | [GDScript integration kit](adapters/godot/) | Exchange 2D positions over ENet and synchronize the state of an object such as a door. |
+| GameMaker | [GML integration kit](adapters/gamemaker/) | Send and receive player coordinates in the same room over the project's TCP connection. |
+| Unreal Engine 4 and 5 | [C++ integration kit](adapters/unreal/) | Add a replicated switch that checks the player's distance on the server. |
