@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -9,7 +9,7 @@ import { sessionRules } from '../src/installer/transaction.js';
 import { listSaveMarkers, snapshotSaveTree } from '../src/online/save-tree.js';
 
 let root: string;
-beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'tandem-check-')); });
+beforeEach(async () => { root = await realpath(await mkdtemp(join(tmpdir(), 'tandem-check-'))); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
 it('matches four-part Windows versions without discarding a nonzero revision', () => {
