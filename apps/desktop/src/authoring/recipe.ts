@@ -22,6 +22,34 @@ export function suggestedSettings(recipe: Recipe) {
   return z.strictObject(Object.fromEntries(fields));
 }
 
+// Encode only approved rule values, in schema order. A local HUD or a comment never leaves this PC.
+export function shareSettings(recipe: Recipe, bytes: Buffer) {
+  const found = new Map<string, string>();
+  let section = '';
+  for (const raw of bytes.toString('utf8').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('[')) section = line.toLowerCase();
+    if (section !== '[' + recipe.section.toLowerCase() + ']') continue;
+    const match = line.match(/^([\w-]+)\s*=\s*([\w-]+)$/);
+    if (!match) continue;
+    const key = match[1]!.toLowerCase();
+    if (found.has(key)) return undefined;
+    found.set(key, match[2]!);
+  }
+  const obj = Object.fromEntries(Object.entries(recipe.options).map(([key, rule]) => {
+    const value = found.get(key.toLowerCase());
+    return [key,rule.kind === 'integer' && value !== undefined ? Number(value) : value];
+  }));
+  const result = suggestedSettings(recipe).safeParse(obj);
+  if (result.success) return Object.keys(recipe.options).map(key=>result.data[key] as string | number);
+}
+
+export function settingsFromInvite(recipe: Recipe, values: (string | number)[]) {
+  const keys = Object.keys(recipe.options);
+  if (values.length !== keys.length) throw new Error('As regras do convite são de outra versão.');
+  return compileRecipe(recipe, Object.fromEntries(keys.map((key,i) => [key,values[i]])));
+}
+
 export function compileRecipe(recipe: Recipe, input: unknown) {
   const values = suggestedSettings(recipe).parse(input);
   const bytes = Buffer.from('[' + recipe.section + ']\n'

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { readPeIdentity } from '@tandem/engine-detector';
 import { z } from 'zod';
 import { readExecutable } from './library-service.js';
+import { recipeSchema } from '../mods/recipe.js';
 
 const sha = z.string().regex(/^[a-f0-9]{64}$/);
 const scriptReview = z.strictObject({
@@ -19,6 +20,7 @@ const entry = z.strictObject({
   supportedExecutable: z.string().regex(/^[\w .'-]+\.exe$/i),
   github: z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional(),
   scriptReview: scriptReview.optional(),
+  installs: z.array(recipeSchema).min(1).max(16).optional(),
   packageSlug: z.string().regex(/^[a-z0-9-]+$/).optional(),
   connection: z.union([
     z.strictObject({
@@ -66,8 +68,13 @@ export async function modRecommendations(catalog: string, target: string, id: st
   const entries = await readRecommendations(catalog);
   const children = await readdir(target, { withFileTypes: true });
   const files = new Map(children.filter((file) => file.isFile()).map(({ name }) => [name.toLowerCase(), name]));
-  return Promise.all(entries.filter((candidate) => candidate.steamIds.some((steamId) => 'steam-' + steamId === id)
-    || candidate.executables.some((name) => files.has(name.toLowerCase()))).map(async (candidate) => {
+  const matchedEntries = await Promise.all(entries.map(async candidate => {
+    if (candidate.steamIds.some(steamId => 'steam-' + steamId === id)
+      || candidate.executables.some(name => files.has(name.toLowerCase()))) return candidate;
+    if (candidate.scriptReview && (await readExecutable(target, candidate.scriptReview.program))?.identity.sha256 === candidate.scriptReview.build) return candidate;
+    return null;
+  }));
+  return Promise.all(matchedEntries.filter(candidate => candidate !== null).map(async (candidate) => {
     if (candidate.scriptReview) {
       const pin = candidate.scriptReview;
       const local = await readExecutable(target, pin.program);

@@ -1,6 +1,17 @@
 import { ipcRenderer } from 'electron';
 
 export const workflow = {
+  locateModSetup: (code:string) => ipcRenderer.invoke('tandem:workflow.locateModSetup',code),
+  planInvite: (id:string,code:string) => ipcRenderer.invoke('tandem:workflow.planInvite',id,code),
+  nexusAccount: (operation:string, key?:string) => ipcRenderer.invoke('tandem:workflow.nexusAccount',operation,key),
+  searchMods: (id:string, title:string) => ipcRenderer.invoke('tandem:workflow.searchMods',id,title),
+  modOffers: (id:string, code?:string) => ipcRenderer.invoke('tandem:workflow.modOffers',id,code),
+  copyModSetup: (id:string, pin:string) => ipcRenderer.invoke('tandem:workflow.copyModSetup',id,pin),
+  adaptMod: (id:string, pin:string, options:unknown, request:string, title:string) =>
+    ipcRenderer.invoke('tandem:workflow.adaptMod',id,pin,options,request,title),
+  prepareMod: (id:string, pin:string, options:unknown, mode:string, code?:string) =>
+    ipcRenderer.invoke('tandem:workflow.prepareMod',id,pin,options,mode,code),
+  resumeMod: (id:string, token:string, mode:string) => ipcRenderer.invoke('tandem:workflow.resumeMod',id,token,mode),
   campaignInfo: (id: string) => ipcRenderer.invoke('tandem:workflow.campaignInfo', id),
   nativeInfo: (id: string, build: string) => ipcRenderer.invoke('tandem:workflow.nativeInfo', id, build),
   previewNative: (id: string, build: string, signature: string, archiveId: string) =>

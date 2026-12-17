@@ -303,6 +303,26 @@ dd { margin: 3px 0 0; overflow-wrap: anywhere; font-weight: 650; }
 dialog { color: var(--text); width: min(420px, calc(100% - 32px)); padding: 22px; }
 dialog::backdrop { background: #090515b8; }
 .avatar-dialog { width: min(520px, calc(100% - 28px)); }
+:is(#setup-mod,#mod-choice-dialog) { width: min(710px, calc(100% - 24px)); max-height: 90vh; overflow: auto; overflow-wrap: anywhere; }
+:is(#setup-mod,#mod-choice-dialog) :is(.stack, label, input, fieldset, .button) { min-width: 0; max-width: 100%; }
+:is(#setup-mod,#mod-choice-dialog) .stack { grid-template-columns: minmax(0,1fr); }
+:is(#setup-mod,#mod-choice-dialog) p:empty, #mod-deliveries:empty { display: none; }
+.mod-search label { display: grid; flex: 1 1 155px; gap: 4px; }
+#mod-deliveries section, #remote-mod-list li, #setup-options { background: var(--raised); border: 1px solid var(--line); padding: 14px; border-radius: 7px; }
+#mod-deliveries section { display: grid; justify-items: start; gap: 8px; }
+#remote-mod-list { padding: 0; list-style: none; }
+#setup-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 8px; }
+#setup-fields label { display: flex; gap: 8px; align-items: center; min-height: 38px; }
+#setup-fields input { width: 20px; min-height: 20px; flex-shrink: 0; accent-color: var(--accent); }
+.mod-kicker, #mod-deliveries span { font: 600 15px Pixelify, monospace; color: var(--accent); letter-spacing: .06em; }
+#setup-proposal, #setup-state, #mod-ai-result { color: var(--accent); }
+#mod-choice-dialog .mod-picked { outline: 2px solid var(--accent); outline-offset: 3px; }
+#setup-files { font-family: monospace; font-size: 14px; }
+#mod-log-list { color: var(--muted); }
+@media (max-width: 540px) {
+  :is(#setup-mod,#mod-choice-dialog) { padding: 14px; }
+  :is(#setup-mod,#mod-choice-dialog) .workflow-controls > * { width: 100%; white-space: normal; }
+}
 .avatar-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; padding: 0; margin: 0; border: 0; }
 .avatar-options legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .avatar-option { position: relative; display: grid; justify-items: center; align-content: center; gap: 9px; padding: 10px 4px; min-height: 105px; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; text-align: center; overflow-wrap: anywhere; }

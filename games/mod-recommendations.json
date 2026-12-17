@@ -17,6 +17,35 @@
         { "name": "Steam", "delivery": "separate" },
         { "name": "BS1SDK.dll e winmm.dll", "delivery": "bundled" }
       ],
+      "installs": [{
+        "version": "0.77.0",
+        "label": "1.0.29853 · Steam 27329463 · Hotfix 2",
+        "checks": [{ "path": "Build/Final/Bioshock2HD.exe", "sha256": "4ed92c550254a0d31822e3edb0d65b838dd5bdf1a23fa20e5003beaf59b384a0" }],
+        "archives": [{
+          "title": "BioShock 2 Together · Legacy Hotfix",
+          "nexus": { "domain": "bioshock", "mod": 214, "file": 735 },
+          "bytes": 26476601,
+          "sha256": "a73e01b4e534ba9929d85f6bed45c15620c18c2d729853a354d56c877b86a67c",
+          "members": [
+            { "member": "BioShock 2 Remastered/Build/Final/BS1SDK.dll", "path": "Build/Final/BS1SDK.dll", "sha256": "13725663b299ea949490bcb1d70eeed27533b95e1f0ab8cadf1d266534237da2" },
+            { "member": "BioShock 2 Remastered/Build/Final/winmm.dll", "path": "Build/Final/winmm.dll", "sha256": "174ec5af118c32843475c4da75319631bc7a3acdb78b920fd889d3d90ade35f0" },
+            { "member": "BioShock 2 Remastered/Build/Final/BakedScripts/pc/ShockGame.U", "path": "Build/Final/BakedScripts/pc/ShockGame.U",
+              "original": "44238308d2f1acb2b4d37504b1f60ec8ab99dbcb8a11296bade6a5d270459467",
+              "sha256": "28fffeb3c1f5e1b9b69b5571a0398bd27de4fb0e04fc7e7369f4ffa56010b26f" }
+          ]
+        }],
+        "config": {
+          "path": "Build/Final/BS2CoopSettings.ini",
+          "fields": [
+            { "section": "BS2Coop", "key": "FriendlyFire", "enabled": false, "label": "Fogo amigo" },
+            { "section": "BS2Coop", "key": "Nameplate", "enabled": true, "label": "Nome e distância do parceiro" },
+            { "section": "BS2Coop", "key": "AutoReconnect", "enabled": true, "label": "Reconexão automática" },
+            { "section": "Features", "key": "SpawnAtHostPosition", "enabled": true, "label": "Começar perto do anfitrião" },
+            { "section": "Features", "key": "RideTogether", "enabled": true, "label": "Viajar juntos em elevadores" },
+            { "section": "Features", "key": "PartnerHandFX", "enabled": true, "label": "Brilho do plasmídeo do parceiro" }
+          ]
+        }
+      }],
       "scriptReview": {
         "program": "Build/Final/Bioshock2HD.exe",
         "buildLabel": "1.0.29853 · Steam 27329463",

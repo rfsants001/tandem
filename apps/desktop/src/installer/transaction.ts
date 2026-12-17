@@ -37,6 +37,7 @@ const journalSchema = z.object({
   releaseVersion: z.string().optional(),
   buildFiles: z.array(entry.omit({ bucket: true })).min(1).optional(),
   hudPath: HudConfig.shape.path.optional(),
+  managedIni: z.string().regex(/\.(ini|cfg)$/i).optional(),
   phase: z.enum(['applying', 'installed', 'restoring']),
   files: z.array(change),
   verified: z.array(entry.omit({ bucket: true }).extend({ runtimeConfig: z.boolean() })).optional(),
@@ -128,6 +129,24 @@ export function sessionRules(text: string, canEmAll: boolean) {
   return [...values].sort();
 }
 
+type Verified = { path: string; sha256: string; runtimeConfig: boolean };
+function sharedRevision(slug: string, files: Verified[], configs: ReadonlyMap<string, Buffer>) {
+  const immutable = files.filter(file => !file.runtimeConfig).map(file => [file.path.toLowerCase(), file.sha256]);
+  if (!immutable.length) throw new Error('O pacote não tem conteúdo fixo verificável.');
+  for (const file of files.filter(file => file.runtimeConfig)) {
+    const config = configs.get(file.path);
+    if (!config) throw new Error('A configuração do mod desapareceu.');
+    const rules = sessionRules(config.toString('utf8'), slug === 'can-em-all');
+    if (rules.length) immutable.push([file.path.toLowerCase(), JSON.stringify(rules)]);
+  }
+  return createHash('sha256').update(JSON.stringify(immutable.sort())).digest('hex');
+}
+
+export function plannedRevision(pkg: Package, generated: ReadonlyMap<string, Buffer> = new Map()) {
+  return sharedRevision(pkg.slug, pkg.files.filter(f => f.bucket === 'payload')
+    .map(f => ({ ...f, runtimeConfig: generated.has(f.path) })), generated);
+}
+
 export class Installer {
   constructor(private readonly journalRoot: string, private readonly beforeWrite: (path: string) => void = () => {}) {}
 
@@ -180,7 +199,8 @@ export class Installer {
     await rename(temporary, join(path, 'state.json'));
   }
 
-  async apply(target: string, payload: string, pkg: Package, reviewed: InstallPlan, generated?: ReadonlyMap<string, Buffer>) {
+  async apply(target: string, payload: string, pkg: Package, reviewed: InstallPlan, generated?: ReadonlyMap<string, Buffer>, mutableIni?: string) {
+    if (mutableIni && !/\.(ini|cfg)$/i.test(mutableIni)) throw new Error('Formato de configuração inválido.');
     const root = await realpath(target);
     const plan = await this.plan(root, payload, pkg, generated);
     if (JSON.stringify(plan) !== JSON.stringify(reviewed)) throw new Error('Os arquivos mudaram depois da revisão. Revise o plano novamente.');
@@ -190,11 +210,12 @@ export class Installer {
     await mkdir(path).catch(() => { throw new Error('Há uma instalação ou recuperação pendente nesta cópia.'); });
     const directories = new Set<string>();
     const verified = pkg.files.filter((file) => file.bucket === 'payload').map((file) => ({
-      path: file.path, sha256: file.sha256, runtimeConfig: generated?.has(file.path) ?? false,
+      path: file.path, sha256: file.sha256, runtimeConfig: generated?.has(file.path) || file.path === mutableIni,
     }));
     const journal: Journal = {
       target: root, slug: pkg.slug, releaseVersion: pkg.release.version, buildFiles: pkg.buildCandidate.files,
       ...(pkg.hud && generated?.has(pkg.hud.path) ? { hudPath: pkg.hud.path } : {}),
+      ...(mutableIni ? { managedIni: mutableIni } : {}),
       phase: 'applying', files: plan.changes, verified, directories: [],
     };
     try {
@@ -253,7 +274,8 @@ export class Installer {
   }
 
   async upgrade(target: string, payload: string, pkg: Package, reviewed: InstallPlan,
-    previous: string, generated?: ReadonlyMap<string, Buffer>) {
+    previous: string, generated?: ReadonlyMap<string, Buffer>, mutableIni?: string) {
+    if (mutableIni && !/\.(ini|cfg)$/i.test(mutableIni)) throw new Error('Formato de configuração inválido.');
     const root = await realpath(target);
     const path = await this.transactionPath(root);
     const payloadRoot = await realpath(payload);
@@ -263,7 +285,7 @@ export class Installer {
     if (installed.slug !== previous || old.slug !== previous || !old.verified || old.phase !== 'installed'
       || JSON.stringify(plan) !== JSON.stringify(reviewed)) throw new Error('A instalação mudou. Revise novamente.');
     const verified = pkg.files.filter(file => file.bucket === 'payload').map(file => ({
-      path: file.path, sha256: file.sha256, runtimeConfig: generated?.has(file.path) ?? false,
+      path: file.path, sha256: file.sha256, runtimeConfig: generated?.has(file.path) || file.path === mutableIni,
     }));
     if (verified.length !== old.verified.length || verified.some(file =>
       !old.verified?.some(other => other.path === file.path && other.runtimeConfig === file.runtimeConfig))) {
@@ -332,16 +354,13 @@ export class Installer {
         throw new Error('O conteúdo do mod mudou. Revise a instalação.');
       }
     }
-    const immutable = files.filter(file => !file.runtimeConfig)
-      .map(file => [file.path.toLowerCase(), file.sha256]).sort();
-    if (!immutable.length) throw new Error('O pacote não tem conteúdo fixo verificável.');
+    const configs = new Map<string, Buffer>();
     for (const file of files.filter(file => file.runtimeConfig)) {
       const config = await this.readConfig(root, file.path);
       if (!config) throw new Error('A configuração do mod desapareceu.');
-      const rules = sessionRules(config.toString('utf8'), journal.slug === 'can-em-all');
-      if (rules.length) immutable.push([file.path.toLowerCase(), JSON.stringify(rules)]);
+      configs.set(file.path, config);
     }
-    const revision = createHash('sha256').update(JSON.stringify(immutable.sort())).digest('hex');
+    const revision = sharedRevision(journal.slug, files, configs);
     return { slug: journal.slug, version: journal.releaseVersion, buildFiles: journal.buildFiles, revision };
   }
 
@@ -365,6 +384,7 @@ export class Installer {
       return { conflicts: [], recovered: true };
     }
     const preserveHud = journal.phase !== 'applying' ? journal.hudPath : undefined;
+    const preserveIni = journal.phase !== 'applying' ? journal.managedIni : undefined;
     journal.phase = 'restoring';
     await this.save(directory, journal);
     const conflicts: string[] = [];
@@ -375,7 +395,8 @@ export class Installer {
       const current = await checksum(path);
       if (current === file.before) continue;
       if (current !== file.after) {
-        if (file.path === preserveHud && current !== null) preserved.push(file.path);
+        const localConfig = file.before === null && file.path === preserveIni;
+        if ((file.path === preserveHud || localConfig) && current !== null) preserved.push(file.path);
         else conflicts.push(file.path);
         continue;
       }

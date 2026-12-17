@@ -45,7 +45,7 @@
       </div>
       <details class="workflow-panel stack quick-invite">
         <summary>Recebi um convite</summary>
-        <label for="inspect-invite">Código Tandem</label>
+        <label for="inspect-invite">Código de sessão ou de preparação</label>
         <input id="inspect-invite" maxlength="1029" autocomplete="off" spellcheck="false">
         <button type="button" class="button" id="check-invite">Conferir convite</button>
         <p id="invite-feedback" role="status"></p>
@@ -139,6 +139,7 @@
           <p id="package-state" role="status"></p>
           <div class="workflow-controls">
             <button type="button" class="button accent" id="plan-package" hidden>Revisar pacote</button>
+            <button type="button" class="button accent" id="manage-mod" hidden>Gerenciar mod e preparar PC 2</button>
             <button type="button" class="button" id="import-package" hidden>Importar pacote do catálogo</button>
             <button type="button" class="button accent" id="open-session" hidden>Jogar junto</button>
             <button type="button" class="button" id="resume-session" hidden>Continuar última partida</button>
@@ -398,6 +399,24 @@
         </div>
       </section>
     </div>
+    <section class="workflow-panel settings-card" aria-labelledby="nexus-heading">
+      <h2 id="nexus-heading">Downloads do Nexus Mods</h2>
+      <p>Na conta gratuita, confirme no site e deixe o ZIP em Downloads. O Tandem reconhece a versão e retoma a instalação. Com Premium conectado, o download pode ser direto.</p>
+      <details class="settings-help">
+        <summary>Conectar conta para pesquisa e download</summary>
+        <div class="stack">
+          <p>Integração em teste. A chave pessoal fica protegida pelo cofre do Windows neste PC. Nunca a envie ao outro jogador.</p>
+          <label for="nexus-key">Chave da API do Nexus Mods</label>
+          <input type="password" id="nexus-key" autocomplete="off" spellcheck="false" maxlength="1024">
+          <div class="workflow-controls">
+            <button type="button" class="button" id="nexus-open">Abrir Nexus</button>
+            <button type="button" class="button accent" id="nexus-connect">Validar e conectar</button>
+            <button type="button" class="button" id="nexus-forget">Desconectar</button>
+          </div>
+        </div>
+      </details>
+      <p id="nexus-result" role="status"></p>
+    </section>
     <section class="workflow-panel settings-card" aria-labelledby="usage-heading">
       <h2 id="usage-heading">Consumo de IA neste PC</h2>
       <p id="usage-totals" role="status"></p>
@@ -509,17 +528,50 @@
     <div class="stack">
       <h2 id="mod-choice-title">Escolher mod multiplayer</h2>
       <p id="mod-choice-summary" role="status"></p>
+      <div class="workflow-controls mod-search">
+        <label>Jogo para pesquisar<input id="mod-query" maxlength="100" spellcheck="false"></label>
+        <button type="button" class="button" id="search-mods">Pesquisar fontes</button>
+        <button type="button" class="button" id="recommend-mod">Pesquisar e recomendar com IA</button>
+      </div>
+      <p id="mod-ai-result" role="status"></p>
+      <ol id="mod-alternatives" aria-label="Outras opções classificadas pela IA" hidden></ol>
+      <div id="mod-deliveries" class="stack"></div>
       <fieldset id="mod-choice-field"><legend>Pacotes aprovados para este build</legend><div id="mod-choice-list" class="stack"></div></fieldset>
       <ul id="external-mod-evidence" class="stack" aria-label="Mods com fonte oficial" hidden></ul>
-      <p id="mod-ai-result" role="status"></p>
+      <p id="search-summary" role="status"></p>
+      <ul id="remote-mod-list" class="stack" hidden></ul>
+      <details id="mod-log" hidden><summary>Histórico deste PC</summary><ul id="mod-log-list"></ul></details>
       <p id="mod-choice-status" role="status"></p>
       <div class="workflow-controls">
-        <button type="button" class="button" id="recommend-mod">Recomendar com IA</button>
         <button type="button" class="button" id="cancel-mod-choice">Cancelar</button>
         <button type="button" class="button" id="export-integration-kit" hidden>Exportar arquivos de integração</button>
         <button type="button" class="button" id="campaign-choice" hidden>Campanha com IA</button>
         <button type="button" class="button" id="new-mod-choice">Criar do zero com IA</button>
         <button type="button" class="button accent" id="confirm-mod-choice">Revisar mod selecionado</button>
+      </div>
+    </div>
+  </dialog>
+  <dialog id="setup-mod" aria-labelledby="setup-title">
+    <div class="stack">
+      <p class="mod-kicker" id="setup-context"></p>
+      <h2 id="setup-title"></h2>
+      <p id="setup-source"></p>
+      <p id="setup-note"></p>
+      <details><summary>Arquivos e dependências</summary><ul id="setup-files"></ul></details>
+      <fieldset id="setup-options"><legend>Ajustes compartilhados</legend><div id="setup-fields"></div></fieldset>
+      <div class="stack" id="setup-ai">
+        <label for="setup-request">O que quer ajustar com IA?</label>
+        <input id="setup-request" maxlength="480" placeholder="Ex. quero reconectar sozinho e evitar fogo amigo">
+        <button type="button" class="button" id="setup-suggest">Pesquisar e propor ajustes</button>
+        <p id="setup-proposal" role="status"></p>
+      </div>
+      <p id="setup-state" role="status"></p>
+      <a id="setup-origin" target="_blank" rel="noopener noreferrer" hidden>Voltar à fonte do arquivo</a>
+      <div class="workflow-controls">
+        <button type="button" class="button" id="setup-close">Voltar</button>
+        <button type="button" class="button" id="setup-local">Escolher arquivo</button>
+        <button type="button" class="button" id="setup-copy" hidden>Copiar código para o PC 2</button>
+        <button type="button" class="button accent" id="setup-auto">Preparar neste PC</button>
       </div>
     </div>
   </dialog>

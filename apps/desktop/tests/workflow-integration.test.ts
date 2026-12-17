@@ -282,7 +282,22 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const raw = String(harness.copy.mock.calls.at(-1)?.[0]);
   const decoded = JSON.parse(Buffer.from(raw.slice(5), 'base64url').toString('utf8'));
   expect(decoded.revision).toMatch(/^[a-f0-9]{64}$/);
+  expect(decoded.rules).toEqual([12]);
+  expect(JSON.stringify(decoded)).not.toContain('Amber');
   const wrong = 'TDM1.' + Buffer.from(JSON.stringify({ ...decoded, revision: '0'.repeat(64) })).toString('base64url');
+  const client = join(harness.home,'guest-pilot');
+  const guestId = 'steam-1002';
+  await mkdir(client,{recursive:true});
+  directories.set(guestId,client);
+  await writeFile(join(client,'pilot.exe'),'synthetic build');
+  await expect(invoke('planInvite',guestId,wrong)).rejects.toThrow('diferem');
+  expect(await invoke('packageStatus',guestId)).toBeNull();
+  await invoke('planInvite',guestId,raw);
+  const guestPlan = await invoke('configureHud',guestId,otherHud) as {reviewId:string};
+  expect(await invoke('apply',guestPlan.reviewId)).toBe(true);
+  expect(await readFile(join(client,configPath),'utf8')).toContain('ReadyTimeout = 12');
+  expect(await readFile(join(client,configPath),'utf8')).toContain('Palette = Mono');
+  expect(await invoke('restore',guestId)).toEqual({conflicts:[]});
   await expect(invoke('sessionPlan', { role: 'client', mode: 'zerotier', local: '10.22.0.7', gameId, invite: wrong }))
     .rejects.toThrow('diferente do anfitrião');
   await invoke('sessionPlan', { role: 'host', mode: 'zerotier', local: '10.22.0.7', gameId });

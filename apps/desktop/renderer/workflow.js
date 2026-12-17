@@ -13,6 +13,7 @@
   let packageRequest = 0;
   let reviewRevision;
   let reviewId;
+  let reviewedInvite;
   let authoringAnalysis;
   let modelRequest = 0;
   let sessionContext;
@@ -149,6 +150,18 @@
   }, 'package-state');
   on('check-invite', async () => {
     const code = at('inspect-invite').value.trim();
+    if (code.startsWith('TMOD1.')) {
+      const detected = await api.locateModSetup(code);
+      if (detected && game?.id !== detected && !game?.id?.startsWith('manual-')) {
+        document.dispatchEvent(new CustomEvent('tandem:select-library-game', { detail: detected }));
+        await packageReady;
+      }
+      if (!game) throw new Error('Selecione a pasta deste jogo na Biblioteca e confira o código novamente.');
+      const rev = gameRevision;
+      const data = await api.modOffers(packageTarget(),code);
+      if (rev === gameRevision) openSetup(data,data.items[0],code);
+      return;
+    }
     const invite = await api.inspectInvite(code);
     if (!invite.detected && !game) {
       at('invite-feedback').textContent = 'O jogo do convite não foi encontrado. Instale ou adicione a pasta do jogo.';
@@ -158,6 +171,16 @@
       document.dispatchEvent(new CustomEvent('tandem:select-library-game', { detail: invite.gameId }));
     }
     await packageReady;
+    if (game && packagePhase === null && api.planInvite && (game.id === invite.gameId || !invite.detected)) {
+      const revision = gameRevision;
+      at('invite-feedback').textContent = 'Conferindo os arquivos do anfitrião com o catálogo local…';
+      const plan = await api.planInvite(game.id,code);
+      if (revision !== gameRevision) return;
+      showInstallPlan(plan);
+      reviewedInvite = code;
+      at('invite-feedback').textContent = 'Versão e regras conferidas. Revise a instalação e escolha seu próprio HUD.';
+      return;
+    }
     if (game && packagePhase === 'installed' && (game.id === invite.gameId || !invite.detected)) {
       await openSession();
       at('session-role').value = 'join';
@@ -191,6 +214,7 @@
   }
 
   function clearReview() {
+    reviewedInvite = undefined;
     reviewRevision = undefined;
     at('review-package').hidden = true;
     at('hud-options').hidden = true;
@@ -395,6 +419,7 @@
     const supported = Boolean(entry?.profile);
     packagePhase = undefined;
     at('plan-package').hidden = true;
+    at('manage-mod').hidden = true;
     at('import-installed-recipe').hidden = at('export-installed-mod').hidden = true;
     at('change-game-avatar').hidden = at('upgrade-avatar-mod').hidden = at('save-marker-panel').hidden = true;
     at('save-marker-list').replaceChildren();
@@ -426,6 +451,14 @@
         : phase ? 'Instalação incompleta. Restaure os arquivos para continuar.'
           : supported ? 'Revise o pacote antes de instalar o mod.' : '';
       if (phase === 'installed') {
+        const managed = await api.modOffers?.(entry.id);
+        if (request !== packageRequest) return;
+        if (managed?.items.some(offer=>offer.id === managed.installed?.id)) {
+          at('manage-mod').hidden = false;
+          at('open-session').hidden = at('restore-save').hidden = true;
+          at('package-state').textContent = 'Mod instalado. Prepare o outro PC e siga as instruções de conexão do mod.';
+          return;
+        }
         const [shareable, avatar] = await Promise.all([api.canExportMod?.(entry.id), api.gameAvatar?.(entry.id)]);
         if (request === packageRequest) {
           at('export-installed-mod').hidden = at('launch-solo').hidden = !shareable;
@@ -457,6 +490,7 @@
     at('hud-preview-status').textContent = language === 'English' ? 'Waiting for players' : 'Aguardando jogador';
   }
   function showInstallPlan(plan, focus = true) {
+    if (focus) reviewedInvite = undefined;
     reviewRevision = gameRevision;
     reviewId = plan.reviewId;
     at('review-title').textContent = (plan.replacing ? 'Revisar atualização · ' : 'Revisar pacote · ') + plan.version;
@@ -577,6 +611,7 @@
       const item = document.createElement('li');
       const name = document.createElement('strong');
       name.textContent = mod.name + ' · versão ' + mod.version;
+      item.dataset.candidate = mod.id;
       item.append(name);
       appendModEvidence(item, mod);
       const install = document.createElement('p');
@@ -588,20 +623,221 @@
       return item;
     }));
   }
+  const setup = at('setup-mod');
+  let sessionSetup;
+  function element(tag, text) {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    return el;
+  }
+  async function nexus(action) {
+    const key = at('nexus-key').value;
+    at('nexus-key').value = '';
+    const result = await api.nexusAccount(action, action === 'connect' ? key : undefined);
+    if (result === 'opened') return;
+    at('nexus-forget').hidden = result === 'manual';
+    at('nexus-result').textContent = ({
+      manual: 'Confirmação pelo site disponível. Conta opcional.',
+      connected: 'Conta vinculada. O plano será conferido no download.',
+      free: 'Conta gratuita conectada. Confirme cada arquivo no site.',
+      premium: 'Premium conectado. Download direto habilitado para versões verificadas.',
+    })[result];
+  }
+  for (const action of ['open','connect','forget']) on('nexus-' + action, () => nexus(action), 'nexus-result');
+  if (api.nexusAccount) void nexus('status').catch(error => { at('nexus-result').textContent = displayError(error); });
+
+  async function search(choice) {
+    const term = at('mod-query').value.trim();
+    if (!term) throw new Error('Digite o nome público do jogo.');
+    at('search-summary').textContent = 'Buscando nas fontes de mods…';
+    const found = await api.searchMods(packageTarget(), term);
+    if (choice !== modChoices || !modDialog.open || choice.revision !== gameRevision || at('mod-query').value.trim() !== term) return;
+    choice.remote = found.items.filter(item => !choice.external.some(x => x.source.split('?')[0] === item.source));
+    const list = at('remote-mod-list');
+    list.replaceChildren(...choice.remote.map(mod => {
+      const row = element('li','');
+      const link = officialModLink(mod.source);
+      link.textContent = mod.origin + ' ↗';
+      row.append(element('strong',mod.name),element('p',mod.version + ' · compatibilidade pendente'),link);
+      if (mod.description) row.append(element('p',mod.description));
+      row.dataset.candidate = mod.id;
+      return row;
+    }));
+    list.hidden = !list.childElementCount;
+    at('search-summary').textContent = (choice.remote.length ? 'Resultados externos para pesquisa. A instalação exige revisão dos arquivos e do build.' :
+      'Nenhum outro resultado nesta consulta.') + (found.nexus ? '' : ' Conecte o Nexus para ampliar a busca.') +
+      (found.unavailable.length ? ' Fontes sem resposta para este jogo · ' + found.unavailable.join(', ') : '');
+    return term;
+  }
+  on('search-mods', () => search(modChoices), 'search-summary');
+  at('mod-query').addEventListener('input', () => {
+    at('mod-alternatives').hidden = true;
+    modDialog.querySelectorAll('.mod-picked').forEach(el=>el.classList.remove('mod-picked'));
+    at('remote-mod-list').hidden = true;
+    at('search-summary').textContent = at('mod-ai-result').textContent = '';
+    if (modChoices) modChoices.remote = [];
+  });
+  function deliveries(data) {
+    at('mod-log').hidden = !data.history.length;
+    at('mod-log-list').replaceChildren(...data.history.map(line => element('li', line)));
+    at('mod-deliveries').replaceChildren(...data.items.map(item => {
+      const card = element('section','');
+      card.dataset.candidate = item.id;
+      const action = element('button',data.installed?.id === item.id ? 'Ajustar ou preparar PC 2' : 'Configurar e instalar');
+      action.className = 'button accent';
+      action.type = 'button';
+      action.addEventListener('click', () => openSetup(data,item));
+      const record = modChoices.external.find(m=>m.id===item.id);
+      const title = element('h3',item.name+' · '+(record?.version ?? item.version));
+      const deps = record?.dependencies.map(d=>d.name+(d.delivery==='bundled'?' (incluído)':' (separado)'));
+      card.append(element('span','◆  BUILD CONFERIDO'),title,element('p',item.label),
+        element('p',item.join),officialModLink(item.source));
+      if (deps?.length) card.append(element('p','Dependências · '+deps.join(' / ')));
+      card.append(element('p','Arquivos compatíveis com esta versão. O co-op ainda precisa de teste em partida.'),action);
+      return card;
+    }));
+  }
+  function optionsNow() {
+    return [...at('setup-fields').querySelectorAll('input')].map(field => ({key:field.value,enabled:field.checked}));
+  }
+  function showOptions(s, options) {
+    at('setup-fields').replaceChildren(...s.item.fields.map((field,i)=>{
+      const label = element('label','');
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.value = field.key;
+      input.checked = options[i].enabled;
+      input.addEventListener('change',()=>{
+        at('setup-copy').hidden = true;
+        at('setup-proposal').textContent = 'Mudanças locais. Aplique para compartilhar.';
+      });
+      label.append(input,document.createTextNode(' '+field.label));
+      return label;
+    }));
+  }
+  function openSetup(data,item,code) {
+    if (!item) throw new Error('Selecione uma instalação compatível com o código do host.');
+    const installed = data.installed?.id === item.id && data.installed.version === item.version;
+    const s = sessionSetup = {item, gameId:packageTarget(), name:(data.title || game.name).slice(0,100), code, busy:false};
+    at('setup-title').textContent = item.name;
+    at('setup-context').textContent = (code ? 'PC 2  /  CONVITE' : installed ? 'INSTALADO' : 'PREPARAÇÃO') + '  ·  ' + item.version;
+    at('setup-source').replaceChildren(document.createTextNode(item.label+' · '),officialModLink(item.source));
+    at('setup-note').textContent = code ? 'Confira os ajustes do anfitrião. O download usa a autorização deste PC.' :
+      'Feche o jogo. O Tandem vai buscar o pacote oficial, verificar os arquivos e guardar o backup. A sincronização dos saves depende do mod.';
+    at('setup-files').replaceChildren(...item.archives.map(a=>element('li',a.title+' · '+new URL(a.source).hostname+' · '+(a.size/1048576).toFixed(1)+' MB')),
+      ...item.files.map(file=>element('li',file)),...(item.config?[element('li',item.config)]:[]));
+    at('setup-options').hidden = !item.fields.length;
+    at('setup-ai').hidden = Boolean(code) || !item.fields.length;
+    at('setup-request').value = at('setup-proposal').textContent = at('setup-state').textContent = '';
+    at('setup-copy').hidden = !installed || Boolean(code);
+    at('setup-local').hidden = false;
+    at('setup-auto').hidden = at('setup-auto').disabled = false;
+    at('setup-auto').textContent = installed ? 'Aplicar ajustes' : 'Preparar neste PC';
+    at('setup-origin').hidden = true;
+    showOptions(s,item.options);
+    setBusy(s,false);
+    setup.showModal();
+  }
+  function setBusy(s,value) {
+    s.busy = value;
+    for (const id of ['setup-auto','setup-local','setup-suggest','setup-close','setup-copy','setup-request']) at(id).disabled = value;
+    at('setup-options').disabled = value || Boolean(s.code || s.token);
+  }
+  function stopSetup() {
+    const s = sessionSetup;
+    if (!s || s.busy) return;
+    clearTimeout(s.timer);
+    if (s.token) void api.resumeMod(s.gameId,s.token,'cancel').catch(()=>{});
+    sessionSetup = undefined;
+    setup.close();
+  }
+  setup.addEventListener('cancel', e=>{e.preventDefault();stopSetup();});
+  on('setup-close',stopSetup,'setup-state');
+  async function prepare(mode) {
+    const s = sessionSetup;
+    if (!s || s.busy) return;
+    clearTimeout(s.timer);
+    setBusy(s,true);
+    const status = at('setup-state');
+    if (mode !== 'poll') status.textContent = 'Conferindo o build, o download e os arquivos do mod…';
+    try {
+      const result = s.token ? await api.resumeMod(s.gameId,s.token,mode) :
+        await api.prepareMod(s.gameId,s.item.pin,optionsNow(),mode,s.code);
+      if (sessionSetup !== s) return;
+      if (!result) {status.textContent = 'Instalação cancelada.';return;}
+      if (result.token) {
+        s.token = result.token;
+        at('setup-auto').hidden = at('setup-ai').hidden = true;
+        at('setup-origin').href = result.url;
+        at('setup-origin').hidden = false;
+        status.textContent = (result.nexus ? 'Confirme o download manual no Nexus. ' : '') +
+          'Aguardando '+result.title+' em Downloads por até 15 minutos. Se usou outra pasta, escolha o arquivo.';
+        s.timer = setTimeout(()=>void prepare('poll'),4000);
+        return;
+      }
+      s.token = undefined;
+      at('setup-origin').hidden = at('setup-local').hidden = true;
+      at('setup-copy').hidden = Boolean(s.code);
+      at('setup-auto').hidden = Boolean(s.code);
+      at('setup-auto').textContent = 'Aplicar ajustes';
+      at('setup-context').textContent = 'INSTALADO  ·  '+s.item.version;
+      status.textContent = 'Arquivos conferidos. '+result.changed+' alteração(ões). '+result.join+'.';
+      if (modDialog.open) modDialog.close();
+      if (game?.id === s.gameId) await refreshPackageState();
+    } catch(error) {
+      status.textContent = displayError(error);
+    } finally { if (s===sessionSetup) setBusy(s,false); }
+  }
+  on('setup-auto',()=>prepare('auto'),'setup-state');
+  on('setup-local',()=>prepare('file'),'setup-state');
+  on('setup-copy',async ()=>{
+    const s = sessionSetup;
+    await api.copyModSetup(s.gameId,s.item.pin);
+    at('setup-state').textContent = 'Código copiado. No PC 2, selecione o jogo e cole em Recebi um convite. O código prepara o mod. A partida usa a conexão do próprio mod.';
+  },'setup-state');
+  on('setup-suggest',async ()=>{
+    const s = sessionSetup;
+    const request = at('setup-request').value.trim();
+    if (request.length < 3) throw new Error('Descreva o ajuste sem incluir dados pessoais ou chaves.');
+    setBusy(s,true);
+    const text = at('setup-proposal');
+    text.textContent = 'Consultando as fontes e as opções desta versão…';
+    try {
+      const original = optionsNow();
+      const research = await api.searchMods(s.gameId,s.name);
+      const result = await api.adaptMod(s.gameId,s.item.pin,original,request,s.name);
+      if (sessionSetup !== s) return;
+      const changes = result.options.flatMap((x,i)=>x.enabled === original[i].enabled ? [] :
+        [s.item.fields[i].label+(x.enabled?' · ativar':' · desativar')]);
+      showOptions(s,result.options);
+      if (changes.length) at('setup-copy').hidden = true;
+      text.textContent = result.explanation+' '+(changes.join(' / ') || 'Nenhuma alteração proposta.')+
+        (research.unavailable.length?' Sem resposta de '+research.unavailable.join(', ')+'.':'')+' Revise antes de aplicar.';
+    } finally { setBusy(s,false); }
+  },'setup-proposal');
+  on('manage-mod',()=>chooseMod('manage'),'package-state');
   on('recommend-mod', async () => {
     const choice = modChoices;
     if (!choice || choice.revision !== gameRevision) return;
     at('mod-ai-result').textContent = 'Consultando o provedor de IA…';
+    at('mod-alternatives').hidden = true;
     try {
-      const result = await api.recommendMod(packageTarget(), game.name);
+      const term = api.searchMods ? await search(choice) : game.name;
+      if (!term) return;
+      const result = await api.recommendMod(packageTarget(), term);
+      if (at('mod-query').value.trim() !== term) return;
       if (choice !== modChoices || !modDialog.open || choice.revision !== gameRevision) return;
       const index = choice.mods.findIndex(({ slug, version }) => slug + '@' + version === result.id);
-      const recommendation = index >= 0 ? choice.mods[index] : choice.external.find((mod) => mod.id === result.id);
+      const recommendation = index >= 0 ? choice.mods[index] : [...choice.external,...(choice.remote || [])].find(mod => mod.id === result.id);
+      modDialog.querySelectorAll('[data-candidate]').forEach(el=>el.classList.toggle('mod-picked',el.dataset.candidate===result.id));
       if (index >= 0) at('mod-choice-list').querySelectorAll('input')[index].checked = true;
       const text = recommendation
         ? result.explanation.includes(recommendation.name) ? 'A IA recomenda este mod. ' : 'A IA indicou ' + recommendation.name + '. '
         : result.suggestion ? 'Sugestão sem verificação: ' + result.suggestion + '. ' : '';
-      at('mod-ai-result').textContent = text + result.explanation;
+      at('mod-ai-result').textContent = text + result.explanation + (recommendation?.origin ? ' Resultado externo sem aprovação para instalar.' : '');
+      const alternatives = at('mod-alternatives');
+      alternatives.replaceChildren(...(result.alternatives || []).map(alt=>element('li',alt.name+' · '+alt.reason)));
+      alternatives.hidden = !alternatives.childElementCount;
     } catch (error) {
       if (choice === modChoices && modDialog.open) at('mod-ai-result').textContent = displayError(error);
     }
@@ -609,11 +845,18 @@
   async function chooseMod(action) {
     if (!api.modChoices) return action === 'draft' ? draftPilot() : reviewPackage(false);
     const revision = gameRevision;
-    const result = await api.modChoices(packageTarget());
+    const [result, data] = await Promise.all([api.modChoices(packageTarget()), api.modOffers?.(packageTarget()) ??
+      {items:[],history:[]}]);
     if (revision !== gameRevision) return;
     modChoices = { revision, action, mods: result.mods, external: result.external || [] };
+    at('mod-query').value = (data.title || game.name).slice(0,100);
+    at('mod-alternatives').hidden = true;
+    at('remote-mod-list').hidden = true;
+    at('search-summary').textContent = '';
+    deliveries(data);
     at('mod-ai-result').textContent = '';
     showExternalMods(modChoices.external.filter((item) =>
+      !data.items.some(offer=>offer.id===item.id) &&
       !result.mods.some((mod) => mod.slug === item.packageSlug && mod.version === item.version)));
     const list = at('mod-choice-list');
     list.replaceChildren(...result.mods.map(({ name, version, source, slug }, index) => {
@@ -637,16 +880,18 @@
     at('campaign-choice').hidden = !api.campaignInfo || !game?.executable;
     at('export-integration-kit').hidden = !result.projectKit;
     at('confirm-mod-choice').textContent = action === 'draft' ? 'Planejar teste com este mod' : 'Revisar mod selecionado';
-    at('mod-choice-summary').textContent = found ? 'Escolha o pacote que você quer usar.'
+    at('mod-choice-summary').textContent = data.items.length ? 'Confira o mod e prepare cada computador com a mesma versão.'
+      : found ? 'Escolha o pacote que você quer usar.'
       : modChoices.external.some(mod => mod.canReview) ? 'Há um mod para análise. A instalação automática ainda não foi validada.'
       : result.hasOtherBuild ? 'Os pacotes encontrados correspondem a outro build deste jogo.'
         : 'Nenhum pacote aprovado para este build foi encontrado.';
-    at('mod-choice-status').textContent = result.projectKit
+    at('mod-choice-status').textContent = data.items.length ? '' : result.projectKit
       ? 'A integração experimental exige acesso ao projeto ou ao ponto de extensão autorizado do jogo.'
       : result.canCreate ? ''
       : 'Você pode ensaiar uma campanha com IA. Jogar exige uma integração compatível com este build.';
     if (!modDialog.open) modDialog.showModal();
-    (list.querySelector('input') || (result.canCreate ? at('new-mod-choice') : at('cancel-mod-choice'))).focus();
+    (at('mod-deliveries').querySelector('button') || list.querySelector('input') || at('mod-query')).focus({preventScroll:true});
+    modDialog.scrollTop = 0;
   }
   on('confirm-mod-choice', async () => {
     if (modChoices?.revision !== gameRevision) return;
@@ -685,8 +930,9 @@
     const revision = gameRevision;
     const prompt = at('variant-request').value.trim();
     if (!id || !prompt) throw new Error('Selecione o jogo e descreva as regras da variante.');
-    const model = at('local-ai-model').value || (await detectAi()).models[0];
-    if (!model) throw new Error('Configure um modelo no Ollama.');
+    const model = ['codex-account','claude-api'].includes(saved?.ai) ? 'configured'
+      : at('local-ai-model').value || (await detectAi()).models[0];
+    if (!model) throw new Error('Escolha um provedor de IA em Configurações.');
     if (revision !== gameRevision) return;
     clearReview();
     at('draft-result').hidden = true;
@@ -711,10 +957,20 @@
       return;
     }
     if (revision !== gameRevision) return;
+    const code = reviewedInvite;
     clearReview();
     at('install-status').textContent = 'Pacote aplicado.';
     await refreshPackageState();
     await refreshSkyrim(game);
+    if (code && revision === gameRevision && packagePhase === 'installed') {
+      await openSession();
+      at('session-role').value = 'join';
+      at('session-role').dispatchEvent(new Event('change'));
+      at('session-peer').value = code;
+      at('session-peer').focus();
+      at('invite-feedback').textContent = 'Mod preparado neste PC. Revise a rede para entrar.';
+      return;
+    }
     if (revision === gameRevision) (isSkyrim(game) ? at('skyrim-open') : at('open-session')).focus();
   });
   on('restore-package', async () => {
@@ -725,7 +981,7 @@
       if (result && revision === gameRevision) {
         const summary = result.recovered ? 'Atualização interrompida. A versão anterior foi recuperada.' : result.conflicts.length ? 'Arquivos alterados foram preservados: ' + result.conflicts.join(', ')
           : 'Arquivos gerenciados restaurados.';
-        at('install-status').textContent = summary + (result.preserved?.length ? ' As preferências locais do HUD foram mantidas.' : '');
+        at('install-status').textContent = summary + (result.preserved?.length ? ' As preferências locais foram mantidas.' : '');
       }
     } finally {
       if (revision === gameRevision) {
@@ -833,6 +1089,8 @@
     const changed = game?.id !== detail?.id;
     game = detail;
     if (changed) {
+      if (setup.open) stopSetup();
+      if (modDialog.open) modDialog.close();
       gameRevision++;
       clearReview();
       resetAuthoring();
