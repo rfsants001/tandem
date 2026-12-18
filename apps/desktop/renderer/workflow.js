@@ -1394,7 +1394,7 @@
     try { await showSession(); }
     catch { at('runtime-session-status').textContent = 'Não foi possível consultar a sessão.'; }
     finally { checkingSession = false; }
-  }, 2500);
+  }, 1000);
 
   async function launchPreparedSession(avatar, avatarMode) {
     const context = preparedSession;

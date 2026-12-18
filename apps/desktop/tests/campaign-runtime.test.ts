@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { operations, readMod } from '../src/campaign/rules.js';
-import { createGuest, createHost, type Checkpoint } from '../src/campaign/runtime.js';
+import { createGuest, createHost, encodeCheckpoint, decodeCheckpoint, type Checkpoint } from '../src/campaign/runtime.js';
 import { rehearse } from '../src/campaign/rehearsal.js';
 
 const connection = { build: 'a'.repeat(64), revision: 'b'.repeat(64), run: 'session-a' };
@@ -209,6 +209,7 @@ it('reconciles 100 races per action, a checkpoint and a missing delta without re
     }
   }
   expect(guest.snapshot()).toEqual(host.snapshot());
+  expect(guest.metrics()).toEqual(host.metrics());
   for (const peer of [host, guest]) {
     const facts = peer.snapshot()!.state.facts;
     expect(facts.filter(f => f.kind === 'reward')).toHaveLength(300);
@@ -222,7 +223,10 @@ it('reconciles 100 races per action, a checkpoint and a missing delta without re
   expect(guest.receive(host.snapshot())).toBe(true);
   expect(guest.snapshot()).toEqual(host.snapshot());
   expect(host.local({ event:'game.checkpoint', id:'slot' })).toBe(true);
-  const restored = createHost(mod, connection, bridge, 'one', saved);
+  const compact = encodeCheckpoint(saved!);
+  expect(compact.byteLength).toBeLessThan(JSON.stringify(saved).length);
+  expect(() => decodeCheckpoint(compact.subarray(0, compact.length - 1))).toThrow();
+  const restored = createHost(mod, connection, bridge, 'one', compact);
   expect(restored.snapshot().state).toEqual(guest.snapshot()!.state);
   restored.localReady(0, 1);
   restored.remoteReady({seq:0, revision:connection.revision, run:connection.run}, 1);

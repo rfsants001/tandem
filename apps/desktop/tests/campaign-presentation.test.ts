@@ -185,5 +185,9 @@ it('keeps guest collection proposals distinct from animation events and writes a
   expect(guest.observe(1,index('checkpoint'),{id:'slot'})).toBe(false);
   expect(host.observe(1,index('checkpoint'),{id:'slot'})).toBe(true);
   expect(host.observe(1,index('checkpoint'),{id:'slot'})).toBe(false);
+  expect(guest.receive(hostFrames.at(-1))).toBe(true);
+  expect(guest.evidence().world).toEqual(host.evidence().world);
+  expect(guest.evidence().world?.total).toMatchObject({spawn:1, collect:1});
+  expect(guest.synchronize(0)).toBeNull();
   expect(save).toHaveBeenCalledTimes(1);
 });

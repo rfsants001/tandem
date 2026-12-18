@@ -1,3 +1,4 @@
+import { gzipSync, gunzipSync } from 'node:zlib';
 import { z } from 'zod';
 import { digest, intent, key, readMod, resolveEvent, type Intent, type Operation } from './rules.js';
 
@@ -58,6 +59,22 @@ const request = z.strictObject({
 });
 export type Frame = z.infer<typeof frame>;
 export type Checkpoint = z.infer<typeof checkpoint>;
+// Only checkpoints cross the persistence boundary. Keep all persistent IDs, including
+// consumed objects, so an older effect cannot become eligible again after compaction.
+export function encodeCheckpoint(save: Checkpoint) {
+  return gzipSync(JSON.stringify(checkpoint.parse(save)), { level: 3 });
+}
+export function decodeCheckpoint(data: Uint8Array): Checkpoint {
+  if (data.byteLength > 20 * 1024 * 1024) throw new Error('Checkpoint acima do limite.');
+  return checkpoint.parse(JSON.parse(gunzipSync(data, { maxOutputLength: 20 * 1024 * 1024 }).toString('utf8')));
+}
+export function counters(frame: Frame) {
+  const total: Record<string, number> = {};
+  for (const row of frame.state.facts) total[row.kind] = (total[row.kind] ?? 0) + 1;
+  return { revision: frame.revision, scene: frame.state.scene, generation: frame.state.generation,
+    seq: frame.seq, waiting: frame.waiting, count: frame.state.facts.length, total };
+}
+
 type Movie = z.infer<typeof movie>;
 type Actor = 'host' | 'guest';
 type Resolved = NonNullable<ReturnType<typeof resolveEvent>>;
@@ -76,6 +93,7 @@ export interface HostBridge extends Pick<CampaignBridge, 'reconcile' | 'reconcil
   authorize(actor: Actor, event: Resolved): boolean;
   // Commit the game save and the matching ledger as a single host checkpoint.
   persist(save: Checkpoint): boolean;
+  persistCompact?(bytes: Uint8Array): boolean;
 }
 
 function position(m: Movie, now: number) {
@@ -136,6 +154,7 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
     },
     needsSnapshot: () => gap,
     snapshot: () => current && structuredClone(current),
+    metrics: () => current && counters(current),
     receive(payload: unknown) {
       if (applying) return false;
       if (payload && typeof payload === 'object' && 'type' in payload) {
@@ -203,9 +222,9 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
 
 const ack = request.omit({ action: true });
 
-export function createHost(raw: unknown, connection: Connection, bridge: HostBridge, scene: string, loaded?: Checkpoint) {
+export function createHost(raw: unknown, connection: Connection, bridge: HostBridge, scene: string, loaded?: Checkpoint | Uint8Array) {
   const mod = connect(raw, connection);
-  const saved = loaded && checkpoint.parse(loaded);
+  const saved = loaded instanceof Uint8Array ? decodeCheckpoint(loaded) : loaded && checkpoint.parse(loaded);
   if (saved && (saved.revision !== connection.revision || saved.state.scene !== scene)) {
     throw new Error('O save não pertence a esta revisão ou cena.');
   }
@@ -229,7 +248,9 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
       next.seq = state.seq + 1;
       const validated = frame.parse(next);
       if (saveId) {
-        if (bridge.persist({ revision: state.revision, state: structuredClone(state.state), lastRequest: saveId }) !== true) return false;
+        const progress = { revision: state.revision, state: structuredClone(state.state), lastRequest: saveId };
+        const durable = bridge.persistCompact ? bridge.persistCompact(encodeCheckpoint(progress)) : bridge.persist(progress);
+        if (durable !== true) return false;
         lastRequest = saveId;
       } else {
         if (bridge.reconcile(structuredClone(validated)) !== true) return false;
@@ -308,6 +329,7 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
 
   return {
     snapshot: () => structuredClone(state),
+    metrics: () => counters(state),
     update: () => structuredClone(latest ?? state),
     local: (action: Intent) => apply('host', action),
     remote(payload: unknown) {

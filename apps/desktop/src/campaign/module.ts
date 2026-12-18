@@ -15,7 +15,7 @@ interface Adapter {
   send(message: unknown): void;
   supports(event: string, operation: string): boolean;
 }
-interface Host extends Adapter, HostBridge { role: 'host'; scene: string; save?: Checkpoint }
+interface Host extends Adapter, HostBridge { role: 'host'; scene: string; save?: Checkpoint | Uint8Array }
 interface Guest extends Adapter, CampaignBridge { role: 'guest' }
 
 export function attach(raw: unknown, game: Host | Guest, variant?: string) {
@@ -33,7 +33,7 @@ export function attach(raw: unknown, game: Host | Guest, variant?: string) {
       return accepted;
     }
     return {
-      role: game.role, revision, broadcast,
+      role: game.role, revision, broadcast, worldMetrics: host.metrics,
       event: (intent: Intent) => publish(host.local(intent)),
       ready: (seq: number) => publish(host.localReady(seq, game.hostTimeMs())),
       receive(message: unknown) {
@@ -56,7 +56,7 @@ export function attach(raw: unknown, game: Host | Guest, variant?: string) {
     return true;
   }
   return {
-    role: game.role, revision,
+    role: game.role, revision, worldMetrics: guest.metrics,
     event: (intent: Intent) => forward(guest.request(intent)),
     ready: (seq: number) => forward(guest.acknowledge(seq)),
     receive(message: unknown) {

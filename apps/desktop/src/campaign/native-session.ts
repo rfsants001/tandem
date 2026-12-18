@@ -52,11 +52,32 @@ export function connectNative(input: unknown, game: NativeEngine) {
   };
   const session = attach(mod, game.role === 'host' ? {
     ...bridge, role: 'host', scene: game.scene, ...(game.save ? { save: game.save } : {}),
+    ...(game.persistCompact ? { persistCompact: (bytes: Uint8Array) => game.persistCompact!(bytes) } : {}),
     authorize: (role, action) => game.authorize(role, action), persist: save => game.persist(save),
   } : { ...bridge, role: 'guest', isolateGuest: () => game.isolateGuest() }, variant);
   const { event, ...rest } = session;
+  let lastClock = -1, maxDrift = 0, corrections = 0;
   return {
     ...rest,
+    // The engine reports its player time on each tick. Only the authenticated host clock
+    // determines when playback may start. Measuring a rehearsal never upgrades a build.
+    synchronize(localPositionMs: number) {
+      const now = game.hostTimeMs();
+      if (!Number.isSafeInteger(now) || now < lastClock) {
+        session.onDisconnect();
+        visuals.suspend();
+        throw new Error('Relógio do host inválido. Reconecte antes de continuar.');
+      }
+      lastClock = now;
+      const command = session.cue(localPositionMs);
+      if (command && command.seekTo !== null) {
+        maxDrift = Math.max(maxDrift, Math.abs(command.seekTo - localPositionMs));
+        corrections++;
+      }
+      return command;
+    },
+    evidence: () => ({ build: table.build, routes: variant, role: game.role,
+      world: session.worldMetrics(), corrections, maxDrift, clock: lastClock }),
     // The bridge forwards the numeric IDs reported by the SDK. Only world events enter the ledger.
     observe(module: number, index: number, data: Omit<Intent, 'event'>) {
       const route = routes.find(r => r.module === module && r.index === index);
