@@ -460,7 +460,7 @@
       if (request !== packageRequest) return;
       packagePhase = phase;
       at('plan-package').hidden = phase !== null;
-      at('plan-package').textContent = supported ? 'Revisar pacote' : 'Buscar pacote compatível';
+      at('plan-package').textContent = entry.installation ? 'Revisar instalação' : supported ? 'Revisar pacote' : 'Buscar pacote compatível';
       at('import-package').hidden = phase !== null;
       at('restore-package').hidden = phase === null;
       at('open-session').hidden = phase !== 'installed' || isSkyrim(entry);
@@ -478,7 +478,7 @@
         if (managed?.items.some(offer=>offer.id === managed.installed?.id)) {
           at('manage-mod').hidden = false;
           at('open-session').hidden = at('restore-save').hidden = true;
-          at('package-state').textContent = 'Mod instalado. Prepare o outro PC e siga as instruções de conexão do mod.';
+          at('package-state').textContent = 'Mod instalado. Co-op em teste · Save do host sem validação. Prepare o outro PC e siga as instruções de conexão do mod.';
           return;
         }
         const [shareable, avatar] = await Promise.all([api.canExportMod?.(entry.id), api.gameAvatar?.(entry.id)]);
@@ -590,7 +590,7 @@
       name + (delivery === 'bundled' ? ' (incluído)' : ' (instalação separada)'));
     if (mod.release?.dependency) dependencies.push(mod.release.dependency + ' (instalação separada)');
     const details = document.createElement('p');
-    details.textContent = build + ' · ' + labels[mod.compatibility];
+    details.textContent = build + ' · ' + (mod.installation?.summary ?? labels[mod.compatibility]);
     item.append(details);
     if (dependencies.length) {
       const line = document.createElement('p');
@@ -637,7 +637,7 @@
       item.append(name);
       appendModEvidence(item, mod);
       const install = document.createElement('p');
-      install.textContent = mod.id === 'skyrim-together-reborn'
+      install.textContent = mod.installation ? 'Revise os arquivos em Preparar neste PC.' : mod.id === 'skyrim-together-reborn'
         ? 'Use o painel Skyrim Together na Biblioteca para conferir as dependências e revisar o ZIP.'
         : mod.canReview ? 'Em Campanha, confira o arquivo do mod antes de gerar vínculos com a IA. A análise não instala o mod.'
         : 'A instalação exige um pacote aprovado para este build.';
@@ -863,7 +863,7 @@
       const text = recommendation
         ? result.explanation.includes(recommendation.name) ? 'A IA recomenda este mod. ' : 'A IA indicou ' + recommendation.name + '. '
         : result.suggestion ? 'Sugestão sem verificação: ' + result.suggestion + '. ' : '';
-      at('mod-ai-result').textContent = text + result.explanation + (recommendation?.origin ? ' Resultado externo sem aprovação para instalar.' : '');
+      at('mod-ai-result').textContent = text + result.explanation + (recommendation?.origin ? ' Resultado externo sem aprovação para instalar.' : recommendation?.installation ? ' ' + recommendation.installation.summary : '');
       const alternatives = at('mod-alternatives');
       alternatives.replaceChildren(...(result.alternatives || []).map(alt=>element('li',alt.name+' · '+alt.reason)));
       alternatives.hidden = !alternatives.childElementCount;

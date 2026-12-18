@@ -2,6 +2,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { availableInstallation, readRecommendations } from '../src/library/registry.js';
+import { modRecommendations } from '../src/library/mod-recommendations.js';
 import { Installer } from '../src/installer/transaction.js';
 import { currentConfig, deliver, offers, type Offer } from '../src/mods/delivery.js';
 import { configBytes, decodeSetup, digest, encodeSetup, fingerprint, invitedOptions, normalize, recipeSchema } from '../src/mods/recipe.js';
@@ -177,4 +179,18 @@ it('round trips commented sections, local keys, BOM and CRLF and rejects ambiguo
   for(const extra of ['[Rules] # repeated','[Rules] garbage','[Other']) {
     expect(()=>configBytes(r, Buffer.from(before.toString()+extra),input)).toThrow();
   }
+});
+
+it('uses one pin for library, recommendations and setup without certifying multiplayer',async()=>{
+  const pc = await fixture();
+  const list = await readRecommendations(pc.root);
+  for (const id of ['manual-demo', 'steam-42']) {
+    const [item] = await modRecommendations(pc.root,pc.target,id);
+    const match = await availableInstallation(pc.target,list);
+    expect(match).toEqual(item?.installation);
+    expect(match).toMatchObject({ pin:pc.offer.pin, coop:'testing', save:'unverified' });
+  }
+  await writeFile(join(pc.target,'Demo.exe'),'different');
+  expect(await availableInstallation(pc.target,list)).toBeNull();
+  expect((await modRecommendations(pc.root,pc.target,'manual-demo'))[0]?.installation).toBeNull();
 });

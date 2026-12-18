@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, posix } from 'node:path';
 import { promisify } from 'node:util';
 import { readScriptMember } from '../campaign/native-archive.js';
-import { GameBuildMismatch, type Installer, type Package } from '../installer/transaction.js';
-import { readRecommendations } from '../library/mod-recommendations.js';
+import type { Installer, Package } from '../installer/transaction.js';
+import { matchesRecipe, readRecommendations } from '../library/registry.js';
 import { sectionName, configBytes, digest, fingerprint, normalize, type Archive, type Recipe, type Selection } from './recipe.js';
 import { checkBytes, localArchive } from './sources.js';
 
@@ -14,8 +14,7 @@ export async function offers(catalog: string, target: string, installer: Install
   const result = [];
   for (const entry of list) {
     for (const recipe of entry.installs ?? []) {
-      try { await installer.verifyBuild(target, recipe.checks); }
-      catch (e) { if (e instanceof GameBuildMismatch) continue; throw e; }
+      if (!await matchesRecipe(target, recipe, installer.verifyBuild.bind(installer))) continue;
       result.push({ id: entry.id, name: entry.name, source: entry.source, connection: entry.connection,
         pin: fingerprint(entry.id, recipe), recipe });
     }

@@ -27,6 +27,10 @@ export const LibraryEntrySchema = z.strictObject({
   buildId: z.string().optional(),
   executable: z.strictObject({ path: z.string(), sha256: Sha256Schema, machine: z.enum(['x86', 'x64', 'arm64']) }).optional(),
   status: z.enum(['verified', 'experimental', 'needs-adaptation', 'unavailable']),
+  installation: z.strictObject({
+    id: z.string(), name: z.string(), version: z.string(), pin: Sha256Schema, source: z.string(), mode: z.string(),
+    installation: z.literal('available'), coop: z.literal('testing'), save: z.literal('unverified'), summary: z.string(),
+  }).optional(),
   reason: z.string(),
   profile: GameProfileSchema.pick({ level: true, runtime: true, knownIssues: true }).nullable(),
   compatibility: CatalogEvidenceSchema.nullable(),

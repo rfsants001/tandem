@@ -62,7 +62,7 @@
     el('export').hidden = el('import').hidden = !!current.info.draft;
     el('result').hidden = !review;
     if (!review) return;
-    el('revision').textContent = 'Ensaio aprovado · ' + review.revision.slice(0, 12);
+    el('revision').textContent = 'Ensaio local · partida em jogo pendente · ' + review.revision.slice(0, 12);
     el('checks').replaceChildren(...review.checks.map(check => {
       const li = document.createElement('li');
       li.textContent = check;
@@ -225,7 +225,7 @@
     const version = epoch;
     busy = true;
     controls();
-    feedback.textContent = action === 'generate' ? 'Gerando com IA e testando os dois participantes…' : 'Conferindo a revisão…';
+    feedback.textContent = action === 'generate' ? 'Gerando com IA e ensaiando dois participantes locais…' : 'Conferindo a revisão…';
     try {
       if (action === 'export') {
         const folder = await api.exportCampaign(id, info.fingerprint, review.revision);

@@ -147,6 +147,16 @@ export function plannedRevision(pkg: Package, generated: ReadonlyMap<string, Buf
     .map(f => ({ ...f, runtimeConfig: generated.has(f.path) })), generated);
 }
 
+export async function verifyBuildFiles(target: string, files: BuildFile[]) {
+  const root = await realpath(target);
+  const differences: BuildDifference[] = [];
+  for (const item of files) {
+    const actual = await checksum(await guarded(root, item.path));
+    if (actual !== item.sha256) differences.push({ ...item, actual });
+  }
+  if (differences.length) throw new GameBuildMismatch(differences);
+}
+
 export class Installer {
   constructor(private readonly journalRoot: string, private readonly beforeWrite: (path: string) => void = () => {}) {}
 
@@ -326,15 +336,7 @@ export class Installer {
     await this.cleanPrevious(path, plan.changes.length);
   }
 
-  async verifyBuild(target: string, files: BuildFile[]) {
-    const root = await realpath(target);
-    const differences: BuildDifference[] = [];
-    for (const item of files) {
-      const actual = await checksum(await guarded(root, item.path));
-      if (actual !== item.sha256) differences.push({ ...item, actual });
-    }
-    if (differences.length) throw new GameBuildMismatch(differences);
-  }
+  verifyBuild = verifyBuildFiles;
 
   async installedSlug(target: string) {
     return (await this.installedPackage(target)).slug;

@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { detectEngine, readPeIdentity, type PeIdentity } from '@tandem/engine-detector';
 import { z } from 'zod';
 import { LibraryEntrySchema, LibraryIdSchema, type LibraryEntry, type CatalogEvidence } from '../shared/library.js';
+import { availableInstallation, readRecommendations } from './registry.js';
 import { readCatalog, type CatalogProfile } from './catalog.js';
 import { listSteamGames, type SteamGame } from './steam.js';
 
@@ -189,12 +190,17 @@ export class GameLibrary {
       }
     }
 
+    const recommendations = await readRecommendations(this.catalogDirectory).catch(() => []);
     const entries: LibraryEntry[] = [];
     const currentSources = new Map<string, Source>();
     const executables = new Map<string, string>();
     for (const source of sources) {
       const id = idFor(source);
-      const entry = LibraryEntrySchema.parse(await inspect(source, catalog));
+      const base = await inspect(source, catalog);
+      const match = base.status !== 'unavailable'
+        ? await availableInstallation(source.directory, recommendations).catch(() => null) : null;
+      const entry = LibraryEntrySchema.parse(match ? { ...base, installation: match,
+        status: base.compatibility ? 'verified' : 'experimental', reason: match.name + ' · ' + match.version + ' · ' + match.summary } : base);
       currentSources.set(id, source);
       if (entry.executable) executables.set(id, join(source.directory, entry.executable.path));
       entries.push(entry);

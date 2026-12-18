@@ -82,6 +82,7 @@ function renderList() {
     summary.append(node('strong', entry.name), node('small', entry.engine + ' · ' + sourceLabel(entry)));
     const label = node('span', '', 'status');
     status(label, entry.status);
+    if (entry.installation) label.textContent = 'Instalação disponível';
     button.append(cover, summary, label);
     button.addEventListener('click', () => {
       selectedId = entry.id;
@@ -153,6 +154,7 @@ function renderCatalog() {
       list.append(...game.capabilities.map((text) => node('li', text)));
       more.append(list);
     }
+    if (game.installed?.installation) title.append(node('small', game.installed.installation.summary));
     if (game.installed) {
       const button = node('button', 'Ver na Biblioteca', 'button');
       button.type = 'button';
@@ -350,6 +352,7 @@ function renderDetails() {
   elements['selected-source'].textContent = sourceLabel(entry);
   elements['selected-reason'].textContent = entry.reason;
   status(elements['selected-status'], entry.status);
+  if (entry.installation) elements['selected-status'].textContent = 'Instalação disponível';
 
   const facts = [
     ['Engine', entry.engineVersion ? entry.engine + ' ' + entry.engineVersion : entry.engine],
