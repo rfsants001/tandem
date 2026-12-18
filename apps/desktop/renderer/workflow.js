@@ -785,6 +785,13 @@
       if (modDialog.open) modDialog.close();
       if (game?.id === s.gameId) await refreshPackageState();
     } catch(error) {
+      if (sessionSetup !== s) return;
+      if (s.token) void api.resumeMod(s.gameId,s.token,'cancel').catch(()=>{});
+      s.token = undefined;
+      at('setup-origin').hidden = true;
+      at('setup-auto').hidden = at('setup-local').hidden = false;
+      at('setup-ai').hidden = Boolean(s.code) || !s.item.fields.length;
+      at('setup-auto').textContent = 'Tentar de novo';
       status.textContent = displayError(error);
     } finally { if (s===sessionSetup) setBusy(s,false); }
   }

@@ -74,6 +74,14 @@ export function invitedOptions(id: string, recipe: Recipe, value: string) {
 }
 
 // Keep unrelated lines, including local controls. No generative values or executable scripts.
+export function sectionName(line: string) {
+  const source = line.trim();
+  if (!source.startsWith('[')) return null;
+  const name = /^\[([^\[\]\r\n]+)\]\s*(?:[;#].*)?$/.exec(source)?.[1]?.trim();
+  if (!name) throw new Error('Cabeçalho INI ambíguo. Arquivo preservado.');
+  return name.toLowerCase();
+}
+
 export function configBytes(recipe: Recipe, before: Buffer | null, input: Selection[]) {
   const values = normalize(recipe, input);
   const text = before?.toString('utf8') ?? '';
@@ -83,12 +91,12 @@ export function configBytes(recipe: Recipe, before: Buffer | null, input: Select
   for (const { section, key } of recipe.config?.fields ?? []) {
     const value = Number(values.find(v => v.key === key)!.enabled);
     const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-    const heads = lines.flatMap((line,i) => eq(line.replace(/^\ufeff/, '').trim(), '[' + section + ']') ? [i] : []);
+    const heads = lines.flatMap((line,i) => sectionName(line) === section.toLowerCase() ? [i] : []);
     if (heads.length > 1) throw new Error('Seção repetida. Configuração preservada.');
     const start = heads[0] ?? (lines.push('[' + section + ']') - 1);
     let found = false;
     let i = start + 1;
-    for (; i < lines.length && !/^\s*\[/.test(lines[i]!); i++) {
+    for (; i < lines.length && sectionName(lines[i]!) === null; i++) {
       const line = lines[i]!;
       if (!eq(line.split('=')[0]!.trim(), key)) continue;
       if (found || !/^[\w\s-]+=\s*[01]\s*(?:[;#].*)?$/.test(line)) throw new Error('Valor não reconhecido ou duplicado. Configuração preservada.');

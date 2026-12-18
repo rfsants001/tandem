@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { readScriptMember } from '../campaign/native-archive.js';
 import { GameBuildMismatch, type Installer, type Package } from '../installer/transaction.js';
 import { readRecommendations } from '../library/mod-recommendations.js';
-import { configBytes, digest, fingerprint, normalize, type Archive, type Recipe, type Selection } from './recipe.js';
+import { sectionName, configBytes, digest, fingerprint, normalize, type Archive, type Recipe, type Selection } from './recipe.js';
 import { checkBytes, localArchive } from './sources.js';
 
 export async function offers(catalog: string, target: string, installer: Installer) {
@@ -32,10 +32,10 @@ export async function currentConfig(target: string, installer: Installer, recipe
   configBytes(recipe, before, values); // refuse ambiguous or non-boolean values
   let group = '';
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim().startsWith('[')) group = line.trim().toLowerCase();
+    group = sectionName(line) ?? group;
     const pair = line.match(/^\s*([\w-]+)\s*=\s*([01])/);
     if (!pair) continue;
-    const index = recipe.config!.fields.findIndex(f => group === '[' + f.section.toLowerCase() + ']' &&
+    const index = recipe.config!.fields.findIndex(f => group === f.section.toLowerCase() &&
       f.key.toLowerCase() === pair[1]!.toLowerCase());
     if (index >= 0) values[index]!.enabled = pair[2] === '1';
   }

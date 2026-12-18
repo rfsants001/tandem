@@ -151,3 +151,30 @@ it('does not treat an unrelated title containing online as a co-op mod',async()=
     ? {items:[]} : [make('Spent_Too_Much_Time_Online','Song pack'),make('Room','Multiplayer campaign')]));
   expect(result.items.map(x=>x.name)).toEqual(['Creator/Room']);
 });
+
+it.each([5,100])('checks all %i completed archives and caches mismatches for one job', async n => {
+  const {root} = await fixture();
+  const rejected = new Map<string,string>();
+  await writeFile(join(root,'partial.zip.part'),'zip');
+  for(let i=0;i<n;i++) await writeFile(join(root,i+'.zip'),'bad');
+  expect(await findLocal(root,archive,rejected)).toBeNull();
+  expect(rejected.size).toBe(n);
+  await writeFile(join(root,'0.zip'),'zip');
+  expect(await findLocal(root,archive,rejected)).toEqual(Buffer.from('zip'));
+});
+it('round trips commented sections, local keys, BOM and CRLF and rejects ambiguous input',async()=>{
+  const pc = await fixture();
+  const fields = Array.from({ length:6 }, (_,i) => ({ ...recipe.config!.fields[0]!, key:'Bool'+i }));
+  const r = { ...recipe, config:{ ...recipe.config!, fields } };
+  const input = fields.map(({ key },i)=>({ key, enabled:i%2 === 0 }));
+  const before = Buffer.from('\ufeff[Rules] ; local\r\nBool1 = 1 ; keep\r\n[Other] # old\r\nHUD=cyan\r\n');
+  const bytes = configBytes(r,before,input);
+  expect(bytes.toString()).toContain('\ufeff[Rules] ; local\r\nBool1 = 0 ; keep\r\n');
+  expect(bytes.toString()).toContain('HUD=cyan\r\n');
+  await writeFile(join(pc.target,'prefs.ini'),bytes);
+  expect(await currentConfig(pc.target, pc.installer,r)).toEqual(input);
+  expect(configBytes(r,bytes,input)).toEqual(bytes);
+  for(const extra of ['[Rules] # repeated','[Rules] garbage','[Other']) {
+    expect(()=>configBytes(r, Buffer.from(before.toString()+extra),input)).toThrow();
+  }
+});

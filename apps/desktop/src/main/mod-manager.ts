@@ -25,7 +25,7 @@ const question = z.string().trim().min(3).max(480);
 const proposal = z.strictObject({changes:values, explanation:z.string().min(1).max(400)});
 type Job = {
   token:string; gameId:string; target:string; offer:Offer; settings:Selection[];
-  until:number; waiting?:Archive; seen:Set<string>;
+  until:number; waiting?:Archive; seen:Set<string>; rejected:Map<string,string>;
 };
 
 export function registerManager({register, change, window, catalog, data, installer, target, scan, idle, ask}: Context) {
@@ -150,12 +150,12 @@ export function registerManager({register, change, window, catalog, data, instal
       if (select) {
         const chosen = await dialog.showOpenDialog(window,{title:'Escolha o arquivo original de ' + a.title,
           properties:['openFile'],filters:[{name:'Arquivo do publicador',extensions:['zip','7z','rar']}]});
-        if (chosen.canceled || !chosen.filePaths[0]) throw new Error('Seleção cancelada. Nenhum arquivo foi aplicado.');
+        if (chosen.canceled || !chosen.filePaths[0]) return null;
         bytes = await localArchive(chosen.filePaths[0],a);
       } else if (!bytes) {
         const cached = await localArchive(stored,a).catch(()=>null);
         if (cached) return cached;
-        bytes = await findLocal(app.getPath('downloads'),a) ?? undefined;
+        bytes = await findLocal(app.getPath('downloads'),a,job.rejected) ?? undefined;
       }
       if (!bytes && !job.seen.has(a.sha256) && mode !== 'file') {
         job.seen.add(a.sha256);
@@ -173,6 +173,8 @@ export function registerManager({register, change, window, catalog, data, instal
     }});
     if (outcome.waiting) {
       const a = outcome.waiting;
+      if (job.until <= Date.now()) throw new Error('Pedido expirado. Prepare novamente.');
+      if (!job.waiting && mode === 'file') { pending = undefined; return null; }
       const first = job.waiting?.sha256 !== a.sha256;
       job.waiting = a;
       if (first && a.nexus && mode !== 'file') await shell.openExternal(sourcePage(a));
@@ -191,13 +193,14 @@ export function registerManager({register, change, window, catalog, data, instal
     idle();
     const files = offer.recipe.archives.flatMap(a=>a.members.map(f=>f.path));
     const sources = offer.recipe.archives.map(a=>new URL(sourcePage(a)).hostname);
+    const previous = await currentConfig(root,installer,offer.recipe);
     const answer = await dialog.showMessageBox(window,{type:'question',buttons:['Cancelar','Preparar neste PC'],cancelId:0,defaultId:0,
       message:offer.name+' · '+offer.recipe.version+' · '+offer.recipe.label,
       detail:'Feche o jogo. O mod contém arquivos de terceiros. O Tandem vai conferir a origem e o SHA-256, verificar com o Defender e guardar o backup. A sessão não será iniciada automaticamente.\n\n'+
         sources.join(', ')+'\n'+files.slice(0,8).join('\n')+(files.length>8?'\nE mais '+(files.length-8)+' arquivos':'')+
-        (settings.length?'\n\n'+settings.map((s,i)=>offer.recipe.config!.fields[i]!.label+' · '+(s.enabled?'Sim':'Não')).join('\n'):'')});
+        (settings.length?'\n\n'+settings.map((s,i)=>offer.recipe.config!.fields[i]!.label+' · '+(previous[i]?.enabled?'Sim':'Não')+' → '+(s.enabled?'Sim':'Não')).join('\n'):'')});
     if (answer.response !== 1) return null;
-    pending = {token:randomUUID(),gameId:id,target:root,offer,settings,until:Date.now()+900_000,seen:new Set()};
+    pending = {token:randomUUID(),gameId:id,target:root,offer,settings,until:Date.now()+900_000,seen:new Set(),rejected:new Map()};
     return proceed(pending,mode);
   });
   change('resumeMod',async (...args)=>{
@@ -206,7 +209,7 @@ export function registerManager({register, change, window, catalog, data, instal
     if (mode==='cancel') { pending=undefined; return null; }
     if (mode==='poll' && pending.waiting) {
       const a = pending.waiting;
-      const bytes = await findLocal(app.getPath('downloads'),a);
+      const bytes = await findLocal(app.getPath('downloads'),a,pending.rejected);
       if (!bytes) return {token,title:a.title,url:sourcePage(a),nexus:Boolean(a.nexus)};
       return proceed(pending,mode,bytes);
     }

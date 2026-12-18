@@ -43,9 +43,10 @@ export function sourcePage(archive: Archive) {
   const n = archive.nexus;
   return n ? 'https://www.nexusmods.com/' + n.domain + '/mods/' + n.mod + '?tab=files&file_id=' + n.file : archive.url!;
 }
+class HashMismatch extends Error {}
 export function checkBytes(input: Buffer, archive: Archive) {
   if (input.length !== archive.bytes || digest(input) !== archive.sha256) {
-    throw new Error('O tamanho ou o SHA-256 do download não confere. O jogo foi preservado.');
+    throw new HashMismatch('O tamanho ou o SHA-256 do download não confere. O jogo foi preservado.');
   }
   return input;
 }
@@ -61,18 +62,27 @@ export async function localArchive(path: string, archive: Archive) {
 }
 
 // Match only completed archives of the published length. No user file names or paths leave this process.
-export async function findLocal(folder: string, archive: Archive) {
+export async function findLocal(folder: string, archive: Archive, rejected = new Map<string, string>()) {
   const files = await readdir(folder, { withFileTypes: true }).catch(() => []);
   const matches = [];
   for (const item of files) {
     if (!item.isFile() || !/\.(zip|7z|rar)$/i.test(item.name)) continue;
     const path = join(folder, item.name);
     const info = await lstat(path).catch(() => null);
-    if (info?.isFile() && info.size === archive.bytes) matches.push({path, time: info.mtimeMs});
+    if (!info?.isFile() || info.size !== archive.bytes) continue;
+    const stamp = [archive.sha256, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(':');
+    if (rejected.get(path) !== stamp) matches.push({path, time: info.mtimeMs, stamp});
   }
-  for (const {path} of matches.sort((a,b) => b.time - a.time).slice(0,4)) {
-    const data = await localArchive(path, archive).catch(() => null);
-    if (data) return data;
+  matches.sort((a,b) => b.time - a.time);
+  for (let offset = 0; offset < matches.length; offset += 8) {
+    for (const {path, stamp} of matches.slice(offset, offset + 8)) {
+      try { return await localArchive(path, archive); }
+      catch (error) {
+        // A sharing violation or a short read is transient. Only cache a definitive mismatch.
+        if (error instanceof HashMismatch) rejected.set(path, stamp);
+      }
+    }
+    await new Promise<void>(resolve => setImmediate(resolve));
   }
   return null;
 }
