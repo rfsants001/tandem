@@ -256,10 +256,12 @@ export class ChatGPTPlan {
   }
 
   async generate(model: string, prompt: string, report?: ReportUsage) {
+    const body = JSON.stringify({ model, input: [{ role: 'user', content: prompt }], stream: true, store: false });
+    await report?.reserve?.(body);
     const response = await this.fetcher(resource + '/responses', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
       headers: { authorization: 'Bearer ' + await this.access(), 'content-type': 'application/json', accept: 'text/event-stream' },
-      body: JSON.stringify({ model, input: [{ role: 'user', content: prompt }], stream: true, store: false }),
+      body,
     });
     if (!response.ok) throw await generationError(response);
     if (!response.body) throw new Error('O ChatGPT retornou uma resposta vazia.');

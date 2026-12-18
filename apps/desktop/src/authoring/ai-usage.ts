@@ -14,19 +14,29 @@ const modelId = z.string().regex(/^[\w./:+-]{1,160}$/);
 const providerId = z.enum(['ollama', 'codex-account', 'claude-api']);
 export const limits = z.strictObject({
   daily: count.max(100_000_000),
+  strict: z.boolean().optional(), history: z.boolean().optional(),
   preferred: z.union([z.literal(''), modelId]),
 });
 const entry = z.object({
-  provider: providerId, model: modelId, operation: z.enum(['receita', 'compatibilidade', 'recomendação', 'variante', 'guia', 'campanha', 'integração']),
+  provider: providerId, model: modelId, operation: z.enum(['receita', 'compatibilidade', 'recomendação', 'variante', 'ajuste', 'guia', 'campanha', 'integração']),
   success: z.boolean(), ms: count, input: count.optional(), output: count.optional(), cached: count.optional(),
 });
 type Entry = z.infer<typeof entry>;
 const ledger = z.object({
   day: z.string(), limits, input: count, output: count, calls: count, partial: count, hits: count,
   recent: z.array(entry).max(25),
+  history: z.array(z.strictObject({ day: z.string().max(10), calls: count, input: count, output: count,
+    partial: count, hits: count })).max(30).default([]),
+  reserved: count.default(0),
 });
 
-export type ReportUsage = (raw: unknown) => void;
+export type ReportUsage = ((raw: unknown) => void) & {
+  reserve?: (payload: string, ceiling?: number) => Promise<void>;
+};
+
+class BudgetError extends Error {}
+export const dailyBalance = (state: z.infer<typeof ledger>) =>
+  Math.max(0, state.limits.daily - state.input - state.output - state.reserved);
 
 export function tokenCounts(raw: unknown) {
   const data = usage.safeParse(raw).data;
@@ -54,7 +64,9 @@ export class AiUsage {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Não foi possível verificar o consumo local de IA.');
     }
     if (saved?.day === day) return saved;
-    return ledger.parse({ day, limits: saved?.limits ?? { daily: 0, preferred: '' },
+    const history = saved?.limits.history ? [{ day: saved.day, calls: saved.calls, input: saved.input,
+      output: saved.output, partial: saved.partial, hits: saved.hits }, ...saved.history].slice(0, 30) : [];
+    return ledger.parse({ day, history, limits: saved?.limits ?? { daily: 0, preferred: '' },
       input: 0, output: 0, calls: 0, partial: 0, hits: 0, recent: [] });
   }
 
@@ -82,9 +94,10 @@ export class AiUsage {
     const state = await this.read();
     if (update) {
       state.limits = limits.parse(update);
+      if (!state.limits.history) state.history = [];
       await this.save(state);
     }
-    return state;
+    return { ...state, balance: state.limits.daily ? dailyBalance(state) : null };
   }
 
   async select(models: string[]) {
@@ -107,7 +120,7 @@ export class AiUsage {
       await this.save(state);
       return hit.value as T;
     }
-    if (state.limits.daily && state.partial) {
+    if (state.limits.daily && (state.partial || state.reserved)) {
       throw new Error('Contagem de tokens incompleta. Aguarde o próximo dia ou desative o limite em Configurações.');
     }
     if (state.limits.daily && state.input + state.output >= state.limits.daily) {
@@ -115,22 +128,41 @@ export class AiUsage {
     }
     const started = performance.now();
     let counts: ReturnType<typeof tokenCounts> = {};
-    let success = false;
+    let success = false, blocked = false;
     try {
-      const result = await generate(raw => { counts = tokenCounts(raw); });
+      const report: ReportUsage = raw => { counts = tokenCounts(raw); };
+      report.reserve = async (payload, ceiling) => {
+        if (!state.limits.daily) return;
+        if (state.limits.strict && !ceiling) {
+          throw new BudgetError('O provedor não confirma um teto de saída. Use outro provedor ou desative a reserva rígida.');
+        }
+        // Budget UTF-8 bytes for the full request including schema, plus template overhead.
+        const estimate = Buffer.byteLength(payload) + 512 + (ceiling ?? 1024);
+        if (estimate > dailyBalance(state)) throw new BudgetError('Saldo insuficiente. Disponível ' +
+          dailyBalance(state) + ' · reserva necessária ' + estimate + ' tokens.');
+        state.reserved = estimate;
+        await this.save(state);
+      };
+      const result = await generate(report);
       success = true;
       for (const [id, item] of this.cache) if (item.expires <= Date.now()) this.cache.delete(id);
       if (this.cache.size >= 32) this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key, { value: result, expires: Date.now() + 600_000 });
       return result;
+    } catch (error) {
+      if (error instanceof BudgetError) blocked = true;
+      throw error;
     } finally {
-      const record = entry.parse({ provider: source, model: name, operation, success, ...counts, ms: Math.round(performance.now() - started) });
-      state.calls++;
-      if (record.input === undefined || record.output === undefined) state.partial++;
-      state.input += record.input ?? 0;
-      state.output += record.output ?? 0;
-      state.recent = [record, ...state.recent].slice(0, 25);
-      await this.save(state);
+      if (!blocked) {
+        state.reserved = 0;
+        const record = entry.parse({ provider: source, model: name, operation, success, ...counts, ms: Math.round(performance.now() - started) });
+        state.calls++;
+        if (record.input === undefined || record.output === undefined) state.partial++;
+        state.input += record.input ?? 0;
+        state.output += record.output ?? 0;
+        state.recent = [record, ...state.recent].slice(0, 25);
+        await this.save(state);
+      }
     }
   }
 }

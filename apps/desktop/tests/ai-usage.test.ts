@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { writeFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -36,4 +36,32 @@ it('reuses validated answers by evidence, respects local limits, and stores only
     await expect(meter.run('ollama', 'fixture', 'guia', 2, async () => { throw new Error('failed'); })).rejects.toThrow('failed');
     expect(await meter.settings()).toMatchObject({ calls: 3, partial: 1 });
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('reserves before sending, skips blocked calls and reuses cached results without reserving', async()=>{
+  const root = await mkdtemp(join(tmpdir(),'tandem-budget-'));
+  try {
+    const file = join(root,'usage.json');
+    const meter = new AiUsage(file);
+    await meter.settings({daily:730, preferred:'', strict:true, history:true});
+    let sent = 0;
+    const call = (id:number, ceiling?:number) => meter.run('ollama','local','ajuste',id,async report=>{
+      await report.reserve!('private',ceiling);
+      sent++;
+      report({input_tokens:90,output_tokens:60});
+      return id;
+    });
+    await expect(call(0)).rejects.toThrow('teto');
+    await call(1,100);
+    await call(1,100);
+    await expect(call(2,100)).rejects.toThrow('Saldo');
+    expect(sent).toBe(1);
+    expect(await meter.settings()).toMatchObject({balance:580, reserved:0, calls:1, hits:1, partial:0});
+    const saved = JSON.parse(await readFile(file,'utf8'));
+    expect(JSON.stringify(saved)).not.toContain('private');
+    saved.day = '2001-01-01';
+    await writeFile(file,JSON.stringify(saved));
+    expect(await meter.settings()).toMatchObject({balance:730, history:[{calls:1,input:90,output:60}]});
+    expect((await meter.settings({daily:0,preferred:''})).history).toEqual([]);
+  } finally { await rm(root,{recursive:true,force:true}); }
 });

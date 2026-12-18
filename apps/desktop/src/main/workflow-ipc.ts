@@ -667,10 +667,12 @@ export function registerWorkflow(
     });
   });
   async function generateClaude(key: string, model: string, prompt: string, report: ReportUsage) {
+    const body = JSON.stringify({ model, max_tokens: 512, messages: [{ role: 'user', content: prompt }] });
+    await report.reserve?.(body, 512);
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
       headers: { 'x-api-key': key, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' },
-      body: JSON.stringify({ model, max_tokens: 512, messages: [{ role: 'user', content: prompt }] }),
+      body,
     });
     if (!response.ok) throw new Error('O Claude recusou a geração. Confira a chave e o modelo.');
     const data = await response.json() as { usage?: unknown };
@@ -715,7 +717,7 @@ export function registerWorkflow(
     return askCatalogModel(ai, prompt, schema, 'compatibilidade', id);
   });
 
-  async function askCatalogModel<T extends z.ZodObject>(ai: string, prompt: string, schema: T, operation: 'compatibilidade' | 'recomendação' | 'variante', build: unknown) {
+  async function askCatalogModel<T extends z.ZodObject>(ai: string, prompt: string, schema: T, operation: 'compatibilidade' | 'recomendação' | 'variante' | 'ajuste', build: unknown) {
     if (!['codex-account', 'ollama', 'claude-api'].includes(ai)) {
       throw new Error('Escolha um provedor de IA em Configurações para pedir uma recomendação.');
     }
@@ -743,7 +745,7 @@ export function registerWorkflow(
       nextLaunch = undefined;
     },
     async ask(prompt,schema,key) {
-      return askCatalogModel((await preferences()).ai,prompt,schema,'recomendação',key);
+      return askCatalogModel((await preferences()).ai,prompt,schema,'ajuste',key);
     } });
 
   register('recommendMod', async (...args) => {

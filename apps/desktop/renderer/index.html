@@ -201,6 +201,7 @@
               </div>
               <label for="mod-recipe">Receita do marcador</label>
               <textarea id="mod-recipe" rows="7" maxlength="4096" spellcheck="false" aria-describedby="recipe-help"></textarea>
+              <p id="recipe-balance" role="status"></p>
               <p id="recipe-help">Cole a mesma receita no PC 2 após analisar o jogo. Os dois builds precisam ser iguais.</p>
               <div class="workflow-controls">
                 <button type="button" class="button accent" id="compile-mod" disabled>Compilar e revisar pacote</button>
@@ -430,9 +431,12 @@
         <button class="button" type="button" id="usage-refresh">Atualizar</button>
         <button class="button" type="button" id="usage-recover" hidden>Recuperar contador</button>
       </div>
-      <p>Zero desativa o limite. O Tandem pausa as próximas gerações quando o total informado atinge o limite.
-        Se faltarem contadores, o limite ativo também pausa as gerações até o próximo dia ou até você desativá-lo. O total pode ultrapassar o limite na última chamada e não representa a cobrança.
-        O catálogo usa o modelo indicado quando disponível.</p>
+      <label><input type="checkbox" id="usage-strict"> Exigir teto de saída confirmado pelo provedor</label>
+      <label><input type="checkbox" id="usage-history"> Manter totais diários por até 30 dias neste PC</label>
+      <p>Zero desativa o limite. A reserva estima a entrada em bytes e inclui uma margem e a saída.
+        Com limite ativo, uma contagem incompleta pausa as chamadas até amanhã. O Codex por assinatura fica indisponível
+        ao exigir teto de saída. O provedor pode contar tokens de outra forma. Os totais não indicam cobrança.</p>
+      <ol id="usage-days" aria-label="Histórico agregado de IA"></ol>
       <details class="settings-help"><summary>Últimas chamadas de hoje</summary><ol id="usage-recent"></ol></details>
     </section>
     <p class="settings-feedback" id="settings-status" role="status"></p>

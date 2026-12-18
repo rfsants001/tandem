@@ -20,10 +20,7 @@ export async function localModels(fetcher = fetch) {
 }
 
 export async function draftPilot(model: string, details: { game: string; slug: string; port: number }, fetcher = fetch, report?: ReportUsage) {
-  const response = await fetcher(endpoint + '/api/chat', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
+  const body = JSON.stringify({
       model, stream: false, options: { num_predict: 1024 }, format: z.toJSONSchema(draftSchema),
       messages: [{
         role: 'user',
@@ -31,7 +28,12 @@ export async function draftPilot(model: string, details: { game: string; slug: s
           + 'Use the existing port, require disposable saves, and do not include shell commands, firewall changes, or installation paths. '
           + 'Include a shared-state check. Test environment: ' + JSON.stringify(details),
       }],
-    }),
+    });
+  await report?.reserve?.(body, 1024);
+  const response = await fetcher(endpoint + '/api/chat', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
+    headers: { 'content-type': 'application/json' },
+    body,
   });
   if (!response.ok) throw new Error('O Ollama recusou o pedido.');
   const data = await response.json();
@@ -41,16 +43,18 @@ export async function draftPilot(model: string, details: { game: string; slug: s
 }
 
 export async function generateOptions(model: string, prompt: string, output: z.ZodType, fetcher = fetch, report?: ReportUsage) {
-  const response = await fetcher(endpoint + '/api/chat', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
+  const body = JSON.stringify({
       model, stream: false, options: { num_predict: 1024 }, format: z.toJSONSchema(output),
       messages: [
         { role: 'system', content: 'Choose game configuration values using the supplied schema. Return only JSON. Never produce commands or code.' },
         { role: 'user', content: prompt },
       ],
-    }),
+    });
+  await report?.reserve?.(body, 1024);
+  const response = await fetcher(endpoint + '/api/chat', {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
+    headers: { 'content-type': 'application/json' },
+    body,
   });
   if (!response.ok) throw new Error('O Ollama recusou o pedido de criação.');
   const data = await response.json();

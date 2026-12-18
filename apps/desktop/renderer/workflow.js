@@ -261,6 +261,9 @@
     const request = ++modelRequest;
     const provider = at('authoring-provider').value;
     const model = at('authoring-model');
+    if (api.aiUsage) void api.aiUsage().then(data => {
+      at('recipe-balance').textContent = describeBalance(data);
+    }).catch(() => { at('recipe-balance').textContent = 'Confira o consumo em Configurações.'; });
     at('generate-mod-plan').disabled = model.disabled = true;
     model.replaceChildren(new Option('Buscando modelos…', ''));
     const feedback = at('authoring-provider-status');
@@ -1589,6 +1592,11 @@
       : modes.length ? 'ZeroTier e Tailscale detectados. Selecione qual rede usar.'
         : zeroTierMessages[network.zeroTierIssue] ?? 'Nenhum adaptador de VPN com IPv4 foi encontrado. Use os guias abaixo.';
   }, 'settings-network-status');
+  function describeBalance(usage) {
+    if (usage.balance == null) return 'Sem limite diário local';
+    if (usage.partial || usage.reserved) return 'Pausado por contagem incompleta';
+    return 'Saldo de hoje · ' + usage.balance + ' tokens';
+  }
   async function refreshUsage(update) {
     let usage;
     try { usage = await api.aiUsage(update); }
@@ -1599,10 +1607,15 @@
     at('usage-recover').hidden = true;
     at('usage-limit').value = usage.limits.daily;
     at('usage-model').value = usage.limits.preferred;
+    at('usage-strict').checked = Boolean(usage.limits.strict);
+    at('usage-history').checked = Boolean(usage.limits.history);
+    at('usage-days').replaceChildren(...(usage.history || []).map(day =>
+      element('li', day.day + ' · ' + day.calls + ' chamadas · ' + (day.input + day.output) + ' tokens · ' + day.partial + ' incompletas')));
     at('usage-totals').textContent = 'Hoje · ' + usage.calls + ' chamadas · ' + usage.hits + ' reutilizadas localmente · '
       + (usage.calls && usage.calls === usage.partial && !usage.input && !usage.output
         ? 'Totais indisponíveis' : usage.input + ' tokens de entrada · ' + usage.output + ' de saída')
       + (usage.partial ? ' · ' + usage.partial + ' com dados incompletos' : '');
+    at('usage-totals').textContent += ' · ' + describeBalance(usage);
     at('usage-recent').replaceChildren(...usage.recent.map(row => {
       const item = document.createElement('li');
       item.textContent = [row.operation, row.provider, row.model, row.success ? 'Concluída' : 'Falhou', row.ms + ' ms',
@@ -1618,7 +1631,8 @@
     if (!at('usage-limit').reportValidity()) return;
     const preferred = at('usage-model').value.trim();
     if (preferred && !/^[\w./:+-]{1,160}$/.test(preferred)) throw new Error('Informe o identificador do modelo sem espaços.');
-    await refreshUsage({ daily: at('usage-limit').valueAsNumber, preferred });
+    await refreshUsage({ daily: at('usage-limit').valueAsNumber, preferred, strict: at('usage-strict').checked,
+      history: at('usage-history').checked });
     at('usage-totals').textContent += ' · Preferências salvas';
   }, 'usage-totals');
 
