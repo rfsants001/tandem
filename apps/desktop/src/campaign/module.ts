@@ -29,7 +29,7 @@ export function attach(raw: unknown, game: Host | Guest, variant?: string) {
     const host = createHost(mod, connection, game, game.scene, game.save);
     const broadcast = () => game.send(host.snapshot());
     function publish(accepted: boolean) {
-      if (accepted) broadcast();
+      if (accepted) game.send(host.update());
       return accepted;
     }
     return {
@@ -38,8 +38,9 @@ export function attach(raw: unknown, game: Host | Guest, variant?: string) {
       ready: (seq: number) => publish(host.localReady(seq, game.hostTimeMs())),
       receive(message: unknown) {
         const accepted = host.remoteReady(message, game.hostTimeMs()) || host.remote(message);
-        // Resend the absolute frame after races to correct stale predictions.
-        broadcast();
+        // Recover on gaps and competing requests. Only committed changes travel as deltas.
+        if (accepted) game.send(host.update());
+        else broadcast();
         return accepted;
       },
       onDisconnect: () => host.disconnect(game.hostTimeMs()),
@@ -58,7 +59,11 @@ export function attach(raw: unknown, game: Host | Guest, variant?: string) {
     role: game.role, revision,
     event: (intent: Intent) => forward(guest.request(intent)),
     ready: (seq: number) => forward(guest.acknowledge(seq)),
-    receive: guest.receive,
+    receive(message: unknown) {
+      const ok = guest.receive(message);
+      if (!ok && guest.needsSnapshot() && message && typeof message === 'object' && 'type' in message) game.send({ type: 'resync/1', run: game.run, revision });
+      return ok;
+    },
     onDisconnect: () => guest.disconnect(game.hostTimeMs()),
     cue: (positionMs: number) => guest.cue(game.hostTimeMs(), positionMs),
   };

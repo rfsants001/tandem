@@ -177,3 +177,82 @@ describe('campaign protocol', () => {
     expect(host.snapshot()).toEqual(before);
   });
 });
+
+it('reconciles 100 races per action, a checkpoint and a missing delta without replaying effects', () => {
+  let saved: Checkpoint | undefined;
+  const bridge = { reconcile: () => true, authorize: () => true, reconcileDelta: () => true,
+    persist: (c: Checkpoint) => { saved = c; return true; } };
+  const host = createHost(mod, connection, bridge, 'one');
+  const guest = createGuest(mod, connection, { ...bridge, isolateGuest: () => true });
+  const sync = () => guest.receive(JSON.parse(JSON.stringify(host.update())));
+  sync();
+  host.localReady(0, 0);
+  host.remoteReady(guest.acknowledge(0), 1);
+  sync();
+  for (const kind of ['collect', 'defeat', 'objective']) {
+    for (let i = 0; i < 100; i++) {
+      const id = kind + i;
+      if (kind !== 'objective') {
+        expect(host.local({event:'game.spawn', id})).toBe(true);
+        expect(sync()).toBe(true);
+      }
+      const action = { event:'game.' + kind, id };
+      const request = guest.request(action);
+      expect(i % 2 === 1 ? host.remote(request) : host.local(action)).toBe(true);
+      expect(host.remote(request)).toBe(false);
+      expect(host.local(action)).toBe(false);
+      expect(sync()).toBe(true);
+      expect(sync()).toBe(false);
+      expect(host.local({ event:'game.reward', id })).toBe(true);
+      expect(host.local({ event:'game.reward', id })).toBe(false);
+      expect(sync()).toBe(true);
+    }
+  }
+  expect(guest.snapshot()).toEqual(host.snapshot());
+  for (const peer of [host, guest]) {
+    const facts = peer.snapshot()!.state.facts;
+    expect(facts.filter(f => f.kind === 'reward')).toHaveLength(300);
+    expect(facts.filter(f => f.owner === 'guest')).toHaveLength(150);
+  }
+  host.local({ event:'game.spawn', id:'lost' });
+  host.local({ event:'game.collect', id:'lost' });
+  expect(sync()).toBe(false);
+  expect(guest.needsSnapshot()).toBe(true);
+  expect(guest.request({event:'game.objective', id:'x'})).toBeNull();
+  expect(guest.receive(host.snapshot())).toBe(true);
+  expect(guest.snapshot()).toEqual(host.snapshot());
+  expect(host.local({ event:'game.checkpoint', id:'slot' })).toBe(true);
+  const restored = createHost(mod, connection, bridge, 'one', saved);
+  expect(restored.snapshot().state).toEqual(guest.snapshot()!.state);
+  restored.localReady(0, 1);
+  restored.remoteReady({seq:0, revision:connection.revision, run:connection.run}, 1);
+  expect(restored.local({event:'game.reward', id:'collect0'})).toBe(false);
+});
+
+it('bounds normal traffic after 10000 durable facts', () => {
+  const bridge = { reconcile: () => true, authorize: () => true, reconcileDelta: () => true, persist: () => true };
+  const host = createHost(mod, connection, bridge, 'one', { revision: connection.revision,
+    state: { generation: 0, scene: 'one', facts: Array.from({ length: 10000 }, (_, i) => ({kind:'spawn', id:'x'+i})) } });
+  const guest = createGuest(mod, connection, { ...bridge, isolateGuest: () => true });
+  guest.receive(host.snapshot());
+  host.localReady(0, 0);
+  host.remoteReady(guest.acknowledge(0), 1);
+  guest.receive(host.snapshot());
+  const times: number[] = [], client: number[] = [];
+  let max = 0;
+  for (let i = 0; i < 120; i++) {
+    const start = performance.now();
+    const ok = host.local({ event: 'game.collect', id: 'x' + i });
+    const encoded = JSON.stringify(host.update());
+    const mid = performance.now();
+    const received = guest.receive(JSON.parse(encoded));
+    if (i >= 20) { client.push(performance.now()-mid); times.push(mid-start); }
+    expect(ok && received).toBe(true);
+    max = Math.max(max, Buffer.byteLength(encoded));
+  }
+  const p95 = (values: number[]) => values.sort((a,b)=>a-b)[94]!;
+  console.log('campaign p95 host/guest ms and peak bytes', p95(times), p95(client), max);
+  expect(p95(times)).toBeLessThan(8);
+  expect(max).toBeLessThanOrEqual(4096);
+  expect(guest.snapshot()).toEqual(host.snapshot());
+});

@@ -4,7 +4,7 @@ import { digest, intent, key, readMod, resolveEvent, type Intent, type Operation
 const tick = z.int().nonnegative();
 const fact = z.strictObject({
   kind: z.enum(['spawn', 'collect', 'defeat', 'objective', 'choice', 'reward', 'travel', 'cinematic']),
-  id: key, value: key.optional(),
+  id: key, value: key.optional(), owner: z.enum(['host', 'guest']).optional(), generation: tick.optional(),
 });
 const progress = z.strictObject({
   scene: key, generation: tick, facts: z.array(fact).max(50000),
@@ -12,7 +12,8 @@ const progress = z.strictObject({
   const seen = new Set<string>();
   let moves = 0;
   let lastScene;
-  for (const { kind, id, value } of facts) {
+  for (const { kind, id, value, generation: epoch } of facts) {
+    if (epoch !== undefined && epoch !== moves) return false;
     if (seen.has(kind + ':' + id)) return false;
     if ((kind === 'choice' || kind === 'travel') !== (value !== undefined)) return false;
     if (kind === 'collect' || kind === 'defeat') {
@@ -23,6 +24,21 @@ const progress = z.strictObject({
   }
   return generation === moves && (!moves || scene === lastScene);
 }, 'Progresso de campanha inconsistente.');
+const delta = z.strictObject({
+  type: z.literal('fact/1'), run: key, revision: digest, seq: tick, scene: key,
+  change: fact.required({ owner: true, generation: true }),
+});
+export type Delta = z.infer<typeof delta>;
+type Fact = z.infer<typeof fact>;
+const identity = (item: Fact) => item.kind + ':' + item.id;
+function validChange(index: Set<string>, item: Delta['change'], allowChoice: boolean) {
+  if (index.size >= 50000 || index.has(identity(item)) || item.kind === 'travel' || item.kind === 'cinematic') return false;
+  if (item.owner === 'guest' && !guestAllowed(item.kind, allowChoice)) return false;
+  if ((item.kind === 'choice') !== (item.value !== undefined)) return false;
+  return !['collect', 'defeat'].includes(item.kind) ||
+    (index.has('spawn:' + item.id) && !index.has('collect:' + item.id) && !index.has('defeat:' + item.id));
+}
+
 const movie = z.strictObject({
   id: key, phase: z.enum(['loading', 'playing', 'paused', 'ending']),
   offset: tick, start: tick, skip: z.boolean(),
@@ -52,8 +68,10 @@ export interface CampaignBridge {
   // Reserve a private, disposable guest world before reading any remote data.
   isolateGuest(): boolean;
   reconcile(state: Frame): boolean;
+  // Apply a single absolute fact atomically, with no re-emission of gameplay effects.
+  reconcileDelta?(change: Delta): boolean;
 }
-export interface HostBridge extends Pick<CampaignBridge, 'reconcile'> {
+export interface HostBridge extends Pick<CampaignBridge, 'reconcile' | 'reconcileDelta'> {
   // The game checks ownership, range, progression, and the actual live scene.
   authorize(actor: Actor, event: Resolved): boolean;
   // Commit the game save and the matching ledger as a single host checkpoint.
@@ -94,6 +112,8 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
   const mod = connect(raw, connection);
   if (bridge.isolateGuest() !== true) throw new Error('Gravação local do convidado ainda ativa.');
   let current: Frame | undefined;
+  let index = new Set<string>();
+  let gap = false;
   let applying = false;
   let offline = false;
   let resumeSeq: number | undefined;
@@ -114,8 +134,30 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
       try { return bridge.reconcile(frozen) === true; }
       finally { applying = false; }
     },
+    needsSnapshot: () => gap,
+    snapshot: () => current && structuredClone(current),
     receive(payload: unknown) {
       if (applying) return false;
+      if (payload && typeof payload === 'object' && 'type' in payload) {
+        const parsed = delta.safeParse(payload);
+        if (!parsed.success || offline) return false;
+        const d = parsed.data;
+        if (d.run !== connection.run || d.revision !== connection.revision || (current && d.seq <= current.seq)) return false;
+        if (!current || current.movie || current.waiting || d.seq !== current.seq + 1 || gap ||
+            d.scene !== current.state.scene || d.change.generation !== current.state.generation ||
+            !validChange(index, d.change, mod.rules.guestChoice)) {
+          gap = true;
+          return false;
+        }
+        applying = true;
+        try {
+          if (bridge.reconcileDelta?.(structuredClone(d)) !== true) { gap = true; return false; }
+          current.seq = d.seq;
+          current.state.facts.push(d.change);
+          index.add(identity(d.change));
+          return true;
+        } finally { applying = false; }
+      }
       const result = frame.safeParse(payload);
       if (!result.success) return false;
       const next = result.data;
@@ -125,21 +167,23 @@ export function createGuest(raw: unknown, connection: Connection, bridge: Campai
       if (current) {
         const old = current.state;
         if (old.generation === next.state.generation && old.scene !== next.state.scene) return false;
-        if (old.facts.some(({ kind, id, value }, index) => {
+        if (old.facts.some(({ kind, id, value, owner, generation }, index) => {
           const row = next.state.facts[index];
-          return !row || row.kind !== kind || row.id !== id || row.value !== value;
+          return !row || row.kind !== kind || row.id !== id || row.value !== value || row.owner !== owner || row.generation !== generation;
         })) return false;
       }
       applying = true;
       try {
         if (bridge.reconcile(structuredClone(next)) !== true) return false;
         current = next;
+        gap = false;
+        index = new Set(next.state.facts.map(identity));
         if (offline) resumeSeq = next.seq;
         return true;
       } finally { applying = false; }
     },
     request(input: Intent) {
-      if (applying || offline || !current || current.waiting || current.movie) return null;
+      if (applying || gap || offline || !current || current.waiting || current.movie) return null;
       const action = resolveEvent(mod, input);
       if (!action || !guestAllowed(action.op, mod.rules.guestChoice)) return null;
       return { run: current.run, revision: current.revision, seq: current.seq, action: intent.parse(input) };
@@ -169,6 +213,8 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
     run: connection.run, revision: connection.revision, seq: 0, waiting: true, movie: null,
     state: saved?.state ?? { scene, generation: 0, facts: [] },
   });
+  const index = new Set(state.state.facts.map(identity));
+  let latest: Delta | undefined;
   let ready = new Set<Actor>();
   let updating = false;
   let suspended = false;
@@ -189,6 +235,8 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
         if (bridge.reconcile(structuredClone(validated)) !== true) return false;
         if (validated.state.facts.length !== state.state.facts.length) lastRequest = undefined;
       }
+      if (validated.state.facts.length > state.state.facts.length) index.add(identity(validated.state.facts.at(-1)!));
+      latest = undefined;
       state = validated;
       ready = new Set();
       return true;
@@ -201,7 +249,7 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
     if (!action) return false;
     const { op, id, value } = action;
     if (actor === 'guest' && !guestAllowed(op, mod.rules.guestChoice)) return false;
-    const exists = (kind: Operation) => state.state.facts.some(x => x.id === id && x.kind === kind);
+    const exists = (kind: Operation) => index.has(kind + ':' + id);
     if (exists(op) || (op === 'checkpoint' && lastRequest === id)) return false;
     if ((op === 'collect' || op === 'defeat') && (!exists('spawn') || exists('collect') || exists('defeat'))) return false;
     if (op !== 'checkpoint' && state.state.facts.length >= 50000) return false;
@@ -209,13 +257,29 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
     try {
       if (bridge.authorize(actor, { ...action }) !== true) return false;
     } finally { updating = false; }
+    if (bridge.reconcileDelta && op !== 'checkpoint' && op !== 'travel' && op !== 'cinematic') {
+      const message = delta.parse({
+        type: 'fact/1', run: state.run, revision: state.revision, seq: state.seq + 1, scene: state.state.scene,
+        change: { kind: op, id, owner: actor, generation: state.state.generation, ...(value ? { value } : {}) },
+      });
+      updating = true;
+      try {
+        if (bridge.reconcileDelta(structuredClone(message)) !== true) return false;
+        state.seq = message.seq;
+        state.state.facts.push(message.change);
+        index.add(identity(message.change));
+        lastRequest = undefined;
+        latest = message;
+        return true;
+      } finally { updating = false; }
+    }
     const next = structuredClone(state);
     if (op === 'checkpoint') return commit(next, id);
     if (op === 'cinematic') {
       next.waiting = true;
       next.movie = { id, phase: 'loading', start: 0, offset: 0, skip: false };
     } else {
-      next.state.facts.push({ id, kind: op, ...(value ? { value } : {}) });
+      next.state.facts.push({ id, kind: op, owner: actor, generation: state.state.generation, ...(value ? { value } : {}) });
       if (op === 'travel') {
         next.state.scene = value!;
         next.state.generation++;
@@ -233,7 +297,7 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
     const next = structuredClone(state);
     next.waiting = false;
     if (next.movie?.phase === 'ending') {
-      next.state.facts.push({ id: next.movie.id, kind: 'cinematic' });
+      next.state.facts.push({ id: next.movie.id, kind: 'cinematic', owner: 'host', generation: state.state.generation });
       next.movie = null;
     } else if (next.movie?.phase === 'loading') {
       next.movie.phase = 'playing';
@@ -244,6 +308,7 @@ export function createHost(raw: unknown, connection: Connection, bridge: HostBri
 
   return {
     snapshot: () => structuredClone(state),
+    update: () => structuredClone(latest ?? state),
     local: (action: Intent) => apply('host', action),
     remote(payload: unknown) {
       const r = request.safeParse(payload);

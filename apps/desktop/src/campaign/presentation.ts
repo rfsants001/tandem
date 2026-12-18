@@ -85,6 +85,7 @@ export function presentation(bridge: VisualBridge, revision: string, sampleHz: n
       && ok('animation', value.movement.name) && ok('animation', value.action?.name) && ok('effect', value.power?.name);
   }
   return {
+    advance(sequence: number) { if (enabled && sequence === seq + 1) seq = sequence; },
     transition(f: Frame) {
       seq = f.seq;
       if (f.waiting || f.movie) {

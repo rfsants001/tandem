@@ -2,7 +2,7 @@ import { attach } from './module.js';
 import { channels, decodeTable, hash, type NativeTable } from './native-map.js';
 import { presentation, type VisualBridge } from './presentation.js';
 import { operations, type Intent } from './rules.js';
-import type { Frame } from './runtime.js';
+import type { Frame, Delta } from './runtime.js';
 
 type NativeEngine = Parameters<typeof attach>[1] & VisualBridge & {
   // Measured by the adapter from the running build and the actually loaded module list.
@@ -42,6 +42,12 @@ export function connectNative(input: unknown, game: NativeEngine) {
   };
   const bridge = {
     run: game.run, build: game.build, hostTimeMs: () => game.hostTimeMs(), send: (message: unknown) => game.send(message),
+    ...(game.reconcileDelta ? { reconcileDelta: (message: Delta) => {
+      const sequence = message.seq;
+      if (!game.reconcileDelta!(message)) return false;
+      visuals.advance(sequence);
+      return true;
+    } } : {}),
     supports: (event: string, op: string) => game.supports(event, op), reconcile,
   };
   const session = attach(mod, game.role === 'host' ? {
