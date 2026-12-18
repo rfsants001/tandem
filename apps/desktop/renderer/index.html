@@ -413,9 +413,12 @@
           <label for="nexus-key">Chave da API do Nexus Mods</label>
           <input type="password" id="nexus-key" autocomplete="off" spellcheck="false" maxlength="1024">
           <div class="workflow-controls">
+            <button type="button" class="button" id="nexus-sso" hidden>Entrar pelo navegador</button>
+            <button type="button" class="button" id="nexus-verify" hidden>Conferir acesso</button>
             <button type="button" class="button" id="nexus-open">Abrir Nexus</button>
             <button type="button" class="button accent" id="nexus-connect">Validar e conectar</button>
-            <button type="button" class="button" id="nexus-forget">Desconectar</button>
+            <button type="button" class="button" id="nexus-forget">Desconectar deste PC</button>
+            <small>Para revogar a autorização também no site, abra o Nexus e remova a chave em sua conta.</small>
           </div>
         </div>
       </details>

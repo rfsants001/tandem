@@ -10,7 +10,9 @@ await rm(`${root}dist`, { recursive: true, force: true });
 await buildNative(root);
 await build({ bundle: true, platform: 'node', format: 'cjs', target: 'node22', minify: true,
   entryPoints: [root + '/src/campaign/plugin.ts'], outfile: root + '/dist/main/campaign.cjs' });
-const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: true, external: ['electron'], logLevel: 'info' };
+const nexus = process.env.TANDEM_NEXUS_APPLICATION || '';
+if (nexus && !/^[a-z0-9_-]{1,64}$/.test(nexus)) throw new Error('Invalid Nexus application slug');
+const common = { define: { __NEXUS_APPLICATION__: JSON.stringify(nexus) }, bundle: true, platform: 'node', format: 'cjs', target: 'node22', sourcemap: true, external: ['electron'], logLevel: 'info' };
 await build({ ...common, entryPoints: [`${root}src/main/main.ts`], outfile: `${root}dist/main/main.cjs` });
 await build({ ...common, entryPoints: [`${root}src/preload/preload.ts`], outfile: `${root}dist/preload/preload.cjs` });
 

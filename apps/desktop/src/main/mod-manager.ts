@@ -7,6 +7,7 @@ import { type Installer } from '../installer/transaction.js';
 import { currentConfig, deliver, gameClosed, history, offers, type Offer } from '../mods/delivery.js';
 import { decodeSetup, encodeSetup, hash, invitedOptions, normalize, selection, type Archive, type Selection } from '../mods/recipe.js';
 import { credential, download, findLocal, localArchive, sourcePage, validateNexus } from '../mods/sources.js';
+import { nexusLogin, registration } from '../mods/nexus-login.js';
 import { research } from '../mods/research.js';
 import { LibraryIdSchema as game } from '../shared/library.js';
 import { readRecommendations } from '../library/mod-recommendations.js';
@@ -25,7 +26,7 @@ const question = z.string().trim().min(3).max(480);
 const proposal = z.strictObject({changes:values, explanation:z.string().min(1).max(400)});
 type Job = {
   token:string; gameId:string; target:string; offer:Offer; settings:Selection[];
-  until:number; waiting?:Archive; seen:Set<string>; rejected:Map<string,string>;
+  until:number; manual?:boolean; waiting?:Archive; seen:Set<string>; rejected:Map<string,string>;
 };
 
 export function registerManager({register, change, window, catalog, data, installer, target, scan, idle, ask}: Context) {
@@ -48,14 +49,19 @@ export function registerManager({register, change, window, catalog, data, instal
     catch { throw new Error('Reconecte o Nexus em Configurações.'); }
   }
   register('nexusAccount', async (...args)=>{
-    const [operation, input] = z.tuple([z.enum(['status','connect','forget','open']),z.string().max(1024).optional()]).parse(args);
+    const [operation, input] = z.tuple([z.enum(['status','connect','forget','open','registered','sso','verify']),z.string().max(1024).optional()]).parse(args);
+    if (operation === 'registered') return Boolean(registration);
+    if (operation === 'verify') {
+      const key = await secret();
+      return key ? validateNexus(key) : 'manual';
+    }
     if (operation === 'open') {
       await shell.openExternal('https://www.nexusmods.com/users/myaccount?tab=api');
       return 'opened';
     }
-    if (operation === 'forget') { await rm(vault,{force:true}); results.clear(); return 'manual'; }
+    if (operation === 'forget') { await rm(vault,{force:true}); pending = undefined; results.clear(); return 'manual'; }
     if (operation === 'status') return await secret() ? 'connected' : 'manual';
-    const key = credential.safeParse(input);
+    const key = credential.safeParse(operation === 'sso' ? await nexusLogin(url => shell.openExternal(url)) : input);
     if (!key.success) throw new Error('Confira a chave do Nexus Mods.');
     if (process.platform !== 'win32' || !await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Cofre do Windows indisponível.');
     const plan = await validateNexus(key.data);
@@ -159,7 +165,12 @@ export function registerManager({register, change, window, catalog, data, instal
       }
       if (!bytes && !job.seen.has(a.sha256) && mode !== 'file') {
         job.seen.add(a.sha256);
-        bytes = await download(a,a.nexus ? await secret() : undefined) ?? undefined;
+        try { bytes = await download(a,a.nexus ? await secret() : undefined) ?? undefined; }
+        catch (error) {
+          if (!a.nexus) throw error;
+          // No bypass of publisher approval. A rejected key or outage returns to manual confirmation.
+          job.manual = true;
+        }
       }
       if (bytes) {
         await mkdir(cache,{recursive:true});
@@ -177,8 +188,8 @@ export function registerManager({register, change, window, catalog, data, instal
       if (!job.waiting && mode === 'file') { pending = undefined; return null; }
       const first = job.waiting?.sha256 !== a.sha256;
       job.waiting = a;
-      if (first && a.nexus && mode !== 'file') await shell.openExternal(sourcePage(a));
-      return {token:job.token,title:a.title,url:sourcePage(a),nexus:Boolean(a.nexus)};
+      if (first && a.nexus && mode !== 'file') await shell.openExternal(sourcePage(a)).catch(() => { job.manual = true; });
+      return {token:job.token,manual:job.manual,title:a.title,url:sourcePage(a),nexus:Boolean(a.nexus)};
     }
     pending = undefined;
     await history(ledger,root,{name:offer.name,version:offer.recipe.version,action:outcome.previous?'Ajustado':'Instalado'}).catch(()=>{});

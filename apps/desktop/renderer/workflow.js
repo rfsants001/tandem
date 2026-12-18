@@ -660,7 +660,7 @@
     at('nexus-key').value = '';
     const result = await api.nexusAccount(action, action === 'connect' ? key : undefined);
     if (result === 'opened') return;
-    at('nexus-forget').hidden = result === 'manual';
+    at('nexus-forget').hidden = at('nexus-verify').hidden = result === 'manual';
     at('nexus-result').textContent = ({
       manual: 'Confirmação pelo site disponível. Conta opcional.',
       connected: 'Conta vinculada. O plano será conferido no download.',
@@ -668,7 +668,8 @@
       premium: 'Premium conectado. Download direto habilitado para versões verificadas.',
     })[result];
   }
-  for (const action of ['open','connect','forget']) on('nexus-' + action, () => nexus(action), 'nexus-result');
+  if (api.nexusAccount) void api.nexusAccount('registered').then(ok => { at('nexus-sso').hidden = ok !== true; }).catch(()=>{});
+  for (const action of ['open','connect','forget','sso','verify']) on('nexus-' + action, () => nexus(action), 'nexus-result');
   if (api.nexusAccount) void nexus('status').catch(error => { at('nexus-result').textContent = displayError(error); });
 
   async function search(choice) {
@@ -795,7 +796,7 @@
         at('setup-auto').hidden = at('setup-ai').hidden = true;
         at('setup-origin').href = result.url;
         at('setup-origin').hidden = false;
-        status.textContent = (result.nexus ? 'Confirme o download manual no Nexus. ' : '') +
+        status.textContent = (result.manual ? 'Download direto indisponível. ' : '') + (result.nexus ? 'Confirme o download manual no Nexus. ' : '') +
           'Aguardando '+result.title+' em Downloads por até 15 minutos. Se usou outra pasta, escolha o arquivo.';
         s.timer = setTimeout(()=>void prepare('poll'),4000);
         return;

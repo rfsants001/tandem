@@ -8,6 +8,7 @@ import { Installer } from '../src/installer/transaction.js';
 import { currentConfig, deliver, offers, type Offer } from '../src/mods/delivery.js';
 import { configBytes, decodeSetup, digest, encodeSetup, fingerprint, invitedOptions, normalize, recipeSchema } from '../src/mods/recipe.js';
 import { download, findLocal, sourcePage } from '../src/mods/sources.js';
+import { nexusLogin } from '../src/mods/nexus-login.js';
 import { research } from '../src/mods/research.js';
 
 const roots: string[] = [];
@@ -193,4 +194,29 @@ it('uses one pin for library, recommendations and setup without certifying multi
   await writeFile(join(pc.target,'Demo.exe'),'different');
   expect(await availableInstallation(pc.target,list)).toBeNull();
   expect((await modRecommendations(pc.root,pc.target,'manual-demo'))[0]?.installation).toBeNull();
+});
+
+it('requires a registered app and a Nexus acknowledgement before completing browser login', async () => {
+  const open = vi.fn(async (_url:string)=>{});
+  expect(()=>nexusLogin(open,'')).toThrow('registrado');
+  const socket = {send:vi.fn(),close:vi.fn()} as unknown as WebSocket;
+  const login = nexusLogin(open,'fixture',url=>{ expect(url).toBe('wss://sso.nexusmods.com'); return socket; });
+  socket.onopen!(new Event('open'));
+  const send = (data:unknown) => socket.onmessage!(new MessageEvent('message',{data:JSON.stringify(data)}));
+  send({success:true,data:{connection_token:'fixture'}});
+  expect(open.mock.calls[0]![0]).toMatch(/^https:\/\/www\.nexusmods\.com\/sso\?id=[a-f0-9-]+&application=fixture$/);
+  send({success:true,data:{api_key:'test-only-credential'}});
+  await expect(login).resolves.toBe('test-only-credential');
+  expect(socket.close).toHaveBeenCalledOnce();
+  const refused = nexusLogin(open,'fixture',()=>socket);
+  send({success:false,error:'denied'});
+  await expect(refused).rejects.toThrow('cancelada');
+  expect(open).toHaveBeenCalledOnce();
+});
+it('refuses revoked keys and outages without asking a CDN for files', async () => {
+  for (const status of [401,403,503]) {
+    const fetcher = vi.fn(async()=>new Response('denied',{status}));
+    await expect(download(archive,'test-only-credential',fetcher)).rejects.toThrow('Nexus');
+    expect(fetcher).toHaveBeenCalledOnce();
+  }
 });
