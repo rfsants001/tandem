@@ -19,11 +19,48 @@ namespace Tandem.MonoAdapter
         float verticalSpeed, horizontalSpeed, landingTime;
         bool airborne, hasPreviousPosition;
         byte emote;
-        readonly List<Mesh> snapshots = new List<Mesh>();
+        // Only transforms, shared meshes and materials are reused. Do not clone game behaviours.
+        readonly Transform[] limbs = new Transform[8];
+        readonly Quaternion[] rest = new Quaternion[8];
+        float stride;
+        static readonly string[][] roles = {
+            new [] { "leftupleg", "leftupperleg", "thighl" }, new [] { "rightupleg", "rightupperleg", "thighr" },
+            new [] { "leftleg", "leftlowerleg", "calfl" }, new [] { "rightleg", "rightlowerleg", "calfr" },
+            new [] { "leftarm", "leftupperarm", "upperarml" }, new [] { "rightarm", "rightupperarm", "upperarmr" },
+            new [] { "leftforearm", "leftlowerarm", "lowerarml" }, new [] { "rightforearm", "rightlowerarm", "lowerarmr" },
+        };
+
+        static Transform[] Rig(List<Renderer> renderers, Transform source)
+        {
+            var joints = new Transform[8];
+            foreach (var renderer in renderers)
+            {
+                var skin = renderer as SkinnedMeshRenderer;
+                if (skin == null || skin.bones.Length > 256 || skin.bones.Length == 0) return null;
+                foreach (var bone in skin.bones)
+                {
+                    if (bone == null || !bone.IsChildOf(source)) return null;
+                    string name = bone.name.ToLowerInvariant().Replace("mixamorig:", "").Replace("_", "").Replace(".", "").Replace(" ", "");
+                    for (int i = 0; i < roles.Length; i++)
+                    {
+                        if (Array.IndexOf(roles[i], name) < 0) continue;
+                        if (joints[i] != null && joints[i] != bone) return null;
+                        joints[i] = bone;
+                    }
+                }
+            }
+            for (int i = 0; i < joints.Length; i++)
+            {
+                if (joints[i] == null) return null;
+                if ((i & 2) != 0 && (!joints[i].IsChildOf(joints[i-2]) ||
+                    (joints[i].position - joints[i-2].position).sqrMagnitude < .0001f)) return null;
+            }
+            return joints;
+        }
 
         public static bool CanReuse(Transform player)
         {
-            return player != null && Visuals(player).Count > 0;
+            return player != null && Rig(Visuals(player), player) != null;
         }
 
         static List<Renderer> Visuals(Transform player)
@@ -69,7 +106,7 @@ namespace Tandem.MonoAdapter
                 if (root != null && root.activeSelf) root.SetActive(false);
                 return;
             }
-            bool useModel = activeEmote == 0 && pose.UsesGameModel && source != null;
+            bool useModel = pose.UsesGameModel && source != null;
             if (root == null || scene != pose.Scene || current != pose.Avatar || outfit != pose.Outfit || visualSource != (useModel ? source : null))
             {
                 Dispose();
@@ -89,7 +126,7 @@ namespace Tandem.MonoAdapter
                     {
                         UnityEngine.Object.Destroy(root);
                         root = new GameObject("Tandem Remote Avatar");
-                        ReleaseSnapshots();
+                        Array.Clear(limbs, 0, limbs.Length);
                     }
                     BuildFallback(root.transform, current);
                 }
@@ -98,33 +135,87 @@ namespace Tandem.MonoAdapter
             var rotation = Quaternion.Euler(0f, pose.Yaw, 0f);
             root.transform.SetPositionAndRotation(position, rotation);
             emote = activeEmote;
-            if (layers.Count > 0) AnimateGait(position, Time.unscaledDeltaTime);
+            if (usingGameModel || layers.Count > 0) AnimateGait(position, Time.unscaledDeltaTime);
             if (!root.activeSelf) root.SetActive(true);
+        }
+
+        static Transform CopyJoint(Transform original, Dictionary<Transform,Transform> copies, int depth)
+        {
+            Transform result;
+            if (original == null || depth > 48 || copies.Count > 384) throw new InvalidOperationException();
+            if (copies.TryGetValue(original, out result)) return result;
+            var parent = CopyJoint(original.parent, copies, depth + 1);
+            result = new GameObject("Joint").transform;
+            result.SetParent(parent, false);
+            result.localPosition = original.localPosition;
+            result.localRotation = original.localRotation;
+            result.localScale = original.localScale;
+            copies.Add(original, result);
+            return result;
         }
 
         bool BuildVisual(Transform target, Transform source)
         {
             var renderers = Visuals(source);
-            if (renderers.Count == 0) return false;
-            foreach (var original in renderers)
+            var rig = Rig(renderers, source);
+            if (rig == null) return false;
+            var copies = new Dictionary<Transform,Transform>();
+            var pivot = new GameObject("Rig").transform;
+            pivot.SetParent(target, false);
+            pivot.localScale = source.lossyScale;
+            copies.Add(source, pivot);
+            foreach (SkinnedMeshRenderer original in renderers)
             {
-                Mesh asset;
-                if (original is SkinnedMeshRenderer skinned)
+                var part = CopyJoint(original.transform, copies, 0);
+                var skin = part.gameObject.AddComponent<SkinnedMeshRenderer>();
+                skin.sharedMesh = original.sharedMesh;
+                skin.sharedMaterials = original.sharedMaterials;
+                var bones = original.bones;
+                for (int i = 0; i < bones.Length; i++) bones[i] = CopyJoint(bones[i], copies, 0);
+                skin.bones = bones;
+                skin.rootBone = original.rootBone != null ? CopyJoint(original.rootBone, copies, 0) : pivot;
+                skin.localBounds = original.localBounds;
+                skin.updateWhenOffscreen = true;
+            }
+            for (int i = 0; i < limbs.Length; i++) limbs[i] = copies[rig[i]];
+            for (int i = 0; i < limbs.Length; i++)
+            {
+                if ((i & 2) == 0)
                 {
-                    asset = new Mesh();
-                    snapshots.Add(asset);
-                    skinned.BakeMesh(asset);
+                    Vector3 direction = limbs[i+2].position - limbs[i].position;
+                    Vector3 neutral = Vector3.down + Vector3.right * ((i < 4 ? .04f : .18f) * (i % 2 == 0 ? -1 : 1));
+                    limbs[i].rotation = Quaternion.FromToRotation(direction, neutral) * limbs[i].rotation;
                 }
-                else asset = original.GetComponent<MeshFilter>().sharedMesh;
-                var part = new GameObject("Visual");
-                part.transform.SetParent(target, false);
-                part.transform.localPosition = Quaternion.Inverse(source.rotation) * (original.transform.position - source.position);
-                part.transform.localRotation = Quaternion.Inverse(source.rotation) * original.transform.rotation;
-                part.transform.localScale = original.transform.lossyScale;
-                part.AddComponent<MeshFilter>().sharedMesh = asset;
-                part.AddComponent<MeshRenderer>().sharedMaterials = original.sharedMaterials;
+                rest[i] = limbs[i].localRotation;
             }
             return true;
+        }
+
+        void AnimateRig(float delta)
+        {
+            float speed = Mathf.Clamp01(horizontalSpeed / 3.7f);
+            stride = (stride + delta * Mathf.Lerp(4f, 12f, speed)) % (2 * Mathf.PI);
+            float swing = Mathf.Sin(stride);
+            for (int i = 0; i < limbs.Length; i++)
+            {
+                var joint = limbs[i];
+                float side = i % 2 == 0 ? -1f : 1f;
+                float bend = side * swing * speed;
+                float pitch = i < 2 ? 34f * bend : i < 4 ? 42f * Mathf.Max(0f, -bend)
+                    : i < 6 ? -30f * bend : -20f * speed;
+                float roll = 0;
+                if (airborne) pitch = i < 2 ? -22 : i < 4 ? 40 : -18;
+                if (i >= 4 && (emote == 2 || (emote == 1 && side > 0)))
+                {
+                    roll = side * (i < 6 ? 128f : 22f + 22f * Mathf.Sin(Time.unscaledTime * 10f));
+                    pitch = -10;
+                }
+                var parent = joint.parent.rotation;
+                var facing = root.transform.rotation;
+                var desired = Quaternion.Inverse(parent) * facing * Quaternion.Euler(pitch, 0, roll)
+                    * Quaternion.Inverse(facing) * parent * rest[i];
+                joint.localRotation = Quaternion.Slerp(joint.localRotation, desired, 1 - Mathf.Exp(-22f * delta));
+            }
         }
 
         void BuildFallback(Transform root, AvatarKind kind)
@@ -188,13 +279,8 @@ namespace Tandem.MonoAdapter
             else landingTime = Mathf.Max(0f, landingTime - delta);
             int state = airborne ? (verticalSpeed > .1f ? 3 : 4) : landingTime > 0f ? 5
                 : horizontalSpeed > 2.4f ? 2 : horizontalSpeed > .17f ? 1 : 0;
+            if (usingGameModel) AnimateRig(delta);
             foreach (var layer in layers) layer.Animate(emote > 0 ? 5 + emote : state, delta, horizontalSpeed);
-        }
-
-        void ReleaseSnapshots()
-        {
-            foreach (var mesh in snapshots) UnityEngine.Object.Destroy(mesh);
-            snapshots.Clear();
         }
 
         public void Dispose()
@@ -202,7 +288,8 @@ namespace Tandem.MonoAdapter
             if (root != null) UnityEngine.Object.Destroy(root);
             root = null;
             usingGameModel = false;
-            ReleaseSnapshots();
+            stride = 0;
+            Array.Clear(limbs, 0, limbs.Length);
             foreach (var material in materials) UnityEngine.Object.Destroy(material);
             materials.Clear();
             foreach (var layer in layers) layer.Dispose();
