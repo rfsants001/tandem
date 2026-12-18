@@ -43,15 +43,21 @@ export async function currentConfig(target: string, installer: Installer, recipe
 }
 
 export async function gameClosed(recipe: Recipe) {
+  await ensureGameClosed(recipe.checks.map(item => item.path));
+}
+
+export async function ensureGameClosed(paths: string[]) {
   const windows = process.env.SystemRoot;
   if (process.platform !== 'win32' || !windows || !isAbsolute(windows)) throw new Error('O instalador exige Windows.');
-  for (const file of recipe.checks.filter(f => /\.exe$/i.test(f.path))) {
-    const exe = posix.basename(file.path);
+  const programs = paths.map(file => posix.basename(file.replaceAll('\\', '/'))).filter(f => /\.exe$/i.test(f));
+  if (!programs.length) throw new Error('Executável desconhecido. Confira o perfil do jogo.');
+  for (const exe of new Set(programs)) {
+    if (/[*?"\r\n]/.test(exe)) throw new Error('Nome de executável inválido.');
     const {stdout} = await promisify(execFile)(join(windows, 'System32', 'tasklist.exe'),
       ['/FI','IMAGENAME eq ' + exe, '/FO','CSV','/NH'], { windowsHide: true, timeout: 12000 })
       .catch(() => { throw new Error('Não foi possível confirmar se o jogo foi fechado.'); });
-    if (!stdout.trim() || stdout.split(/\r?\n/).some(line => line.toLowerCase().startsWith('"' + exe.toLowerCase() + '"'))) {
-      throw new Error('Feche o jogo antes de alterar ou restaurar o mod.');
+    if (!/^\s*(?:INFO|INFORMA[^:]*|AVISO|HINWEIS|NOTA)\s*:/i.test(stdout) || /^\s*"/m.test(stdout)) {
+      throw new Error('Feche ' + exe + ' e confirme que o Windows consegue verificar os processos.');
     }
   }
 }

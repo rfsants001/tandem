@@ -32,7 +32,7 @@ import { ChatGPTPlan } from '../authoring/chatgpt-plan.js';
 import { modRecommendations, readRecommendations } from '../library/mod-recommendations.js';
 import { registerManager } from './mod-manager.js';
 import { decodeSetup, fingerprint } from '../mods/recipe.js';
-import { gameClosed, history } from '../mods/delivery.js';
+import { ensureGameClosed, gameClosed, history } from '../mods/delivery.js';
 import { lookupGame, LookupTerm, searchGames, StoreAppId } from '../library/game-lookup.js';
 import { skyrimBuild, skyrimLauncher, skyrimPort, skyrimServer, skyrimSlug,
   skyrimVersion, stageSkyrimArchive, verifySkyrimRuntime } from '../online/skyrim-together.js';
@@ -1296,28 +1296,35 @@ export function registerWorkflow(
     const [id, label] = z.tuple([LibraryIdSchema, z.string().trim().min(1).max(80)]).parse(args);
     if (active || solo) throw new Error('Feche o jogo antes de marcar este ponto do progresso.');
     const root = await selectedTarget(id);
-    const { slug, version } = await installer.installedPackage(root);
-    const { saveTree } = await lifecycle(slug, version);
+    const { slug, version, buildFiles } = await installer.installedPackage(root);
+    const { saveTree, executable } = await lifecycle(slug, version);
+    await ensureGameClosed([executable]);
     if (!saveTree) throw new Error('Este mod ainda não oferece marcadores de progresso.');
-    const saved = await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key), label);
+    const saved = await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key), label,
+      { kind: 'manual', build: buildFiles && buildDigest(buildFiles) });
     if (!saved) throw new Error('Nenhum save foi encontrado.');
     return true;
   });
 
   register('saveMarkers', async (...args) => {
-    const [id] = z.tuple([LibraryIdSchema]).parse(args);
+    const [id, limit] = z.tuple([LibraryIdSchema, z.int().min(1).max(4096).optional()]).parse(args);
     const target = await selectedTarget(id);
     const installation = await installer.installedPackage(target);
     const { saveTree } = await lifecycle(installation.slug, installation.version);
-    return saveTree ? listSaveMarkers(saveBackups(saveTree.key)) : [];
+    return saveTree ? listSaveMarkers(saveBackups(saveTree.key), limit) : [];
   });
 
   registerSaveOperation('restoreSave', async (...args) => {
     const [id, marker] = z.tuple([LibraryIdSchema, z.string().max(80).optional()]).parse(args);
     const root = await selectedTarget(id);
-    const { slug, version } = await installer.installedPackage(root);
-    if (active || solo) throw new Error('Feche o jogo antes de restaurar um save.');
-    const { saveDirectory, progressFile, saveTree } = await lifecycle(slug, version);
+    const { slug, version, buildFiles } = await installer.installedPackage(root);
+    const { executable, saveDirectory, progressFile, saveTree } = await lifecycle(slug, version);
+    const guard = async () => {
+      if (active || solo) throw new Error('Feche o jogo antes de restaurar um save.');
+      await ensureGameClosed([executable]);
+    };
+    await guard();
+    if (buildFiles) await installer.verifyBuild(root, buildFiles);
     if (saveTree) {
       const directory = saveBackups(saveTree.key);
       await mkdir(directory, { recursive: true });
@@ -1337,7 +1344,7 @@ export function registerWorkflow(
         detail: 'Feche o jogo antes de continuar. A restauração troca os slots deste jogo pelos do backup e guarda uma cópia do estado atual.',
       });
       if (answer.response !== 1 || active) return false;
-      await restoreSaveTree(home, saveTree.directory, directory, manifest);
+      await restoreSaveTree(home, saveTree.directory, directory, manifest, guard, buildFiles && buildDigest(buildFiles));
       log.add('Backup do progresso restaurado para ' + saveTree.key + '.');
       return true;
     }
@@ -1355,7 +1362,7 @@ export function registerWorkflow(
       detail: 'Feche o jogo. O Tandem guardará uma cópia do progresso atual antes de restaurar o backup.',
     });
     if (answer.response !== 1) return false;
-    await restoreGameSave(home, saveDirectory, progressFile, destination, picked.filePaths[0]);
+    await restoreGameSave(home, saveDirectory, progressFile, destination, picked.filePaths[0], guard);
     log.add('Backup do progresso restaurado para ' + slug + '.');
     return true;
   });
@@ -1385,6 +1392,7 @@ export function registerWorkflow(
     const program = await realpath(join(root, executable));
     const location = relative(root, program);
     if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) throw new Error('Executável fora da pasta do jogo.');
+    if (saveDirectory || saveTree) await ensureGameClosed([executable]);
     if (saveDirectory && progressFile && (role === 'host' || !guestPreservesSave) && await hasGameSave(home, saveDirectory, progressFile)) {
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Fazer backup e abrir'], cancelId: 0, defaultId: 0,
@@ -1401,7 +1409,7 @@ export function registerWorkflow(
       log.add('Save recuperado após restauração interrompida de ' + saveTree.key + '.');
     }
     if (saveTree && role === 'host' && !disposable) {
-      if (await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key), 'Antes da sessão')) {
+      if (await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key), 'Antes da sessão', { kind: 'auto', build: buildDigest(buildFiles) })) {
         log.add('Backup verificado antes da sessão de ' + saveTree.key + '.');
       }
     }
@@ -1559,7 +1567,10 @@ export function registerWorkflow(
     const generated = await authoring.find(installation.slug);
     if (!generated) throw new Error('O modo solo pelo Tandem está disponível para mods gerados com inicialização por argumento.');
     await installer.verifyBuild(target, installation.buildFiles ?? generated.pkg.buildCandidate.files);
-    if (generated.save) await recoverInterruptedSaveRestore(home, generated.save.directory);
+    if (generated.save) {
+      await ensureGameClosed([generated.executable]);
+      await recoverInterruptedSaveRestore(home, generated.save.directory);
+    }
     const child = spawn(join(target, generated.executable), [], { cwd: target, shell: false, detached: true, stdio: 'ignore' });
     solo = child;
     child.once('exit', () => { if (solo === child) solo = undefined; });

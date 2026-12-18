@@ -134,6 +134,9 @@
             <label for="save-marker-name">Nome do ponto</label>
             <input id="save-marker-name" maxlength="80" placeholder="Antes da missão">
             <button type="button" class="button" id="save-marker">Salvar marcador</button>
+            <label for="marker-count">Cópias automáticas no histórico</label>
+            <select id="marker-count"><option>10</option><option selected>50</option><option>100</option><option value="4096">Todas</option></select>
+            <small id="marker-warning" role="status"></small>
             <ul id="save-marker-list" aria-label="Marcadores de progresso"></ul>
           </details>
           <p id="package-state" role="status"></p>

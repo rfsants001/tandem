@@ -991,21 +991,31 @@
       }
     }
   });
+  const markerCount = at('marker-count');
+  markerCount.value = localStorage.getItem('auto-history') || '50';
+  markerCount.addEventListener('change', () => {
+    localStorage.setItem('auto-history', markerCount.value);
+    loadSaveMarkers(packageTarget()).catch(e => { at('marker-warning').textContent = displayError(e); });
+  });
   async function loadSaveMarkers(id) {
     const revision = gameRevision;
-    const markers = await api.saveMarkers(id);
+    const markers = await api.saveMarkers(id, Number(markerCount.value) || 50);
     if (revision !== gameRevision) return;
+    at('marker-warning').textContent = markers[0]?.invalid ? 'Há cópias incompletas ou inválidas. Confira a pasta de backups.' : '';
     at('save-marker-list').replaceChildren(...markers.map((marker) => {
       const item = document.createElement('li');
       const button = document.createElement('button');
       button.className = 'button';
       button.type = 'button';
       const when = new Date(marker.id.slice(0, 23).replace(/T(\d\d)-(\d\d)-(\d\d)\./, 'T$1:$2:$3.') + 'Z');
-      button.textContent = 'Restaurar · ' + marker.label + (Number.isFinite(when.getTime()) ? ' · ' + when.toLocaleString('pt-BR') : '');
+      button.textContent = (marker.undo ? 'Desfazer restauração' : 'Restaurar · ' + marker.label)
+        + (marker.bytes == null ? '' : ' · ' + Math.ceil(marker.bytes / 1024) + ' KiB')
+        + (marker.build ? ' · build ' + marker.build.slice(0, 10) : '') + (Number.isFinite(when.getTime()) ? ' · ' + when.toLocaleString('pt-BR') : '');
       button.addEventListener('click', async () => {
         try {
           if (await api.restoreSave(id, marker.id) && revision === gameRevision) {
             at('install-status').textContent = 'Marcador restaurado · ' + marker.label;
+            await loadSaveMarkers(id);
           }
         } catch (error) {
           if (revision === gameRevision) at('install-status').textContent = displayError(error);
@@ -1029,6 +1039,7 @@
     const revision = gameRevision;
     const restored = await api.restoreSave(packageTarget());
     if (restored && revision === gameRevision) at('install-status').textContent = 'Backup do progresso restaurado.';
+    if (restored && revision === gameRevision && !at('save-marker-panel').hidden) await loadSaveMarkers(packageTarget());
   });
 
   const zeroTierMessages = {

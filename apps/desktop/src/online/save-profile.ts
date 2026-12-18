@@ -69,16 +69,22 @@ export async function backupGameSave(home: string, directory: string, progressFi
   return backup;
 }
 
-export async function restoreGameSave(home: string, directory: string, progressFile: string, destination: string, backup: string) {
+export async function restoreGameSave(home: string, directory: string, progressFile: string, destination: string, backup: string, guard: () => Promise<void> = async () => {}) {
   const backupRoot = await realpath(destination);
   const resolved = await realpath(backup);
   const location = relative(backupRoot, resolved);
   if (!/^\d{4}-[0-9TZ.-]+-[a-f0-9-]{36}\.sav$/.test(location) || !(await lstat(backup)).isFile()) {
     throw new Error('Selecione um backup criado pelo Tandem para este jogo.');
   }
+  await guard();
   const bytes = await saveBytes(resolved);
   const { path } = await saveLocation(home, directory, progressFile);
-  await backupGameSave(home, directory, progressFile, destination);
+  const previous = await backupGameSave(home, directory, progressFile, destination);
   await mkdir(dirname(path), { recursive: true });
+  await guard();
+  const current = await saveLocation(home, directory, progressFile);
+  if (current.exists !== Boolean(previous) || (previous && !(await saveBytes(previous)).equals(await saveBytes(path)))) {
+    throw new Error('O progresso mudou durante a restauração. Feche o jogo e tente novamente.');
+  }
   await writeVerified(path, bytes);
 }

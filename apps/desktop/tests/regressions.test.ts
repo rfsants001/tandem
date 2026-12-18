@@ -6,7 +6,7 @@ import { AiUsage } from '../src/authoring/ai-usage.js';
 import { GameMarker } from '../src/online/session-guard.js';
 import { skyrimPort, skyrimVersionForBuild } from '../src/online/skyrim-together.js';
 import { sessionRules } from '../src/installer/transaction.js';
-import { listSaveMarkers, snapshotSaveTree } from '../src/online/save-tree.js';
+import { listSaveMarkers, restoreSaveTree, markerManifest, snapshotSaveTree } from '../src/online/save-tree.js';
 
 let root: string;
 beforeEach(async () => { root = await realpath(await mkdtemp(join(tmpdir(), 'tandem-check-'))); });
@@ -67,4 +67,44 @@ it('pauses further uncached generations with an active limit and missing counter
   await expect(run(2)).rejects.toThrow('incompleta');
   await meter.settings({ daily: 0, preferred: '' });
   expect(await run(2)).toBe('ok');
+});
+
+it('keeps the Steam metadata of this PC, validates the build and restores both slots on undo', async () => {
+  const saves = join(root, 'Saves'), dest = join(root, 'backups');
+  await mkdir(join(saves, 'deep'), { recursive: true });
+  const slots = ['a', 'deep/b'];
+  for (const value of ['A', 'B']) {
+    for (const slot of slots) await writeFile(join(saves, slot), slot + value);
+    for (const folder of ['', 'deep']) await writeFile(join(saves, folder, 'steam_autocloud.vdf'), 'marker' + value);
+    if (value === 'A') await snapshotSaveTree(root, 'Saves', dest, value, { kind: 'manual', build: 'build' });
+  }
+  const target = markerManifest(dest, (await listSaveMarkers(dest))[0]!.id);
+  await expect(restoreSaveTree(root, 'Saves', dest, target, undefined, 'other')).rejects.toThrow('build');
+  for (const n of [1, 3, 4]) {
+    let checks = 0;
+    await expect(restoreSaveTree(root, 'Saves', dest, target, async () => {
+      if (++checks === n) throw new Error('aberto');
+    })).rejects.toThrow('aberto');
+    expect(await readFile(join(saves, 'a'), 'utf8')).toBe('aB');
+  }
+  await restoreSaveTree(root, 'Saves', dest, target, undefined, 'build');
+  for (const slot of slots) expect(await readFile(join(saves, slot), 'utf8')).toBe(slot + 'A');
+  const undo = (await listSaveMarkers(dest))[0]!;
+  expect(undo).toMatchObject({ undo: true, build: 'build', bytes: 9 });
+  await restoreSaveTree(root, 'Saves', dest, markerManifest(dest, undo.id));
+  for (const slot of slots) expect(await readFile(join(saves, slot), 'utf8')).toBe(slot + 'B');
+  for (const folder of ['', 'deep']) expect(await readFile(join(saves, folder, 'steam_autocloud.vdf'), 'utf8')).toBe('markerB');
+});
+
+it('does not discard an external write that happens after the safety copy', async () => {
+  const dest = join(root, 'backups'), path = join(root, 'Saves', 'slot');
+  await mkdir(join(root, 'Saves'));
+  await writeFile(path, 'A');
+  await snapshotSaveTree(root, 'Saves', dest);
+  let checks = 0;
+  const target = markerManifest(dest, (await listSaveMarkers(dest))[0]!.id);
+  await expect(restoreSaveTree(root, 'Saves', dest, target, async () => {
+    if (++checks === 3) await writeFile(path, 'active');
+  })).rejects.toThrow('mudou');
+  expect(await readFile(path, 'utf8')).toBe('active');
 });
