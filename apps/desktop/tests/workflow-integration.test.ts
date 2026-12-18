@@ -16,6 +16,8 @@ const harness = vi.hoisted(() => ({
   windowsVpn: false,
   vpn: true,
   launch: vi.fn(),
+  closed: vi.fn(async () => {}),
+  unlocked: vi.fn(async () => {}),
   copy: vi.fn(),
   confirm: vi.fn(async () => ({ response: 1 })),
   pick: vi.fn(),
@@ -51,6 +53,12 @@ vi.mock('../src/online/windows-network.js', async (importOriginal) => ({
   }),
 }));
 
+vi.mock('../src/mods/delivery.js', async (load) => ({
+  ...await load<typeof import('../src/mods/delivery.js')>(), ensureGameClosed: harness.closed,
+}));
+vi.mock('../src/online/save-profile.js', async (load) => ({
+  ...await load<typeof import('../src/online/save-profile.js')>(), checkSaveLocks: harness.unlocked,
+}));
 vi.mock('node:child_process', async (importOriginal) => ({
   ...await importOriginal<typeof import('node:child_process')>(),
   spawn: harness.launch,
@@ -341,6 +349,11 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   const afterSession = await readdir(backups);
   expect(await Promise.all(afterSession.map((file) => readFile(join(backups, file), 'utf8'))))
     .toEqual(expect.arrayContaining(['solo wallet', 'session wallet']));
+  harness.closed.mockRejectedValueOnce(new Error('Ainda aberto'));
+  await expect(invoke('restoreSave', gameId)).rejects.toThrow('Ainda aberto');
+  harness.unlocked.mockRejectedValueOnce(new Error('Arquivo em uso'));
+  await expect(invoke('restoreSave', gameId)).rejects.toThrow('Arquivo em uso');
+  expect(await readFile(originalSave, 'utf8')).toBe('session wallet');
   harness.pick.mockResolvedValueOnce({ canceled: false, filePaths: [join(backups, backup!)] });
   expect(await invoke('restoreSave', gameId)).toBe(true);
   expect(await readFile(originalSave, 'utf8')).toBe('solo wallet');
@@ -354,6 +367,7 @@ it('takes a synthetic pilot from AI review through VPN multiplayer and a reversi
   expect(harness.confirm).toHaveBeenCalledTimes(confirmBeforeJoin);
   expect(harness.launch).toHaveBeenLastCalledWith(await realpath(join(game, 'pilot.exe')),
     ['--fixture-join=10.22.0.8:27555', '--fixture-state=2'], expect.objectContaining({ shell: false }));
+  await writeFile(originalSave, 'guest should not persist');
   child.emit('exit', 0, null);
   expect(await invoke('restore', gameId)).toEqual({ conflicts: [] });
   expect(await invoke('packageStatus', gameId)).toBeNull();

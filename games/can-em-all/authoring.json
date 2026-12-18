@@ -2,7 +2,15 @@
   "schema": "tandem.authoring/1",
   "destination": "BepInEx/config/com.eren.canemallcoop.cfg",
   "section": "Rules",
-  "scaleWithPlayers": true,
+  "shared": [
+    { "section": "Rules", "key": "MaxBetFraction", "default": 1, "min": 0.01, "max": 1 },
+    { "section": "Balance", "key": "WorkloadExponent", "default": 0.8, "min": 0.3, "max": 1.5 },
+    { "section": "Balance", "key": "PaceMode", "default": "Neutral", "choices": ["Neutral", "Free"] },
+    { "section": "Balance", "key": "PerfCap", "default": 1000, "min": 100, "max": 5000, "integer": true },
+    { "section": "Balance", "key": "ScaleConveyor", "default": "false", "choices": ["false", "true"] },
+    { "section": "Balance", "key": "ScaleFirstBloodCounters", "default": "false", "choices": ["false", "true"] },
+    { "section": "Balance", "key": "ScaleWithPlayers", "default": "false", "choices": ["false", "true"] }
+  ],
   "defaults": { "RespawnSeconds": 5, "ReadyPolicy": "All", "ReadyTimeoutSeconds": 60 },
   "options": {
     "RespawnSeconds": { "kind": "integer", "min": 0, "max": 60 },

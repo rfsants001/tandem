@@ -5,6 +5,8 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
+import os
 import tempfile
 from collections import defaultdict
 from pathlib import Path
@@ -36,6 +38,21 @@ def validate_stage(source):
     for name in ['discovery.json', 'mod-recommendations.json']:
         if (source / 'resources/catalog' / name).read_bytes() != (APP.parents[1] / 'games' / name).read_bytes():
             raise ValueError(f'Stale catalog: {name}')
+    for manifest in (source / 'resources/packages').glob('*/*/manifest.json'):
+        data = json.loads(manifest.read_bytes())
+        game = manifest.parents[1].name
+        if data.get('slug') != game:
+            raise ValueError('Unexpected packaged game')
+        pin = source / 'resources/catalog' / game / 'package-pin.json'
+        if hashlib.sha256(manifest.read_bytes()).hexdigest() != json.loads(pin.read_bytes())['manifestSha256']:
+            raise ValueError(f'Unexpected manifest for {game}')
+        hud = APP.parents[1] / 'games' / game / 'hud-config.json'
+        if hud.is_file() and json.loads(hud.read_bytes()) != data.get('hud'):
+            raise ValueError(f'Missing HUD adapter for {game}')
+        for item in data['files']:
+            path = manifest.parent / item['bucket'] / item['path']
+            if not path.resolve().is_relative_to(manifest.parent.resolve()) or hashlib.sha256(path.read_bytes()).hexdigest() != item['sha256']:
+                raise ValueError(f'Missing or modified payload for {game}')
     for file in (APP.parents[1] / 'adapters/unity/mono-pose').glob('TandemPose*.cs'):
         if (source / 'resources/mono-authoring' / file.name).read_bytes() != file.read_bytes():
             raise ValueError(f'Stale adapter: {file.name}')
@@ -111,6 +128,15 @@ def main():
     output = (args.output or APP / 'release' / f'Tandem Setup {version}.exe').resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     source = APP / 'release' / 'win-unpacked'
+    resources = source / 'resources'
+    base = APP.parents[1]
+    can = resources / 'packages/can-em-all/0.1.3/manifest.json'
+    if can.is_file() and 'hud' not in json.loads(can.read_bytes()):
+        with tempfile.TemporaryDirectory(prefix='tandem-hud-') as stage:
+            subprocess.run([sys.executable, str(base / 'tools/build_canemall_adapter.py'),
+                            '--source', os.environ.get('TANDEM_CAN_SOURCE', str(base / 'local/canemall-coop-v013-review')),
+                            '--game', os.environ.get('TANDEM_CAN_GAME', str(base / 'local/coop-fixed-can/game')),
+                            '--out', str(Path(stage) / 'CanEmAllCoop.dll'), '--stage-resources', str(resources)], check=True)
     validate_stage(source)
     with tempfile.TemporaryDirectory(prefix='tandem-nsis-') as temporary:
         script = Path(temporary) / 'Setup.nsi'

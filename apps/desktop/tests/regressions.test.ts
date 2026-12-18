@@ -135,9 +135,9 @@ it.each([true, false])('keeps host progress and recovers the guest after restart
 it.each(['true','false'])('round trips per-player scaling %s independently of local HUD and rule defaults', async scale => {
   const recipe = recipeSchema.parse(JSON.parse(await readFile(new URL('../../../games/can-em-all/authoring.json', import.meta.url),'utf8')));
   for (const prefix of ['', '[Rules]\nRespawnSeconds = 15\nReadyPolicy = Majority\nReadyTimeoutSeconds = 45\n']) {
-    const cfg = prefix + '[Balance]\nScaleWithPlayers = ' + scale + '\n[HUD]\nColor = lime\n';
+    const cfg = prefix + '[Balance]\nWorkloadExponent = 1.20\nPerfCap = 500\nPaceMode = Free\nScaleConveyor = true\nScaleWithPlayers = ' + scale + '\n[HUD]\nColor = lime\n';
     const rules = shareSettings(recipe, Buffer.from(cfg));
-    expect(rules).toHaveLength(4);
+    expect(rules).toHaveLength(10);
     const edited = settingsFromInvite(recipe,rules);
     expect(edited.preview).not.toContain('lime');
     expect(sessionRules(edited.preview,true)).toEqual(sessionRules(cfg,true));

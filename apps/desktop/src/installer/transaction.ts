@@ -116,6 +116,12 @@ export function sessionRules(text: string, canEmAll: boolean) {
     values.set('rules.respawnseconds', '5');
     values.set('rules.readypolicy', 'all');
     values.set('rules.readytimeoutseconds', '60');
+    values.set('rules.maxbetfraction', '1');
+    values.set('balance.workloadexponent', '0.8');
+    values.set('balance.pacemode', 'neutral');
+    values.set('balance.perfcap', '1000');
+    values.set('balance.scaleconveyor', 'false');
+    values.set('balance.scalefirstbloodcounters', 'false');
     values.set('balance.scalewithplayers', 'false');
   }
   let section = '';
@@ -124,7 +130,10 @@ export function sessionRules(text: string, canEmAll: boolean) {
     if (line.startsWith('[')) { section = line.match(/^\[([\w-]+)\]$/)?.[1]?.toLowerCase() ?? ''; continue; }
     if (section !== 'rules' && section !== 'balance') continue;
     const pair = line.match(/^([\w-]+)\s*=\s*(.*)$/);
-    if (pair) values.set(section + '.' + pair[1]!.toLowerCase(), pair[2]!.trim().toLowerCase());
+    if (pair) {
+      const value = pair[2]!.trim().toLowerCase();
+      values.set(section + '.' + pair[1]!.toLowerCase(), /^\d+(\.\d+)?$/.test(value) ? String(Number(value)) : value);
+    }
   }
   return [...values].sort();
 }

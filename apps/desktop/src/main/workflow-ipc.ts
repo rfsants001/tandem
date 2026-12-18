@@ -108,13 +108,13 @@ const accessSchema = z.strictObject({ key: z.string().regex(/^[A-Za-z0-9_-]{43}$
 const inviteSchema = z.strictObject({
   access: accessSchema.optional(),
   recipe: MonoRecipe.optional(),
-  rules: z.array(z.union([z.int(), z.string().regex(/^[\w-]{1,48}$/)])).min(1).max(16).optional(),
+  rules: z.array(z.union([z.number().finite().min(-1000000).max(1000000), z.string().regex(/^[\w-]{1,48}$/)])).min(1).max(16).optional(),
   revision: z.string().regex(/^[a-f0-9]{64}$/),
   gameId: LibraryIdSchema, slug: z.string().regex(/^[a-z0-9-]{1,96}$/),
   version: z.string().regex(/^\d+\.\d+\.\d+$/), build: z.string().regex(/^[a-f0-9]{64}$/),
   mode: Mode, remote: z.ipv4(), port: z.int().min(1).max(65535),
 });
-const inviteCode = z.string().trim().regex(/^TDM1\.[A-Za-z0-9_-]{1,1024}$/);
+const inviteCode = z.string().trim().regex(/^TDM1\.[A-Za-z0-9_-]{1,2048}$/);
 function decodeInvite(code: string) {
   try {
     const payload = inviteCode.parse(code).slice(5);

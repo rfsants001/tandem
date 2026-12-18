@@ -74,20 +74,22 @@ export function compileHud(config: z.infer<typeof HudConfig>, options: HudOption
   const text = (buffer: Buffer | undefined | null) => buffer?.toString('utf8').replace(/^\uFEFF/, '') ?? '';
   let current = text(original);
   if (variant) {
-    const [rules, balance, extra] = text(variant).trimEnd().split('\n[Balance]\n');
-    if (extra !== undefined || (balance !== undefined && !/^ScaleWithPlayers = (true|false)$/.test(balance))) {
-      throw new Error('Regra de quantidade inválida.');
+    const sections = new Map<string,Map<string,string>>();
+    let section = '';
+    for (const line of text(variant).trimEnd().split('\n')) {
+      const header = line.match(/^\[([A-Za-z0-9_-]+)\]$/)?.[1];
+      if (header) {
+        if (sections.has(header) || header.toLowerCase() === config.section.toLowerCase()) throw new Error('Seção inválida na variante.');
+        section = header;
+        sections.set(section, new Map());
+        continue;
+      }
+      const match = line.match(/^([A-Za-z][A-Za-z0-9]*) = ([A-Za-z0-9_-]+|\d+\.\d+)$/);
+      const fields = sections.get(section);
+      if (!fields || !match || fields.has(match[1]!)) throw new Error('A variante contém uma configuração inválida.');
+      fields.set(match[1]!, match[2]!);
     }
-    const [header, ...settings] = rules!.split('\n');
-    const section = header?.match(/^\[([A-Za-z0-9_-]+)\]$/)?.[1];
-    if (!section) throw new Error('Não foi possível combinar a variante com as preferências do HUD.');
-    const entries = new Map(settings.map((line): [string, string] => {
-      const match = line.match(/^([A-Za-z][A-Za-z0-9]*) = ([A-Za-z0-9_-]+)$/);
-      if (!match) throw new Error('A variante contém uma configuração inválida.');
-      return [match[1]!, match[2]!];
-    }));
-    current = mergeSection(current, section, entries);
-    if (balance) current = mergeSection(current, 'Balance', new Map([['ScaleWithPlayers', balance.split(' = ')[1]!]]));
+    for (const [group, fields] of sections) current = mergeSection(current, group, fields);
   }
   const entries = new Map(Object.entries(config.keys).map(([field, name]) => [name, options[field as keyof HudOptions]]));
   return Buffer.from(mergeSection(current, config.section, entries));
