@@ -1,5 +1,7 @@
 export function sanitizeDiagnostic(text: string) {
   return text
+    .replace(/\b(?:TDM|TMOD|STR)\d+\.[A-Za-z0-9_-]+/gi, '[convite]')
+    .replace(/\bTANDEM_SESSION_PROOF\s*=\s*\S+/gi, '[segredo]')
     .replace(/\b(?:https?|steam):\/\/\S+/gi, '[link]')
     .replace(/\b(?:sk-[\w-]{6,}|gh[pousr]_[\w-]{6,}|eyJ[\w.-]{10,})\b/g, '[segredo]')
     .replace(/\b(?:api[ _-]?key|token|authorization|password|secret)\s*[:=]\s*(?:bearer\s+)?\S+/gi, '[segredo]')

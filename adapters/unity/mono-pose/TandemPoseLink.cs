@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Net.Sockets;
 using System.Threading;
 
@@ -18,6 +19,7 @@ namespace Tandem.MonoAdapter
         public ulong Scene;
         public AvatarKind Avatar;
         public bool UsesGameModel;
+        public bool WorldStopped;
         public ushort WorldState;
         public ushort WorldRequest;
         public ushort Outfit, HeldObject;
@@ -203,6 +205,10 @@ namespace Tandem.MonoAdapter
         readonly bool host;
         readonly int interval;
         readonly int worldProtocol;
+        readonly byte[] invitation;
+        readonly long validUntil;
+        long published;
+        bool revoked;
         readonly bool signals, emotes, enhanced;
         uint connectionId;
         int ticket;
@@ -242,6 +248,7 @@ namespace Tandem.MonoAdapter
             lock (gate)
             {
                 if (!host) return;
+                if (invitation != null) revoked = true;
                 closed = true;
                 approved = connected = false;
                 requester = null;
@@ -250,7 +257,7 @@ namespace Tandem.MonoAdapter
             }
         }
 
-        public void Reopen() { lock (gate) { if (host) closed = false; } }
+        public void Reopen() { lock (gate) { if (host && !revoked) closed = false; } }
 
         bool Authorize(TcpClient peer, BinaryReader input, BinaryWriter output)
         {
@@ -287,8 +294,11 @@ namespace Tandem.MonoAdapter
         bool connected, observedMovement;
         int sent, received;
 
-        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0, bool signals = false, bool emotes = false, bool enhanced = false)
+        public PoseLink(IPEndPoint endpoint, byte[] build, bool host, int hz, int worldProtocol = 0, bool signals = false, bool emotes = false, bool enhanced = false, byte[] invitation = null, long validUntil = 0)
         {
+            if (invitation != null && (invitation.Length != 32 || !enhanced)) throw new ArgumentException("Invalid invitation");
+            this.invitation = invitation == null ? null : (byte[])invitation.Clone();
+            this.validUntil = validUntil;
             this.endpoint = endpoint;
             this.build = build;
             this.host = host;
@@ -313,6 +323,7 @@ namespace Tandem.MonoAdapter
                 value.Placed = Snapshot(value.Placed, local.Placed);
                 value.Sealed = Snapshot(value.Sealed, local.Sealed);
                 value.Inventory = Snapshot(value.Inventory, local.Inventory);
+                published = clock.ElapsedMilliseconds;
                 local = value;
             }
         }
@@ -415,6 +426,7 @@ namespace Tandem.MonoAdapter
                             Exchange(client);
                         }
                     }
+                    catch (CryptographicException) { }
                     catch (SocketException) { }
                     catch (IOException) { }
                     catch (ObjectDisposedException) { }
@@ -429,6 +441,48 @@ namespace Tandem.MonoAdapter
             finally { if (listener != null) listener.Stop(); }
         }
 
+        // Independent keys for both directions and every TCP connection. MACs authenticate,
+        // they do not hide positions. Use a private, encrypted network for confidentiality.
+        bool ValidInvite()
+        {
+            return invitation == null || (!revoked && DateTime.UtcNow.Ticks < validUntil);
+        }
+
+        static bool EqualTag(byte[] a, byte[] b)
+        {
+            if (a.Length != b.Length) return false;
+            int difference = 0;
+            for (int i = 0; i < a.Length; i++) difference |= a[i] ^ b[i];
+            return difference == 0;
+        }
+
+        byte[] Derive(byte purpose, byte[] localNonce, byte[] peerNonce, int protocol)
+        {
+            using (var transcript = new MemoryStream())
+            using (var writer = new BinaryWriter(transcript))
+            using (var mac = new HMACSHA256(invitation))
+            {
+                writer.Write(purpose);
+                writer.Write(protocol);
+                writer.Write(build);
+                writer.Write(host ? interval : cadence);
+                writer.Write(host ? cadence : interval);
+                writer.Write(host ? localNonce : peerNonce);
+                writer.Write(host ? peerNonce : localNonce);
+                return mac.ComputeHash(transcript.ToArray());
+            }
+        }
+
+        static byte[] Tag(HMACSHA256 key, ulong sequence, byte[] packet)
+        {
+            var number = BitConverter.GetBytes(sequence);
+            key.TransformBlock(number, 0, number.Length, number, 0);
+            key.TransformFinalBlock(packet, 0, packet.Length);
+            byte[] result = key.Hash;
+            key.Initialize();
+            return result;
+        }
+
         void Exchange(TcpClient peer)
         {
             peer.NoDelay = true;
@@ -438,6 +492,8 @@ namespace Tandem.MonoAdapter
             var input = new BinaryReader(stream);
             var handshake = new BinaryWriter(stream);
             int protocol = Protocol + worldProtocol + (signals ? 16 : 0) + (emotes ? 32 : 0) + (enhanced ? 128 : 0);
+            if (!ValidInvite()) return;
+            if (invitation != null) protocol += 256;
             handshake.Write(protocol);
             handshake.Write(build);
             if (enhanced) handshake.Write((byte)interval);
@@ -448,7 +504,23 @@ namespace Tandem.MonoAdapter
             for (var i = 0; i < build.Length; i++) if (identity[i] != build[i]) return;
             cadence = enhanced ? input.ReadByte() : interval;
             if (cadence < 16 || cadence > 100) return;
+            byte[] sendKey = null, receiveKey = null;
+            if (invitation != null)
+            {
+                var nonce = new byte[32];
+                using (var random = RandomNumberGenerator.Create()) random.GetBytes(nonce);
+                handshake.Write(nonce);
+                handshake.Flush();
+                var other = input.ReadBytes(32);
+                if (other.Length != 32) return;
+                handshake.Write(Derive((byte)(host ? 1 : 2), nonce, other, protocol));
+                handshake.Flush();
+                if (!EqualTag(Derive((byte)(host ? 2 : 1), nonce, other, protocol), input.ReadBytes(32))) return;
+                sendKey = Derive((byte)(host ? 3 : 4), nonce, other, protocol);
+                receiveKey = Derive((byte)(host ? 4 : 3), nonce, other, protocol);
+            }
             if (enhanced && !Authorize(peer, input, handshake)) return;
+            if (!ValidInvite()) return;
             lock (gate)
             {
                 if (++connectionId == 0) ++connectionId;
@@ -459,9 +531,9 @@ namespace Tandem.MonoAdapter
                 connected = true;
                 observedMovement = false;
             }
-            var writer = new Thread(() => SendPoses(peer, stream)) { IsBackground = true, Name = "Tandem pose sender" };
+            var writer = new Thread(() => SendPoses(peer, stream, sendKey)) { IsBackground = true, Name = "Tandem pose sender" };
             writer.Start();
-            try { ReceivePoses(input); }
+            try { using (var mac = receiveKey != null ? new HMACSHA256(receiveKey) : null) ReceivePoses(input, mac); }
             finally
             {
                 peer.Close();
@@ -469,11 +541,18 @@ namespace Tandem.MonoAdapter
             }
         }
 
-        void SendPoses(TcpClient peer, NetworkStream stream)
+        int PacketSize(bool senderIsHost)
         {
             int worldBytes = worldProtocol == 0 ? 0 : !enhanced ? 3 : 23 + WorldAuthority.Bytes
-                + (host ? 2 * WorldAuthority.Bytes : 0) + ObjectPoint.Bytes * (host ? ObjectPoint.Batch : 1);
-            var packet = new byte[27 + worldBytes + (signals ? 18 : 0) + (emotes ? 5 : 0) + (enhanced ? 14 : 0)];
+                + (senderIsHost ? 2 * WorldAuthority.Bytes : 0) + ObjectPoint.Bytes * (senderIsHost ? ObjectPoint.Batch : 1);
+            return 27 + worldBytes + (signals ? 18 : 0) + (emotes ? 5 : 0) + (enhanced ? 14 : 0);
+        }
+
+        void SendPoses(TcpClient peer, NetworkStream stream, byte[] sendKey)
+        {
+            var packet = new byte[PacketSize(host)];
+            ulong sequence = 0;
+            using (var mac = sendKey != null ? new HMACSHA256(sendKey) : null)
             using (var frame = new MemoryStream(packet))
             using (var output = new BinaryWriter(frame))
             {
@@ -483,7 +562,11 @@ namespace Tandem.MonoAdapter
                     {
                         long iteration = clock.ElapsedMilliseconds;
                         Pose sample;
-                        lock (gate) sample = local;
+                        lock (gate)
+                        {
+                            sample = local;
+                            if (mac != null && worldProtocol != 0 && iteration - published > 1600) return;
+                        }
                         bool archaeology = sample.Avatar == AvatarKind.Archaeologist;
                         frame.Position = 0;
                         // Older readers treat a nonzero byte as true and render Scout for this variant.
@@ -506,7 +589,7 @@ namespace Tandem.MonoAdapter
                         }
                         if (worldProtocol != 0)
                         {
-                            output.Write(host ? sample.WorldState : (ushort)0);
+                            output.Write((ushort)((host ? sample.WorldState : 0) | (sample.WorldStopped ? 32768 : 0)));
                             if (!enhanced) output.Write(host ? (byte)0 : (byte)sample.WorldRequest);
                             else
                             {
@@ -540,6 +623,7 @@ namespace Tandem.MonoAdapter
                             output.Write(sample.EmoteId);
                         }
                         stream.Write(packet, 0, packet.Length);
+                        if (mac != null) stream.Write(Tag(mac, sequence++, packet), 0, 32);
                         lock (gate) { if (sent < int.MaxValue) sent++; }
                         int remaining = interval - (int)(clock.ElapsedMilliseconds - iteration);
                         if (remaining > 0) Thread.Sleep(remaining);
@@ -552,11 +636,30 @@ namespace Tandem.MonoAdapter
             }
         }
 
-        void ReceivePoses(BinaryReader input)
+        void ReceivePoses(BinaryReader wire, HMACSHA256 mac)
         {
+            ulong sequence = 0;
+            var packet = new byte[PacketSize(!host)];
+            using (var frame = new MemoryStream(packet))
+            using (var authenticated = new BinaryReader(frame))
+            {
             Pose baseline = default(Pose);
             while (!stopped)
             {
+                var input = wire;
+                if (mac != null)
+                {
+                    int offset = 0;
+                    while (offset < packet.Length)
+                    {
+                        int size = wire.Read(packet, offset, packet.Length - offset);
+                        if (size <= 0) return;
+                        offset += size;
+                    }
+                    if (!EqualTag(Tag(mac, sequence++, packet), wire.ReadBytes(32))) return;
+                    frame.Position = 0;
+                    input = authenticated;
+                }
                 var status = input.ReadByte();
                 long arrival = clock.ElapsedMilliseconds;
                 uint sentAt = 0, reflected = 0, turnaround = 0;
@@ -577,6 +680,8 @@ namespace Tandem.MonoAdapter
                 if (worldProtocol != 0)
                 {
                     value.WorldState = input.ReadUInt16();
+                    value.WorldStopped = (value.WorldState & 32768) != 0;
+                    value.WorldState &= 32767;
                     value.WorldRequest = enhanced ? input.ReadUInt16() : input.ReadByte();
                     if (enhanced)
                     {
@@ -662,6 +767,7 @@ namespace Tandem.MonoAdapter
                         if (x * x + y * y + z * z >= 0.0625f) observedMovement = true;
                     }
                 }
+            }
             }
         }
 

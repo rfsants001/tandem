@@ -10,7 +10,7 @@ import { AiUsage, limits, type ReportUsage } from '../authoring/ai-usage.js';
 import { tmpdir } from 'node:os';
 import { cleanProfiles, GameMarker, isRunning, type TrackedGame } from '../online/session-guard.js';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
 import { finishGuest, protectGuest, progressContract, backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
@@ -104,7 +104,9 @@ const avatarChoice = avatarAsset.or(z.literal('custom'));
 const outfitCode = z.int().min(1).max(1536);
 const avatarMode = z.enum(['auto', 'forced']);
 const avatarPreference = z.strictObject({ avatar: avatarChoice, mode: avatarMode });
+const accessSchema = z.strictObject({ key: z.string().regex(/^[A-Za-z0-9_-]{43}$/), until: z.int().positive() });
 const inviteSchema = z.strictObject({
+  access: accessSchema.optional(),
   recipe: MonoRecipe.optional(),
   rules: z.array(z.union([z.int(), z.string().regex(/^[\w-]{1,48}$/)])).min(1).max(16).optional(),
   revision: z.string().regex(/^[a-f0-9]{64}$/),
@@ -115,8 +117,16 @@ const inviteSchema = z.strictObject({
 const inviteCode = z.string().trim().regex(/^TDM1\.[A-Za-z0-9_-]{1,1024}$/);
 function decodeInvite(code: string) {
   try {
-    return inviteSchema.parse(JSON.parse(Buffer.from(inviteCode.parse(code).slice(5), 'base64url').toString('utf8')));
-  } catch {
+    const payload = inviteCode.parse(code).slice(5);
+    const bytes = Buffer.from(payload, 'base64url');
+    if (bytes.toString('base64url') !== payload) throw new Error();
+    const invite = inviteSchema.parse(JSON.parse(bytes.toString('utf8')));
+    if (invite.access && (invite.access.until <= Date.now() || invite.access.until > Date.now() + 5 * 3600000)) {
+      throw new Error('expired');
+    }
+    return invite;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'expired') throw new Error('Convite expirado. Peça ao anfitrião uma nova sessão.');
     throw new Error('Código de convite inválido. Peça ao anfitrião um novo código.');
   }
 }
@@ -173,7 +183,7 @@ export function registerWorkflow(
   const findRoutes = createRouteFinder();
   type Draft = { upgradeFrom?: string; target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer>; expectedRevision?: string };
   let prepared: { reviewId: string; draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
-  let nextLaunch: { revision: string; root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; invite?: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
+  let nextLaunch: { access?: z.infer<typeof accessSchema>; revision: string; root: string; slug: string; argument: string; mode: Mode; address: string; role: 'host' | 'client'; endpoint: string; invite?: string; avatarSelection: boolean; avatarModeSelection: boolean; archaeologistAvatar: boolean } | undefined;
   let solo: ChildProcess | undefined;
   let active: {
     child: ChildProcess; program: string; root: string; mode: Mode; address: string; hostEndpoint?: string; invite?: string;
@@ -265,11 +275,11 @@ export function registerWorkflow(
         session: sessionSchema.parse({
           transport: 'direct-tcp', ipVersion: 4, defaultPort: 27887,
           hostFlag: '--tandem-pose-host', joinFlag: '--tandem-pose-join', bindAddress: true,
-          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
-          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
-          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
-          customAvatar: release === '1.7.0' || release === '1.8.0',
-          kaykitAvatars: ['1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(release),
+          avatarSelection: ['1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(release),
+          avatarModeSelection: ['1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(release),
+          archaeologistAvatar: ['1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(release),
+          customAvatar: release === '1.7.0' || release === '1.8.0' || release === '1.9.0',
+          kaykitAvatars: ['1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(release),
         }),
         buildCandidate: generated.pkg.buildCandidate,
         acceptance: { logPath: 'BepInEx/LogOutput.log', loadMarker: 'Tandem Pose loaded' },
@@ -339,7 +349,7 @@ export function registerWorkflow(
         await rename(pending, path);
       } finally { await rm(pending, { force: true }); }
     }
-    return { canUpgrade: version !== '1.8.0', saveMarkers: Boolean((await authoring.find(slug))?.save), avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars, customAvatar: session.customAvatar,
+    return { canUpgrade: version !== '1.9.0', saveMarkers: Boolean((await authoring.find(slug))?.save), avatarModeSelection: session.avatarModeSelection, archaeologistAvatar: session.archaeologistAvatar, kaykitAvatars: session.kaykitAvatars, customAvatar: session.customAvatar,
       choice: choice ?? await savedAvatar(id, session) };
   });
 
@@ -805,7 +815,7 @@ export function registerWorkflow(
     }
     const answer = await dialog.showMessageBox(window, {
       type: 'question', buttons: ['Cancelar', 'Preparar atualização'], cancelId: 0, defaultId: 0,
-      message: 'Atualizar o mod para a versão 1.8.0?',
+      message: 'Atualizar o mod para a versão 1.9.0?',
       detail: 'Feche o jogo. O Tandem vai compilar a 30 Hz e abrir a revisão. O mod atual será mantido até você confirmar a substituição. O save do jogo será preservado.',
     });
     if (answer.response !== 1) return null;
@@ -1388,7 +1398,7 @@ export function registerWorkflow(
       throw new Error('Recompile e reinstale o mod para usar o Arqueólogo.');
     }
     const installation = await installer.installedPackage(root);
-    const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(installation.version ?? '');
+    const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(installation.version ?? '');
     const disposable = canUseHostOptions && hostOptions?.disposable === true;
     const readonlyGuest = canUseHostOptions && hostOptions?.readonlyGuest === true;
     const { executable, saveDirectory, progressFile, observation, saveTree } = await lifecycle(slug, installation.version);
@@ -1429,7 +1439,7 @@ export function registerWorkflow(
     if (saveTree && disposable) launchArgs.push('--tandem-disposable-save');
     if (saveTree && readonlyGuest) launchArgs.push('--tandem-guest-readonly');
     if (avatar === 'custom') {
-      if (!avatarSelection || !slug.startsWith('lab-') || !['1.7.0', '1.8.0'].includes(installation.version ?? '')) {
+      if (!avatarSelection || !slug.startsWith('lab-') || !['1.7.0', '1.8.0', '1.9.0'].includes(installation.version ?? '')) {
         throw new Error('Atualize o mod nos dois PCs para usar o personagem personalizado.');
       }
       const outfit = await savedOutfit();
@@ -1437,7 +1447,15 @@ export function registerWorkflow(
       launchArgs.push('--tandem-outfit=' + outfit);
     } else if (avatarSelection) launchArgs.push('--tandem-avatar=' + (avatar ?? 'scout'));
     if (avatarModeSelection && preferredMode === 'forced') launchArgs.push('--tandem-avatar-mode=forced');
-    const child = spawn(program, launchArgs, { cwd: root, shell: false, detached: true, stdio: 'ignore' });
+    const access = nextLaunch.access;
+    if (access && access.until <= Date.now()) throw new Error('Convite expirado. Prepare uma nova sessão.');
+    const env = { ...process.env };
+    delete env.TANDEM_SESSION_PROOF;
+    if (access) {
+      const ticks = (BigInt(access.until) + 62135596800000n) * 10000n;
+      env.TANDEM_SESSION_PROOF = Buffer.from(access.key, 'base64url').toString('base64') + '.' + ticks;
+    }
+    const child = spawn(program, launchArgs, { env, cwd: root, shell: false, detached: true, stdio: 'ignore' });
     await new Promise<void>((resolve, reject) => {
       child.once('error', () => reject(new Error('Não foi possível abrir o jogo.')));
       child.once('spawn', resolve);
@@ -1469,6 +1487,7 @@ export function registerWorkflow(
     const status = await routeExists(current.mode, current.address)
       ? await current.observe() : { state: 'route-lost' } as const;
     if (active !== current) return { state: 'closed' };
+    if ('revoked' in status && status.revoked) delete current.invite;
     if ('network' in status && status.network) current.network = status.network;
     if (lastStatus !== status.state) {
       lastStatus = status.state;
@@ -1531,20 +1550,24 @@ export function registerWorkflow(
         }
       }
     }
+    const secured = installation.slug.startsWith('lab-') && installation.version === '1.9.0';
+    const access = secured ? choice.role === 'host'
+      ? { key: randomBytes(32).toString('base64url'), until: Date.now() + 4 * 3600000 } : invite?.access : undefined;
+    if (secured && (!access || !choice.gameId)) throw new Error('Para o mod 1.9.0, use o convite privado do anfitrião na Biblioteca.');
     const encode = (fields: typeof extra) => 'TDM1.' + Buffer.from(JSON.stringify({
       gameId: choice.gameId, slug: installation.slug, version: installation.version, build, revision: installation.revision,
-      mode, remote: route.address, port: session.defaultPort, ...fields,
+      mode, remote: route.address, port: session.defaultPort, ...fields, ...(access ? { access } : {}),
     })).toString('base64url');
     let code = choice.role === 'host' && choice.gameId ? encode(extra) : undefined;
     if (code && !inviteCode.safeParse(code).success) code = encode({});
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
-    nextLaunch = { revision: installation.revision, root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
+    nextLaunch = { ...(access ? { access } : {}), revision: installation.revision, root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
       endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
       archaeologistAvatar: session.archaeologistAvatar };
     const progress = progressContract(build, await lifecycle(installation.slug, installation.version));
     const museum = session.customAvatar && Boolean((await authoring.find(installation.slug))?.save);
     return { address, argument, version: installation.version, participants: null, museum, progress,
-      hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(installation.version ?? '')
+      hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(installation.version ?? '')
         && Boolean((await authoring.find(installation.slug))?.save), ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),
       ...(session.archaeologistAvatar ? { archaeologistAvatar: true } : {}),
@@ -1568,12 +1591,13 @@ export function registerWorkflow(
       return { kind: 'skyrim', build: details.build, gameId: getGameDirectory('steam-489830') ? 'steam-489830' : null };
     }
     const invite = decodeInvite(code);
-    return { ...invite, detected: Boolean(getGameDirectory(invite.gameId)) };
+    return { gameId: invite.gameId, mode: invite.mode, rules: invite.rules, detected: Boolean(getGameDirectory(invite.gameId)) };
   });
   register('copyInvite', (...args) => {
     z.tuple([]).parse(args);
     const code = active ? active.invite : nextLaunch?.invite;
     if (!code) throw new Error('Prepare uma sessão como anfitrião para copiar o convite.');
+    decodeInvite(code);
     clipboard.writeText(code);
   });
   registerSaveOperation('launchSolo', async (...args) => {

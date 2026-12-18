@@ -16,7 +16,7 @@ type Observation = z.infer<typeof Observation>;
 export type NetworkSample = { backlog?: number; rttP95Ms?: number; jitterMs?: number; jitterP95Ms?: number; actionMs?: number; actionP95Ms?: number; stalls: number; sendFailures: number; rttMs?: number; framePeakMs?: number };
 export type SessionStatus =
   | { state: 'idle' | 'waiting' | 'startup-timeout' | 'stale' | 'route-lost' | 'closed' | 'left' }
-  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample; movementObserved?: boolean; scene?: 'same' | 'different' | 'unknown' };
+  | { state: 'hosting' | 'connected'; count: number; players: { slot: number; name: string }[]; network?: NetworkSample; movementObserved?: boolean; world?: 'ready' | 'syncing' | 'paused' | 'none'; save?: 'host' | 'isolated' | 'unknown'; revoked?: boolean; scene?: 'same' | 'different' | 'unknown' };
 
 function networkSample(suffix: string): NetworkSample | undefined {
   const sections = suffix.split(' | ');
@@ -129,10 +129,12 @@ export async function observeSession(root: string, logPath: string, config: Obse
                   && players.every(({ name, slot }) => name && slot < config.maxPlayers);
                 const suffix = line.slice(parsed.index + parsed[0].length);
                 const network = networkSample(suffix);
-                const observation = config.checksMovement ? suffix.match(/^(?: \| net: [A-Za-z0-9= ]{1,300})? \| proof: movementRx=([01])(?: scene=(same|different|unknown))?\s*$/) : null;
+                const observation = config.checksMovement ? suffix.match(/^(?: \| net: [A-Za-z0-9= ]{1,300})? \| proof: movementRx=([01])(?: scene=(same|different|unknown))?(?: world=(ready|syncing|paused|none) save=(host|isolated|unknown) access=(open|closed))?\s*$/) : null;
                 const scene = observation?.[2] as 'same' | 'different' | 'unknown' | undefined;
                 const proof = config.checksMovement
-                  ? { movementObserved: observation?.[1] === '1' && (scene === undefined || scene === 'same'), ...(scene ? { scene } : {}) }
+                  ? { movementObserved: observation?.[1] === '1' && (scene === undefined || scene === 'same'), ...(scene ? { scene } : {}),
+                      ...(observation?.[3] ? { world: observation[3] as 'ready' | 'syncing' | 'paused' | 'none',
+                        save: observation[4] as 'host' | 'isolated' | 'unknown', revoked: observation[5] === 'closed' } : {}) }
                   : {};
                 last = {
                   observedAt: Math.min(now, info.mtimeMs),

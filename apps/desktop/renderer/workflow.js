@@ -1265,9 +1265,9 @@
         ? 'Você pode continuar seu save no jogo. O Tandem faz um backup antes de abrir e mantém o progresso gravado na partida.'
         : 'Abra pelo Tandem e aguarde a conexão no menu principal do jogo.';
       at('session-status').textContent = 'Parâmetros preparados. A conexão ainda precisa ser confirmada pelo mod.';
-      if (['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(result.version)) at('session-instruction').textContent +=
+      if (['1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(result.version)) at('session-instruction').textContent +=
         ' No jogo: F7 para pronto, F8 para Vem aqui, F9 para Olha isso e F10 para Preciso de ajuda.';
-      if (['1.6.0', '1.7.0', '1.8.0'].includes(result.version)) at('session-instruction').textContent +=
+      if (['1.6.0', '1.7.0', '1.8.0', '1.9.0'].includes(result.version)) at('session-instruction').textContent +=
         ' Emotes: Shift+F5 para acenar e Shift+F6 para comemorar.';
       if (result.museum) at('session-instruction').textContent +=
         ' No museu, os dois podem pegar, soltar e encaixar ossos e colocar livros. O anfitrião mantém o progresso. Outras tarefas podem ser locais.';
@@ -1278,6 +1278,8 @@
       else if (role === 'client') at('session-instruction').textContent += result.progress?.guest === 'temporary'
         ? ' O adaptador usa um perfil de convidado temporário.'
         : ' O Tandem verifica o save local ao sair e recupera a cópia de entrada se necessário.';
+      if (result.version === '1.9.0') at('session-instruction').textContent +=
+        ' Convite privado válido por 4 h. Use LAN de confiança ou VPN criptografada. Tráfego autenticado, sem sigilo. Shift+F2 autoriza e Shift+F3 revoga até reiniciar a sessão.';
       if (result.version === '1.8.0') at('session-instruction').textContent += role === 'host'
         ? ' Confira o IP. Use Shift+F2 em até 30 s para aceitar. Shift+F3 recusa ou desconecta e fecha o acesso. Shift+F4 reabre para novos pedidos.'
         : ' Aguarde a autorização do anfitrião a cada conexão.' + (result.museum ? ' Entre no museu pelo perfil temporário e aguarde a sincronização.' : '');
@@ -1315,6 +1317,11 @@
       : status.scene === 'unknown' ? 'Aguardando o jogo identificar a cena dos dois jogadores.'
         : status.movementObserved ? 'Movimento do outro jogador recebido neste PC.'
           : 'Peça ao outro jogador para se mover.';
+    if (status.world === 'paused' || status.revoked) at('runtime-session-status').textContent = status.revoked
+      ? 'Convite revogado. Encerre e prepare uma nova sessão para reconectar.'
+      : 'Mundo pausado. Saia e reconecte nos dois PCs para recarregar o estado do host.';
+    else if (status.world === 'syncing') at('runtime-session-status').textContent += ' Aguardando o estado do mundo.';
+    if (status.save === 'isolated') at('runtime-session-status').textContent += ' Perfil temporário ativo.';
     const network = status.network;
     if (sessionContext) {
       const summary = sessionContext.summary;
@@ -1340,7 +1347,7 @@
           'Maior RTT observado: ' + (summary.maxRtt === undefined ? 'sem amostras' : summary.maxRtt + ' ms'),
           ...(summary.lastNetwork ? ['Pausas na última amostra: ' + summary.lastNetwork.stalls] : []),
         ].join('\n');
-        try { localStorage.setItem('tandem.last-session.' + id, JSON.stringify({ role, mode, peer, version, finished })); }
+        try { localStorage.setItem('tandem.last-session.' + id, JSON.stringify({ role, mode, peer: peer?.startsWith('TDM') ? '' : peer, version, finished })); }
         catch { /* O relatório pode ser copiado mesmo com o armazenamento indisponível. */ }
         if (game?.id === id) showPreviousSession(id, true);
         at('session-report-text').textContent = text;

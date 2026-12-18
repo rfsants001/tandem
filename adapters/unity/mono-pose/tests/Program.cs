@@ -93,11 +93,13 @@ if (args[0] == "access")
 
 bool host = args[0].StartsWith("host", StringComparison.Ordinal);
 bool sceneTest = args[0].EndsWith("-scene", StringComparison.Ordinal);
-bool wrongBuild = args[0] == "wrong-build";
+bool wrongBuild = args[0] == "wrong-build" || args[0] == "wrong-key";
 bool museum = args[0].Contains("museum", StringComparison.Ordinal);
 var identity = new byte[32];
-if (wrongBuild) identity[0] = 1;
-using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, host ? 30 : 15, museum ? 1 : 0, true, true, true);
+if (args[0] == "wrong-build") identity[0] = 1;
+var invitation = new byte[32];
+if (args[0] == "wrong-key") invitation[0] = 1;
+using var link = new PoseLink(new IPEndPoint(IPAddress.Loopback, port), identity, host, host ? 30 : 15, museum ? 1 : 0, true, true, true, invitation, DateTime.UtcNow.AddMinutes(1).Ticks);
 if (!PoseLink.PrivateAddress(IPAddress.Loopback) || PoseLink.PrivateAddress(IPAddress.Parse("8.8.8.8")))
     throw new InvalidOperationException("Private address boundary");
 link.Start();
@@ -115,7 +117,7 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
     objects[0] = new ObjectPoint { Id = 25, X = host ? 8.5f : 10 };
     link.Publish(new Pose { Available = true, Scene = scene, Avatar = host ? AvatarKind.Robot : AvatarKind.Archaeologist,
         UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (clock.ElapsedMilliseconds < 2500 ? 0 : 5),
-        WorldState = host ? (ushort)4 : (ushort)0, WorldRequest = host ? (ushort)0 : (ushort)1101,
+        WorldStopped = museum, WorldState = host ? (ushort)4 : (ushort)0, WorldRequest = host ? (ushort)0 : (ushort)1101,
         Objects = objects, ActionId = 3, WorldEpoch = 12, ObjectMap = 87, Inventory = slots, Placed = host ? slots : null,
         Outfit = host ? (ushort)0 : (ushort)1536, Emote = host ? (byte)1 : (byte)2, EmoteId = 99 });
     var received = link.Read(out bool online, out bool moved, out SceneState comparison, out int sent, out int packets);
@@ -132,7 +134,7 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
         if (received.Avatar != (host ? AvatarKind.Archaeologist : AvatarKind.Robot) || received.UsesGameModel == host
             || received.Yaw != (host ? 135f : 45f)) throw new InvalidOperationException("Remote avatar identity was not preserved");
         var world = link.ReadWorld();
-        if (museum && (!world.Available || world.WorldState != (host ? 0 : 4) || world.WorldRequest != (host ? 1101 : 0)
+        if (museum && (!world.WorldStopped || !world.Available || world.WorldState != (host ? 0 : 4) || world.WorldRequest != (host ? 1101 : 0)
             || world.ActionId != 3 || world.WorldEpoch != 12 || world.ObjectMap != 87
             || world.Objects[0].Id != 25 || world.Objects[0].X != (host ? 10 : 8.5f)
             || !WorldAuthority.Contains(world.Inventory, 4095)

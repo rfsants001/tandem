@@ -13,13 +13,14 @@ namespace Tandem.MonoAdapter
         public abstract int ProtocolOffset { get; }
         public abstract void Reset();
         public virtual string Notice { get { return null; } }
+        public virtual bool Synchronized { get { return false; } }
         public virtual string Metrics { get { return ""; } }
         public abstract void Update(ref Pose local, Pose peer, Scene scene);
         public abstract void Stop();
         public abstract void Dispose();
     }
 
-    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.8.0")]
+    [BepInPlugin("org.tandem.pose", "Tandem Pose", "1.9.0")]
     public sealed class TandemPose : BaseUnityPlugin
     {
         PoseLink link;
@@ -46,6 +47,14 @@ namespace Tandem.MonoAdapter
         Vector3 pingPoint, peerPingPoint;
         float pingUntil, peerPingUntil, nextPing;
         SessionWorld world;
+        bool worldStopped, disposable;
+        void StopWorld()
+        {
+            if (worldStopped) return;
+            worldStopped = true;
+            try { world.Stop(); }
+            catch (Exception) { Application.Quit(1); }
+        }
         float nextLog;
         ConfigEntry<HudCorner> corner;
         ConfigEntry<HudPalette> palette;
@@ -81,6 +90,22 @@ namespace Tandem.MonoAdapter
                 int port;
                 if (address.Length != 2 || !IPAddress.TryParse(address[0], out ip) || !PoseLink.PrivateAddress(ip)
                     || !int.TryParse(address[1], out port) || port != 27887) break;
+                string token = Environment.GetEnvironmentVariable("TANDEM_SESSION_PROOF");
+                Environment.SetEnvironmentVariable("TANDEM_SESSION_PROOF", null);
+                long expires;
+                var fields = (token ?? "").Split('.');
+                if (fields.Length != 2 || fields[0].Length != 44 || !long.TryParse(fields[1], out expires)
+                    || expires <= DateTime.UtcNow.Ticks || expires > DateTime.UtcNow.AddHours(5).Ticks)
+                {
+                    Logger.LogError("Tandem invitation missing or expired");
+                    Application.Quit(1);
+                    return;
+                }
+                byte[] secret;
+                try { secret = Convert.FromBase64String(fields[0]); }
+                catch (FormatException) { Application.Quit(1); return; }
+                if (secret.Length != 32) { Application.Quit(1); return; }
+                disposable = !host || Array.IndexOf(Environment.GetCommandLineArgs(), "--tandem-disposable-save") >= 0;
                 try { world = Recipe.OpenWorld(host, message => Logger.LogInfo(message)); }
                 catch (Exception error)
                 {
@@ -89,7 +114,8 @@ namespace Tandem.MonoAdapter
                     return;
                 }
                 link = new PoseLink(new IPEndPoint(ip, port), Recipe.Build, host, Recipe.Hz,
-                    world != null ? world.ProtocolOffset : 0, true, true, true);
+                    world != null ? world.ProtocolOffset : 0, true, true, true, secret, expires);
+                Array.Clear(secret, 0, secret.Length);
                 corner = Config.Bind("Interface", "SessionBadgeCorner", HudCorner.BottomRight);
                 palette = Config.Bind("Interface", "SessionBadgePalette", HudPalette.Neon);
                 size = Config.Bind("Interface", "SessionBadgeSize", HudSize.Normal);
@@ -117,7 +143,7 @@ namespace Tandem.MonoAdapter
                 peerEmoteId = 0;
                 peerPingId = 0;
                 avatar.Dispose();
-                if (world != null) world.Reset();
+                if (world != null && !worldStopped) world.Reset();
             }
             var camera = Camera.main;
             if (Time.realtimeSinceStartup >= nextModelSearch)
@@ -152,19 +178,22 @@ namespace Tandem.MonoAdapter
                     local = new Pose { Available = true, X = p.x, Y = p.y, Z = p.z, Yaw = yaw, Scene = sceneId,
                         Avatar = fallback, Outfit = outfit, UsesGameModel = useVisual };
             }
-            if (world != null && local.Available)
+            if (world != null && local.Available && !worldStopped)
             {
                 try
                 {
                     var peer = link.ReadWorld();
-                    world.Update(ref local, peer.Scene == local.Scene ? peer : default(Pose), scene);
+                    if (peer.WorldStopped) StopWorld();
+                    else world.Update(ref local, peer.Scene == local.Scene ? peer : default(Pose), scene);
                 }
                 catch (Exception error)
                 {
                     Logger.LogError("Tandem world interaction failed: " + error.GetType().Name);
-                    world.Stop();
+                    StopWorld();
                 }
             }
+            local.WorldStopped = worldStopped;
+            if (worldStopped) { local.WorldRequest = 0; local.WorldEpoch = 0; }
             local.Ready = ready;
             if (Time.unscaledTime < emoteUntil)
             {
@@ -201,12 +230,16 @@ namespace Tandem.MonoAdapter
             if (!online) peerEmoteId = 0;
             avatar.Show(remote, modelAvailable ? player : null, Time.unscaledTime < peerEmoteUntil ? peerEmote : (byte)0);
             if (Time.realtimeSinceStartup < nextLog) return;
-            nextLog = Time.realtimeSinceStartup + 2f;
+            nextLog = Time.realtimeSinceStartup + 1f;
             Logger.LogInfo("[STATE] role=" + (host ? "Host" : "Client") + " transport=Direct players=" + (online ? "2" : "1")
                 + " peers=" + (online ? "Anfitriao#0,Convidado#1" : host ? "Anfitriao#0" : "")
                 + " sent=" + sent + " recv=" + received + link.Metrics()
                 + (online && world != null ? world.Metrics : "") + " | proof: movementRx=" + (movement ? "1" : "0")
-                + " scene=" + (sceneMatch == SceneState.Same ? "same" : sceneMatch == SceneState.Different ? "different" : "unknown"));
+                + " scene=" + (sceneMatch == SceneState.Same ? "same" : sceneMatch == SceneState.Different ? "different" : "unknown")
+                + " world=" + (world == null ? "none" : worldStopped ? "paused" : sceneMatch != SceneState.Same
+                    || !world.Synchronized ? "syncing" : "ready")
+                + " save=" + (world == null ? "unknown" : disposable ? "isolated" : "host")
+                + " access=" + (link.Closed ? "closed" : "open"));
         }
 
         static Vector3 AvatarFeet(Transform point, bool actorAnchor)
@@ -254,11 +287,7 @@ namespace Tandem.MonoAdapter
                     link.Revoke();
                     Event.current.Use();
                 }
-                else if (host && Event.current.shift && key == KeyCode.F4 && link.Closed)
-                {
-                    link.Reopen();
-                    Event.current.Use();
-                }
+
                 else if (key == KeyCode.F5 || key == KeyCode.F6)
                 {
                     if (!Event.current.shift || !online || sceneId == 0 || Time.unscaledTime < emoteUntil) return;
@@ -293,7 +322,8 @@ namespace Tandem.MonoAdapter
             displayedTicket = address == null ? 0 : id;
             bool english = language.Value == HudLanguage.English;
             string notice = address != null ? address + (english ? "   Shift+F2 Allow   Shift+F3 Deny" : "   Shift+F2 Aceitar   Shift+F3 Recusar")
-                : link.Closed ? (english ? "Access closed · Shift+F4 to reopen" : "Acesso fechado · Shift+F4 para reabrir")
+                : link.Closed ? (english ? "Invitation revoked · Restart session" : "Convite revogado · Reinicie a sessão")
+                : worldStopped ? (english ? "World paused · Reconnect both players" : "Mundo pausado · Reconecte os dois jogadores")
                 : world == null || !online || corner.Value == HudCorner.Off ? null : world.Notice;
             if (notice != null) GUI.Box(new Rect((Screen.width - 400) / 2, 12, 400, 28), notice);
             if (corner.Value == HudCorner.Off || peerPing == 0 || Time.unscaledTime >= peerPingUntil) return;

@@ -130,6 +130,7 @@ namespace Tandem.MonoAdapter
         float until, discoverAt, refreshAt, requested, showUntil;
         string notice;
         bool synchronized;
+        public override bool Synchronized { get { return !disabled && SameObjects && (host ? other.WorldEpoch == authority.Epoch : synchronized); } }
         public override string Metrics { get { return confirmations.Fields("action"); } }
         public override string Notice
         {
@@ -180,7 +181,7 @@ namespace Tandem.MonoAdapter
         {
             var world = instance;
             if (world == null || __1 == null) return true;
-            if (!world.host && !world.CanInteract) return false;
+            if (world.disabled || (!world.host && !world.CanInteract)) return false;
             if (!world.identities.TryGetValue(__1, out var index)) return world.host;
             return !world.Reserved(index) && (world.host || !world.SameObjects || (!WorldAuthority.Contains(world.other.Placed, index) && !WorldAuthority.Contains(world.other.Sealed, index)));
         }
@@ -246,7 +247,7 @@ namespace Tandem.MonoAdapter
             authority.Reset();
         }
 
-        public override void Stop() { Reset(); disabled = true; }
+        public override void Stop() { disabled = true; Reset(); }
         public override void Dispose()
         {
             ReleaseAll();
@@ -591,6 +592,8 @@ namespace Tandem.MonoAdapter
                 else if (pending != 0 && Time.unscaledTime >= until)
                 {
                     Notify("Sem confirmação · confira o objeto");
+                    synchronized = false;
+                    refreshAt = 0;
                     pending = 0;
                 }
             }

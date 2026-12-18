@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { AiUsage } from '../src/authoring/ai-usage.js';
 import { finishGuest, protectGuest, progressContract } from '../src/online/save-profile.js';
 import { recipeSchema, shareSettings, settingsFromInvite } from '../src/authoring/recipe.js';
+import { sanitizeDiagnostic } from '../src/online/diagnostics.js';
 import { GameMarker } from '../src/online/session-guard.js';
 import { skyrimPort, skyrimVersionForBuild } from '../src/online/skyrim-together.js';
 import { sessionRules } from '../src/installer/transaction.js';
@@ -141,4 +142,9 @@ it.each(['true','false'])('round trips per-player scaling %s independently of lo
     expect(edited.preview).not.toContain('lime');
     expect(sessionRules(edited.preview,true)).toEqual(sessionRules(cfg,true));
   }
+});
+
+it('removes session proofs and every invitation format from diagnostics',()=>{
+  const result = sanitizeDiagnostic('TDM1.secretX STR1.secretY TMOD1.secretZ TANDEM_SESSION_PROOF=key.secret 192.168.1.1');
+  expect(result).not.toMatch(/secret|192|TDM|STR1|TMOD|key/);
 });

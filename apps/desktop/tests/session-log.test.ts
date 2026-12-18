@@ -90,6 +90,8 @@ it('suppresses movement proof when scenes differ and supports earlier movement p
   expect(await observe()).toMatchObject({ state: 'connected', movementObserved: false, scene: 'different' });
   await appendFile(log, report('movementRx=1 scene=same'));
   expect(await observe()).toMatchObject({ movementObserved: true, scene: 'same' });
+  await appendFile(log, report('movementRx=1 scene=same world=paused save=isolated access=closed'));
+  expect(await observe()).toMatchObject({ state: 'connected', world: 'paused', save: 'isolated', revoked: true });
   await appendFile(log, report('movementRx=1'));
   expect(await observe()).toMatchObject({ movementObserved: true });
   expect(await observe()).not.toHaveProperty('scene');
