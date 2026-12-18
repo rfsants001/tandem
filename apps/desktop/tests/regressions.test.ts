@@ -9,7 +9,7 @@ import { sanitizeDiagnostic } from '../src/online/diagnostics.js';
 import { GameMarker } from '../src/online/session-guard.js';
 import { skyrimPort, skyrimVersionForBuild } from '../src/online/skyrim-together.js';
 import { sessionRules } from '../src/installer/transaction.js';
-import { listSaveMarkers, restoreSaveTree, markerManifest, snapshotSaveTree } from '../src/online/save-tree.js';
+import { retireAutomatic, listSaveMarkers, restoreSaveTree, markerManifest, snapshotSaveTree } from '../src/online/save-tree.js';
 
 let root: string;
 beforeEach(async () => { root = await realpath(await mkdtemp(join(tmpdir(), 'tandem-check-'))); });
@@ -147,4 +147,21 @@ it.each(['true','false'])('round trips per-player scaling %s independently of lo
 it('removes session proofs and every invitation format from diagnostics',()=>{
   const result = sanitizeDiagnostic('TDM1.secretX STR1.secretY TMOD1.secretZ TANDEM_SESSION_PROOF=key.secret 192.168.1.1');
   expect(result).not.toMatch(/secret|192|TDM|STR1|TMOD|key/);
+});
+
+it('only retires intact auto snapshots after explicit selection', async()=>{
+  const backups = join(root,'copies');
+  await mkdir(join(root,'Saves'));
+  await writeFile(join(root,'Saves','slot'),'fixture');
+  for (const kind of ['manual','undo','auto'] as const) {
+    await snapshotSaveTree(root,'Saves',backups, 'Após a sessão',{kind});
+  }
+  const first = new Set(await readdir(backups));
+  for (let i=0;i<12;i++) await snapshotSaveTree(root,'Saves',backups,'Após a sessão',{kind:'auto'});
+  const retired:string[] = [];
+  const trash = async (path:string) => {retired.push(path);};
+  expect(await retireAutomatic(backups, 0, trash)).toBe(0);
+  expect(await retireAutomatic(backups, 10, trash)).toBe(3);
+  for(const path of retired) expect(JSON.parse(await readFile(join(path,'manifest.json'),'utf8')).kind).toBe('auto');
+  expect(first.size).toBe(3);
 });

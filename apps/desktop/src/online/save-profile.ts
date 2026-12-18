@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomUUID, createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -129,4 +131,33 @@ export function progressContract(build: string, profile: { saveTree?: unknown; p
     guest: strategy === 'isolated-profile' ? 'temporary' : strategy === 'restore-file' ? 'verified-return' : 'unknown',
     solo: strategy === 'unmanaged' ? 'unknown' : 'original', hostOnlyValidated: false,
   };
+}
+
+// Probe the local save through exclusive Windows file handles before detaching the tree.
+// All game-specific values travel as data and are never part of the PowerShell program.
+export async function checkSaveLocks(home: string, directory: string, file?: string) {
+  const path = await checkedSavePath(home, directory);
+  const windows = process.env.SystemRoot;
+  if (process.platform !== 'win32' || !windows || !isAbsolute(windows)) throw new Error('Verificação de save exige Windows.');
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$script:count = 0",
+    "function Test-TandemSaveItem($item, $depth) {",
+    "  $script:count++",
+    "  if ($script:count -gt 4097 -or $depth -gt 8 -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'invalid' }",
+    "  if ($item.PSIsContainer) {",
+    "    foreach ($child in (Get-ChildItem -LiteralPath $item.FullName -Force)) { Test-TandemSaveItem $child ($depth+1) }",
+    "  } else {",
+    "    $handle = [IO.File]::Open($item.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)",
+    "    $handle.Dispose()",
+    "  }",
+    "}",
+    "if (Test-Path -LiteralPath $env:TANDEM_SAVE_PATH) { Test-TandemSaveItem (Get-Item -LiteralPath $env:TANDEM_SAVE_PATH -Force) 0 }",
+    "Write-Output 'OK'",
+  ].join('\n');
+  const probe = await promisify(execFile)(join(windows, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-Command', script], {
+      timeout: 20000, windowsHide: true, env: { ...process.env, TANDEM_SAVE_PATH: file ? join(path, ProgressFile.parse(file)) : path },
+    }).catch(() => null);
+  if (probe?.stdout.trim() !== 'OK') throw new Error('O save está em uso ou não pôde ser verificado. Feche o jogo e aguarde a sincronização.');
 }

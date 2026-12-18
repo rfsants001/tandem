@@ -13,8 +13,8 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } fr
 import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
-import { finishGuest, protectGuest, progressContract, backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
-import { listSaveMarkers, markerManifest, recoverInterruptedSaveRestore, restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
+import { checkSaveLocks, finishGuest, protectGuest, progressContract, backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
+import { retireAutomatic, listSaveMarkers, markerManifest, recoverInterruptedSaveRestore, restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
 import { copyFile, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { detectEngine } from '@tandem/engine-detector';
@@ -1254,6 +1254,11 @@ export function registerWorkflow(
       const saved = saveTree ? await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key),
           interrupted ? 'Após interrupção · conferir antes de restaurar' : 'Após a sessão', { kind: 'auto', build: game.build })
         : saveDirectory && progressFile && await backupGameSave(home, saveDirectory, progressFile, saveBackups(game.slug));
+      if (saved && saveTree && !interrupted) {
+        const keep = await retention(saveTree.key);
+        if (keep) await retireAutomatic(saveBackups(saveTree.key), keep, path => shell.trashItem(path))
+          .catch(() => log.add('Não foi possível mover uma cópia automática para a Lixeira.'));
+      }
       if (saved) log.add('Cópia do progresso verificada após a sessão de ' + game.slug + '.');
     }
     await marker.clear();
@@ -1325,6 +1330,7 @@ export function registerWorkflow(
     const { slug, version, buildFiles } = await installer.installedPackage(root);
     const { saveTree, executable } = await lifecycle(slug, version);
     await ensureGameClosed([executable]);
+    if (saveTree) await checkSaveLocks(home, saveTree.directory);
     if (!saveTree) throw new Error('Este mod ainda não oferece marcadores de progresso.');
     const saved = await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key), label,
       { kind: 'manual', build: buildFiles && buildDigest(buildFiles) });
@@ -1332,6 +1338,26 @@ export function registerWorkflow(
     return true;
   });
 
+  const retention = async (key: string) => readFile(join(saveBackups(key), 'retention.json'), 'utf8')
+    .then(value => z.union([z.literal(10), z.literal(50), z.literal(100)]).parse(JSON.parse(value))).catch(() => 0);
+  registerSaveOperation('saveRetention', async (...args) => {
+    const [id, limit] = z.tuple([LibraryIdSchema, z.union([z.literal(0), z.literal(10), z.literal(50), z.literal(100)]).optional()]).parse(args);
+    const pkg = await installer.installedPackage(await selectedTarget(id));
+    const { saveTree } = await lifecycle(pkg.slug, pkg.version);
+    if (!saveTree) throw new Error('Este jogo não oferece histórico automático.');
+    if (limit === undefined) return retention(saveTree.key);
+    if (limit && (await dialog.showMessageBox(window, {
+      type: 'warning', cancelId: 0, defaultId: 0, buttons: ['Cancelar','Ativar retenção'],
+      message: 'Manter as ' + limit + ' cópias automáticas mais recentes?',
+      detail: 'A partir do próximo encerramento normal, as cópias automáticas antigas deste jogo vão para a Lixeira. Marcadores manuais e cópias para desfazer ficam protegidos.',
+    })).response !== 1) return retention(saveTree.key);
+    const dir = saveBackups(saveTree.key);
+    await mkdir(dir, {recursive:true});
+    const config = join(dir,'retention.json');
+    await writeFile(config + '.tmp', JSON.stringify(limit), {mode:0o600});
+    await rename(config + '.tmp',config);
+    return limit;
+  });
   register('saveMarkers', async (...args) => {
     const [id, limit] = z.tuple([LibraryIdSchema, z.int().min(1).max(4096).optional()]).parse(args);
     const target = await selectedTarget(id);
@@ -1348,6 +1374,8 @@ export function registerWorkflow(
     const guard = async () => {
       if (active || solo) throw new Error('Feche o jogo antes de restaurar um save.');
       await ensureGameClosed([executable]);
+      if (saveTree) await checkSaveLocks(home, saveTree.directory);
+      else if (saveDirectory && progressFile) await checkSaveLocks(home, saveDirectory, progressFile);
     };
     await guard();
     if (buildFiles) await installer.verifyBuild(root, buildFiles);

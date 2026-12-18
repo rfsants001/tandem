@@ -69,6 +69,7 @@ export const workflow = {
   packageStatus: (id: string) => ipcRenderer.invoke('tandem:workflow.packageStatus', id),
   apply: (reviewId: string) => ipcRenderer.invoke('tandem:workflow.apply', reviewId),
   restore: (id?: string) => ipcRenderer.invoke('tandem:workflow.restore', id),
+  saveRetention: (id: string, limit?: number) => ipcRenderer.invoke('tandem:workflow.saveRetention', id, limit),
   saveMarkers: (id: string, limit?: number) => ipcRenderer.invoke('tandem:workflow.saveMarkers', id, limit),
   restoreSave: (id: string, marker?: string) => ipcRenderer.invoke('tandem:workflow.restoreSave', id, marker),
   initialSetup: () => ipcRenderer.invoke('tandem:workflow.initialSetup'),

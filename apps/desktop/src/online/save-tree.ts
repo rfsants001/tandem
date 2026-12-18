@@ -88,6 +88,8 @@ export async function listSaveMarkers(destination: string, limit = 50) {
       const path = join(destination, name, 'manifest.json');
       if ((await lstat(path)).size > 4 * 1024 * 1024) { invalid++; continue; }
       const data = snapshotManifest.parse(JSON.parse((await saveBytes(path)).toString('utf8')));
+      const filesRoot = await lstat(join(destination, name, 'files'));
+      if (!filesRoot.isDirectory()) { invalid++; continue; }
       const label = data.label || 'Cópia anterior';
       const isAuto = data.kind ? data.kind === 'auto' :
         ['Antes da sessão', 'Após a sessão', 'Após interrupção · conferir antes de restaurar'].includes(label);
@@ -101,6 +103,53 @@ export async function listSaveMarkers(destination: string, limit = 50) {
     throw new Error('Cópias incompletas ou inválidas. Confira a pasta de backups antes de continuar.');
   }
   return [...undo, ...manual, ...automatic].map(item => ({ ...item, invalid }));
+}
+
+// Only snapshots explicitly created as automatic by this version are eligible.
+// Manual, undo, interrupted, legacy, unrecognised and incomplete copies stay in place.
+export async function retireAutomatic(destination: string, retain: number, trash: (folder: string) => Promise<void>) {
+  if (![10, 50, 100].includes(retain)) return 0;
+  const entries = await readdir(destination, { withFileTypes: true });
+  const names = entries.filter(e => e.isDirectory() && snapshotName.test(e.name)).map(e => e.name).sort().reverse();
+  let kept = 0, retired = 0;
+  for (const name of names) {
+    const folder = await checkedSavePath(destination, name);
+    const marker = markerManifest(destination, name);
+    const data = await saveBytes(marker).then(bytes => snapshotManifest.parse(JSON.parse(bytes.toString('utf8')))).catch(() => null);
+    if (data?.kind !== 'auto' || !['Antes da sessão','Após a sessão'].includes(data.label ?? '')) continue;
+    if (++kept <= retain) continue;
+    const contents = await readdir(folder);
+    if (contents.length !== 2 || !contents.includes('files') || !contents.includes('manifest.json')) continue;
+    const valid = await completeSnapshot(folder, data.files);
+    if (!valid) continue;
+    await trash(folder);
+    retired++;
+  }
+  return retired;
+}
+
+async function completeSnapshot(folder: string, files: { path:string; digest:string }[]) {
+  try {
+    const base = await checkedSavePath(folder, 'files');
+    const remaining = new Map(files.map(f => [f.path, f.digest]));
+    let count = 0;
+    async function visit(parts: string[]): Promise<boolean> {
+      const path = parts.length ? await checkedSavePath(base, parts.join('/')) : base;
+      for (const item of await readdir(path, { withFileTypes:true })) {
+        if (++count > 4096 || parts.length >= 8) return false;
+        const key = [...parts, item.name];
+        if (item.isDirectory()) { if (!await visit(key)) return false; }
+        else {
+          if (!item.isFile() || !remaining.has(key.join('/'))) return false;
+          const actual = createHash('sha256').update(await saveBytes(join(path, item.name))).digest('hex');
+          if (remaining.get(key.join('/')) !== actual) return false;
+          remaining.delete(key.join('/'));
+        }
+      }
+      return true;
+    }
+    return remaining.size === files.length && await visit([]) && remaining.size === 0;
+  } catch { return false; }
 }
 
 export function markerManifest(destination: string, id: string) {

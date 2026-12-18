@@ -1030,9 +1030,19 @@
     localStorage.setItem('auto-history', markerCount.value);
     loadSaveMarkers(packageTarget()).catch(e => { at('marker-warning').textContent = displayError(e); });
   });
+  at('marker-retain').addEventListener('change', async () => {
+    const id = packageTarget(), revision = gameRevision;
+    try {
+      const count = await api.saveRetention(id, Number(at('marker-retain').value));
+      if (revision === gameRevision) at('marker-retain').value = String(count);
+    } catch (error) { if (revision === gameRevision) at('marker-warning').textContent = displayError(error); }
+  });
   async function loadSaveMarkers(id) {
     const revision = gameRevision;
     const markers = await api.saveMarkers(id, Number(markerCount.value) || 50);
+    if (revision !== gameRevision) return;
+    const keep = await api.saveRetention(id);
+    if (revision === gameRevision) at('marker-retain').value = String(keep);
     if (revision !== gameRevision) return;
     at('marker-warning').textContent = markers[0]?.invalid ? 'Há cópias incompletas ou inválidas. Confira a pasta de backups.' : '';
     at('save-marker-list').replaceChildren(...markers.map((marker) => {
