@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { RelativePathSchema } from '@tandem/contracts';
 
 export const ProgressFile = RelativePathSchema.refine((file) => !/[\\/]/.test(file));
@@ -87,4 +87,46 @@ export async function restoreGameSave(home: string, directory: string, progressF
     throw new Error('O progresso mudou durante a restauração. Feche o jogo e tente novamente.');
   }
   await writeVerified(path, bytes);
+}
+
+const fingerprint = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+// A preservation flag alone is insufficient. Keep a verified, crash-recoverable baseline.
+export async function protectGuest(home: string, directory: string, file: string, destination: string) {
+  const path = await backupGameSave(home, directory, file, destination);
+  if (!path) return null;
+  return { name: basename(path), digest: fingerprint(await saveBytes(path)) };
+}
+
+export async function finishGuest(home: string, directory: string, file: string, destination: string,
+  baseline: Awaited<ReturnType<typeof protectGuest>>, guard: () => Promise<void>) {
+  await guard();
+  const current = await saveLocation(home, directory, file);
+  const bytes = current.exists ? await saveBytes(current.path) : null;
+  if (!baseline) {
+    if (!bytes) return false;
+    // Keep a newly created guest file outside the game. Never unlink on copy failure.
+    const copy = await backupGameSave(home, directory, file, destination);
+    if (!copy) throw new Error('O save mudou ao sair.');
+    await guard();
+    if (!(await saveBytes(current.path)).equals(await saveBytes(copy))) throw new Error('O save mudou ao sair.');
+    await rename(current.path, copy + '.guest');
+    return true;
+  }
+  if (bytes && fingerprint(bytes) === baseline.digest) return false;
+  if (basename(baseline.name) !== baseline.name) throw new Error('Cópia de entrada inválida.');
+  const original = join(destination, baseline.name);
+  if (fingerprint(await saveBytes(original)) !== baseline.digest) throw new Error('A cópia de entrada foi alterada.');
+  await restoreGameSave(home, directory, file, destination, original, guard);
+  if (fingerprint(await saveBytes(current.path)) !== baseline.digest) throw new Error('Confira o backup do convidado.');
+  return true;
+}
+
+export function progressContract(build: string, profile: { saveTree?: unknown; progressFile?: string; saveDirectory?: string }) {
+  const strategy = profile.saveTree ? 'isolated-profile' : profile.saveDirectory && profile.progressFile ? 'restore-file' : 'unmanaged';
+  return {
+    build, strategy, hostReadsCurrent: strategy !== 'unmanaged', checkpoint: strategy === 'unmanaged' ? 'unknown' : 'game',
+    guest: strategy === 'isolated-profile' ? 'temporary' : strategy === 'restore-file' ? 'verified-return' : 'unknown',
+    solo: strategy === 'unmanaged' ? 'unknown' : 'original', hostOnlyValidated: false,
+  };
 }

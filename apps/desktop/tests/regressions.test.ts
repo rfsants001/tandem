@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { AiUsage } from '../src/authoring/ai-usage.js';
+import { finishGuest, protectGuest, progressContract } from '../src/online/save-profile.js';
 import { GameMarker } from '../src/online/session-guard.js';
 import { skyrimPort, skyrimVersionForBuild } from '../src/online/skyrim-together.js';
 import { sessionRules } from '../src/installer/transaction.js';
@@ -107,4 +108,24 @@ it('does not discard an external write that happens after the safety copy', asyn
     if (++checks === 3) await writeFile(path, 'active');
   })).rejects.toThrow('mudou');
   expect(await readFile(path, 'utf8')).toBe('active');
+});
+
+it.each([true, false])('keeps host progress and recovers the guest after restart (existing %s)', async (exists) => {
+  const file = 'save.sav', dest = join(root, 'guest-copies');
+  for (const role of ['host', 'guest']) await mkdir(join(root, role));
+  const player = join(root, 'guest', file);
+  if (exists) await writeFile(player, 'guest-start');
+  const guest = await protectGuest(root, 'guest', file, dest);
+  const marker = new GameMarker(root);
+  marker.start({ slug: 'fixture', pid: 10, build: 'a'.repeat(64), backup: false, guest });
+  await writeFile(player, 'shared-session');
+  await writeFile(join(root, 'host', file), 'host-checkpoint');
+  const stored = await new GameMarker(root).load();
+  const check = () => finishGuest(root, 'guest', file, dest, stored!.guest!, async () => {});
+  expect(await check()).toBe(true);
+  expect(await check()).toBe(false);
+  if (exists) expect(await readFile(player, 'utf8')).toBe('guest-start');
+  else expect(await readdir(join(root, 'guest'))).toEqual([]);
+  expect(await readFile(join(root, 'host', file), 'utf8')).toBe('host-checkpoint');
+  expect(progressContract('unknown', {})).toMatchObject({ guest: 'unknown', hostOnlyValidated: false });
 });

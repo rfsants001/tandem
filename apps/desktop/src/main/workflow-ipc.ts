@@ -13,7 +13,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell } fr
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { RelativePathSchema } from '@tandem/contracts';
-import { backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
+import { finishGuest, protectGuest, progressContract, backupGameSave, hasGameSave, ProgressFile, restoreGameSave } from '../online/save-profile.js';
 import { listSaveMarkers, markerManifest, recoverInterruptedSaveRestore, restoreSaveTree, snapshotSaveTree } from '../online/save-tree.js';
 import { copyFile, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, sep } from 'node:path';
@@ -1223,10 +1223,19 @@ export function registerWorkflow(
 
   async function finishGame(game: TrackedGame, interrupted: boolean) {
     if (interrupted) log.add('Sessão interrompida. O backup de entrada foi preservado.');
+    if (game.guest !== undefined) {
+      const { executable, saveDirectory, progressFile } = await lifecycle(game.slug, game.version);
+      if (!progressFile || !saveDirectory || !game.build) throw new Error('Perfil de retorno indisponível.');
+      const { buildCandidate } = await sessionMetadata(game.slug, game.version);
+      if (buildDigest(buildCandidate.files) !== game.build) throw new Error('O build do perfil mudou.');
+      const restored = await finishGuest(home, saveDirectory, progressFile, saveBackups(game.slug), game.guest,
+        () => ensureGameClosed([executable]));
+      log.add(restored ? 'Progresso anterior do convidado recuperado.' : 'Progresso do convidado conferido.');
+    }
     if (game.backup) {
       const { saveTree, saveDirectory, progressFile } = await lifecycle(game.slug, game.version);
       const saved = saveTree ? await snapshotSaveTree(home, saveTree.directory, saveBackups(saveTree.key),
-          interrupted ? 'Após interrupção · conferir antes de restaurar' : 'Após a sessão')
+          interrupted ? 'Após interrupção · conferir antes de restaurar' : 'Após a sessão', { kind: 'auto', build: game.build })
         : saveDirectory && progressFile && await backupGameSave(home, saveDirectory, progressFile, saveBackups(game.slug));
       if (saved) log.add('Cópia do progresso verificada após a sessão de ' + game.slug + '.');
     }
@@ -1382,7 +1391,7 @@ export function registerWorkflow(
     const canUseHostOptions = role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(installation.version ?? '');
     const disposable = canUseHostOptions && hostOptions?.disposable === true;
     const readonlyGuest = canUseHostOptions && hostOptions?.readonlyGuest === true;
-    const { executable, saveDirectory, progressFile, guestPreservesSave, observation, saveTree } = await lifecycle(slug, installation.version);
+    const { executable, saveDirectory, progressFile, observation, saveTree } = await lifecycle(slug, installation.version);
     if (!await routeExists(mode, address)) throw new Error('A rota selecionada foi perdida.');
     if (installation.slug !== slug || installation.revision !== nextLaunch.revision) throw new Error('O pacote instalado mudou.');
     const { buildCandidate, acceptance } = await sessionMetadata(slug, installation.version);
@@ -1393,7 +1402,9 @@ export function registerWorkflow(
     const location = relative(root, program);
     if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) throw new Error('Executável fora da pasta do jogo.');
     if (saveDirectory || saveTree) await ensureGameClosed([executable]);
-    if (saveDirectory && progressFile && (role === 'host' || !guestPreservesSave) && await hasGameSave(home, saveDirectory, progressFile)) {
+    const guest = role === 'client' && saveDirectory && progressFile
+      ? await protectGuest(home, saveDirectory, progressFile, saveBackups(slug)) : undefined;
+    if (saveDirectory && progressFile && role === 'host' && await hasGameSave(home, saveDirectory, progressFile)) {
       const answer = await dialog.showMessageBox(window, {
         type: 'warning', buttons: ['Cancelar', 'Fazer backup e abrir'], cancelId: 0, defaultId: 0,
         message: 'Abrir a sessão com o progresso atual do jogo?',
@@ -1431,7 +1442,7 @@ export function registerWorkflow(
       child.once('error', () => reject(new Error('Não foi possível abrir o jogo.')));
       child.once('spawn', resolve);
     });
-    track(child, { slug, version: installation.version, backup: role === 'host' && !disposable && Boolean(saveTree || saveDirectory) });
+    track(child, { slug, version: installation.version, build: buildDigest(buildFiles), guest, backup: role === 'host' && !disposable && Boolean(saveTree || saveDirectory) });
     active = { child, program, root, mode, address, observe, ...(invite ? { invite } : {}), ...(role === 'host' ? { hostEndpoint: endpoint } : {}) };
     lastStatus = 'waiting';
     child.once('exit', () => {
@@ -1530,8 +1541,9 @@ export function registerWorkflow(
     nextLaunch = { revision: installation.revision, root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
       endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
       archaeologistAvatar: session.archaeologistAvatar };
+    const progress = progressContract(build, await lifecycle(installation.slug, installation.version));
     const museum = session.customAvatar && Boolean((await authoring.find(installation.slug))?.save);
-    return { address, argument, version: installation.version, participants: null, museum,
+    return { address, argument, version: installation.version, participants: null, museum, progress,
       hostOptions: choice.role === 'host' && ['1.5.0', '1.6.0', '1.7.0', '1.8.0'].includes(installation.version ?? '')
         && Boolean((await authoring.find(installation.slug))?.save), ...(session.avatarSelection ? { avatarSelection: true } : {}),
       ...(session.avatarModeSelection ? { avatarModeSelection: true } : {}),

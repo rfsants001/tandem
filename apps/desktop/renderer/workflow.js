@@ -1244,6 +1244,11 @@
         ' No museu, os dois podem pegar, soltar e encaixar ossos e colocar livros. O anfitrião mantém o progresso. Outras tarefas podem ser locais.';
       else if (result.customAvatar) at('session-instruction').textContent =
         'Este mod compartilha personagens, movimentos e emotes. Os objetos e o progresso deste jogo continuam locais.';
+      if (result.progress?.strategy === 'unmanaged') at('session-instruction').textContent +=
+        ' Sem proteção de save neste build. Use um perfil de teste separado em cada PC.';
+      else if (role === 'client') at('session-instruction').textContent += result.progress?.guest === 'temporary'
+        ? ' O adaptador usa um perfil de convidado temporário.'
+        : ' O Tandem verifica o save local ao sair e recupera a cópia de entrada se necessário.';
       if (result.version === '1.8.0') at('session-instruction').textContent += role === 'host'
         ? ' Confira o IP. Use Shift+F2 em até 30 s para aceitar. Shift+F3 recusa ou desconecta e fecha o acesso. Shift+F4 reabre para novos pedidos.'
         : ' Aguarde a autorização do anfitrião a cada conexão.' + (result.museum ? ' Entre no museu pelo perfil temporário e aguarde a sincronização.' : '');

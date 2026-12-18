@@ -8,6 +8,11 @@ const session = z.strictObject({
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(96),
   version: z.string().regex(/^\d+\.\d+\.\d+$/).optional(),
   backup: z.boolean(),
+  build: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  guest: z.strictObject({
+    name: z.string().regex(/^\d{4}-[0-9TZ.-]+-[a-f0-9-]{36}\.sav$/),
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+  }).nullable().optional(),
 });
 export type TrackedGame = z.infer<typeof session>;
 
