@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { AiUsage } from '../src/authoring/ai-usage.js';
 import { finishGuest, protectGuest, progressContract } from '../src/online/save-profile.js';
+import { recipeSchema, shareSettings, settingsFromInvite } from '../src/authoring/recipe.js';
 import { GameMarker } from '../src/online/session-guard.js';
 import { skyrimPort, skyrimVersionForBuild } from '../src/online/skyrim-together.js';
 import { sessionRules } from '../src/installer/transaction.js';
@@ -128,4 +129,16 @@ it.each([true, false])('keeps host progress and recovers the guest after restart
   else expect(await readdir(join(root, 'guest'))).toEqual([]);
   expect(await readFile(join(root, 'host', file), 'utf8')).toBe('host-checkpoint');
   expect(progressContract('unknown', {})).toMatchObject({ guest: 'unknown', hostOnlyValidated: false });
+});
+
+it.each(['true','false'])('round trips per-player scaling %s independently of local HUD and rule defaults', async scale => {
+  const recipe = recipeSchema.parse(JSON.parse(await readFile(new URL('../../../games/can-em-all/authoring.json', import.meta.url),'utf8')));
+  for (const prefix of ['', '[Rules]\nRespawnSeconds = 15\nReadyPolicy = Majority\nReadyTimeoutSeconds = 45\n']) {
+    const cfg = prefix + '[Balance]\nScaleWithPlayers = ' + scale + '\n[HUD]\nColor = lime\n';
+    const rules = shareSettings(recipe, Buffer.from(cfg));
+    expect(rules).toHaveLength(4);
+    const edited = settingsFromInvite(recipe,rules);
+    expect(edited.preview).not.toContain('lime');
+    expect(sessionRules(edited.preview,true)).toEqual(sessionRules(cfg,true));
+  }
 });

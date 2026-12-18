@@ -74,7 +74,11 @@ export function compileHud(config: z.infer<typeof HudConfig>, options: HudOption
   const text = (buffer: Buffer | undefined | null) => buffer?.toString('utf8').replace(/^\uFEFF/, '') ?? '';
   let current = text(original);
   if (variant) {
-    const [header, ...settings] = text(variant).trimEnd().split('\n');
+    const [rules, balance, extra] = text(variant).trimEnd().split('\n[Balance]\n');
+    if (extra !== undefined || (balance !== undefined && !/^ScaleWithPlayers = (true|false)$/.test(balance))) {
+      throw new Error('Regra de quantidade inválida.');
+    }
+    const [header, ...settings] = rules!.split('\n');
     const section = header?.match(/^\[([A-Za-z0-9_-]+)\]$/)?.[1];
     if (!section) throw new Error('Não foi possível combinar a variante com as preferências do HUD.');
     const entries = new Map(settings.map((line): [string, string] => {
@@ -83,6 +87,7 @@ export function compileHud(config: z.infer<typeof HudConfig>, options: HudOption
       return [match[1]!, match[2]!];
     }));
     current = mergeSection(current, section, entries);
+    if (balance) current = mergeSection(current, 'Balance', new Map([['ScaleWithPlayers', balance.split(' = ')[1]!]]));
   }
   const entries = new Map(Object.entries(config.keys).map(([field, name]) => [name, options[field as keyof HudOptions]]));
   return Buffer.from(mergeSection(current, config.section, entries));

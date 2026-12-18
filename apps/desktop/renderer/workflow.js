@@ -150,6 +150,26 @@
   }, 'package-state');
   on('check-invite', async () => {
     const code = at('inspect-invite').value.trim();
+    if (!/^(?:TMOD1|STR1|TDM1)\.[A-Za-z0-9_-]+$/.test(code) || (code.startsWith('TMOD') && code.length > 406)) {
+      throw new Error('Convite incompleto ou de outra versão. Atualize os dois PCs e copie o código inteiro.');
+    }
+    if (code.startsWith('STR1.')) {
+      const info = await api.inspectInvite(code);
+      if (!isSkyrim(game) && info.gameId) {
+        document.dispatchEvent(new CustomEvent('tandem:select-library-game', { detail: info.gameId }));
+        await packageReady;
+      }
+      if (!isSkyrim(game)) throw new Error('Adicione Skyrim Special Edition na Biblioteca e confira o convite novamente.');
+      const revision = gameRevision;
+      await refreshSkyrim(game);
+      if (revision !== gameRevision) return;
+      at('skyrim-invite').value = code;
+      at('invite-feedback').textContent = 'Skyrim Together · build ' + info.build + '. ' +
+        (at('skyrim-play').hidden ? 'Confira a edição e as dependências no painel.' : 'Revise e clique em Entrar.');
+      at('skyrim-panel').scrollIntoView({block:'nearest'});
+      if (!at('skyrim-play').hidden) at('skyrim-join').focus();
+      return;
+    }
     if (code.startsWith('TMOD1.')) {
       const detected = await api.locateModSetup(code);
       if (detected && game?.id !== detected && !game?.id?.startsWith('manual-')) {
@@ -178,7 +198,9 @@
       if (revision !== gameRevision) return;
       showInstallPlan(plan);
       reviewedInvite = code;
-      at('invite-feedback').textContent = 'Versão e regras conferidas. Revise a instalação e escolha seu próprio HUD.';
+      const scale = invite.rules?.at(-1);
+      at('invite-feedback').textContent = 'Versão e regras conferidas. Revise a instalação e escolha seu próprio HUD.' +
+        (['true','false'].includes(scale) ? ' Quantidade de entregas por jogador ' + (scale === 'true' ? 'ativada' : 'desativada') + '. A proteção contra duplicação é independente.' : '');
       return;
     }
     if (game && packagePhase === 'installed' && (game.id === invite.gameId || !invite.detected)) {

@@ -1561,7 +1561,12 @@ export function registerWorkflow(
     return local.length===1 ? local[0] : null;
   });
   register('inspectInvite', (...args) => {
-    const [code] = z.tuple([inviteCode]).parse(args);
+    const code = String(args[0] ?? '').trim();
+    if (code.startsWith('STR1.')) {
+      if (!skyrimInviteCode.safeParse(code).success) throw new Error('O convite do Skyrim Together é inválido.');
+      const details = decodeSkyrimInvite(code);
+      return { kind: 'skyrim', build: details.build, gameId: getGameDirectory('steam-489830') ? 'steam-489830' : null };
+    }
     const invite = decodeInvite(code);
     return { ...invite, detected: Boolean(getGameDirectory(invite.gameId)) };
   });
