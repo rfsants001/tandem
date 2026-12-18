@@ -180,6 +180,11 @@ export function registerWorkflow(
   const usage = new AiUsage(join(userData, 'ai-usage.json'));
   const installer = new Installer(join(userData, 'install-journals'));
   const log = new DiagnosticLog();
+  const diagnosticHeader = Promise.all(['discovery.json', 'mod-recommendations.json'].map(file => readFile(join(catalog, file))))
+    .then(files => files.reduce((hash, data) => hash.update(data), createHash('sha256')).digest('hex').slice(0, 16))
+    .catch(() => 'indisponível')
+    .then(revision => 'Tandem ' + app.getVersion() + ' · Teste 1 · Catálogo ' + revision);
+  async function diagnostics() { return (await diagnosticHeader) + '\n' + log.export(); }
   const findRoutes = createRouteFinder();
   type Draft = { upgradeFrom?: string; target: string; payload: string; pkg: Package; gameId?: string; generated?: ReadonlyMap<string, Buffer>; expectedRevision?: string };
   let prepared: { reviewId: string; draft: Draft; pkg: Package; plan: InstallPlan; generated?: ReadonlyMap<string, Buffer> } | undefined;
@@ -1562,6 +1567,7 @@ export function registerWorkflow(
     })).toString('base64url');
     let code = choice.role === 'host' && choice.gameId ? encode(extra) : undefined;
     if (code && !inviteCode.safeParse(code).success) code = encode({});
+    log.add('Pacote ' + installation.slug + ' · ' + installation.version + ' · revisão ' + installation.revision.slice(0, 16));
     log.add('Parâmetros de sessão preparados via ' + mode + '.');
     nextLaunch = { ...(access ? { access } : {}), revision: installation.revision, root: target, slug: installation.slug, argument, mode, address: route.address, role: choice.role,
       endpoint: address, ...(code ? { invite: code } : {}), avatarSelection: session.avatarSelection, avatarModeSelection: session.avatarModeSelection,
@@ -1638,7 +1644,8 @@ export function registerWorkflow(
     const [gameId] = z.tuple([LibraryIdSchema.optional()]).parse(args);
     const target = gameId ? await selectedTarget(gameId) : await pickCopy();
     if (!target) return null;
-    const { slug, version } = await installer.installedPackage(target);
+    const { slug, version, revision } = await installer.installedPackage(target);
+    log.add('Pacote ' + slug + ' · ' + version + ' · revisão ' + revision.slice(0, 16));
     const { acceptance } = await sessionMetadata(slug, version);
     const logFile = await realpath(join(target, acceptance.logPath)).catch(() => null);
     if (!logFile) return 'Nenhum log do runtime encontrado no jogo.';
@@ -1667,15 +1674,15 @@ export function registerWorkflow(
   });
   register('diagnostic', (...args) => {
     z.tuple([]).parse(args);
-    return log.export();
+    return diagnostics();
   });
   register('copySessionReport', (...args) => {
     const [report] = z.tuple([z.string().startsWith('Relatório Tandem').max(4096)]).parse(args);
     clipboard.writeText(report);
   });
-  register('copyDiagnostic', (...args) => {
+  register('copyDiagnostic', async (...args) => {
     z.tuple([]).parse(args);
-    clipboard.writeText(log.export());
+    clipboard.writeText(await diagnostics());
     return true;
   });
 

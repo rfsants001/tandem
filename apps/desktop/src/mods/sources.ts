@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { digest, type Archive } from './recipe.js';
 
-export const agent = 'Tandem/0.0.8';
+export const agent = 'Tandem/0.0.9';
 const api = 'https://api.nexusmods.com';
 export const credential = z.string().trim().min(12).max(1024).regex(/^[!-~]+$/);
 export function nexusHeaders(key: string) {

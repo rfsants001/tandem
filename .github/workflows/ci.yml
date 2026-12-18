@@ -31,9 +31,20 @@ jobs:
         with:
           python-version: '3.14'
 
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level moderate
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm validate:profiles
       - run: pnpm -r --if-present test
       - run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -m unittest discover -s tests
+      - run: node tools/test-peers.mjs
+      - name: Smoke test sandboxed desktop
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        run: pnpm exec electron scripts/smoke.cjs
+      - name: Check Windows release inputs
+        run: python apps/desktop/scripts/package-windows.py --check-source

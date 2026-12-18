@@ -1,6 +1,7 @@
 """Build the local Windows NSIS installer from an Electron Builder --dir output."""
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -17,6 +18,27 @@ def nsis(value):
     if any(char in text for char in ('\r', '\n', '"')):
         raise ValueError("Unsupported character in installer path")
     return text.replace('$', '$$')
+
+
+def validate_stage(source):
+    required = ['Tandem.exe', 'resources/app.asar', 'resources/catalog/mod-recommendations.json',
+                'resources/catalog/discovery.json', 'resources/mono-authoring/compiler/dotnet.exe',
+                'resources/mono-authoring/TandemPoseLink.cs', 'resources/mono-authoring/TandemPosePlugin.cs',
+                'resources/mono-authoring/TandemPoseAvatar.cs', 'resources/mono-authoring/TandemSessionHud.cs',
+                'resources/mono-authoring/bepinex-mono.json']
+    for name in required:
+        entry = source / name
+        if not entry.is_file() or entry.is_symlink() or entry.stat().st_size == 0:
+            raise ValueError(f'Incomplete Windows package: {name}')
+    for file in source.rglob('*'):
+        if file.is_symlink() or file.suffix.lower() in {'.pfx', '.key', '.credential', '.sav', '.log', '.map', '.env'}:
+            raise ValueError(f'Unexpected file in release: {file.name}')
+    for name in ['discovery.json', 'mod-recommendations.json']:
+        if (source / 'resources/catalog' / name).read_bytes() != (APP.parents[1] / 'games' / name).read_bytes():
+            raise ValueError(f'Stale catalog: {name}')
+    for file in (APP.parents[1] / 'adapters/unity/mono-pose').glob('TandemPose*.cs'):
+        if (source / 'resources/mono-authoring' / file.name).read_bytes() != file.read_bytes():
+            raise ValueError(f'Stale adapter: {file.name}')
 
 
 def create_script(source, installer, version):
@@ -71,17 +93,30 @@ def create_script(source, installer, version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--check-source', action='store_true')
     args = parser.parse_args()
+    if args.check_source:
+        for name in ['dist/main/main.cjs', 'dist/main/campaign.cjs', 'dist/preload/preload.cjs', 'renderer/index.html']:
+            if not (APP / name).stat().st_size:
+                raise ValueError(f'Empty artifact: {name}')
+        with tempfile.TemporaryDirectory(prefix='tandem-verify-') as temp:
+            try:
+                validate_stage(Path(temp))
+            except ValueError:
+                return
+        raise ValueError('Accepted a partial release')
     version = json.loads((APP / 'package.json').read_text(encoding='utf-8'))['version']
     if not re.fullmatch(r'\d+\.\d+\.\d+', version):
         parser.error('Invalid application version')
     output = (args.output or APP / 'release' / f'Tandem Setup {version}.exe').resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     source = APP / 'release' / 'win-unpacked'
+    validate_stage(source)
     with tempfile.TemporaryDirectory(prefix='tandem-nsis-') as temporary:
         script = Path(temporary) / 'Setup.nsi'
         script.write_text(create_script(source, output, version), encoding='utf-8')
         subprocess.run(['makensis', '-V2', str(script)], check=True)
+    output.with_suffix('.exe.sha256').write_text(hashlib.sha256(output.read_bytes()).hexdigest() + '  ' + output.name + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':

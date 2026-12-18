@@ -39,8 +39,9 @@ extraResources:
     filter:
       - "bepinex-mono.json"
       - "bepinex-mono/**"
-      - "TandemSessionHud.cs"
       - "compiler/**"
+  - from: ../../adapters/shared/SessionHud.cs
+    to: mono-authoring/TandemSessionHud.cs
   - from: ../../adapters/unity/mono-pose
     to: mono-authoring
     filter:
