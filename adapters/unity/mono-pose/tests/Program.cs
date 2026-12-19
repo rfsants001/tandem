@@ -94,7 +94,8 @@ if (args[0] == "access")
 bool host = args[0].StartsWith("host", StringComparison.Ordinal);
 bool sceneTest = args[0].EndsWith("-scene", StringComparison.Ordinal);
 bool wrongBuild = args[0] == "wrong-build" || args[0] == "wrong-key";
-bool museum = args[0].Contains("museum", StringComparison.Ordinal);
+// Invalid peers must use the same protocol to exercise the build and invitation checks.
+bool museum = wrongBuild || args[0].Contains("museum", StringComparison.Ordinal);
 var identity = new byte[32];
 if (args[0] == "wrong-build") identity[0] = 1;
 var invitation = new byte[32];
@@ -104,33 +105,44 @@ if (!PoseLink.PrivateAddress(IPAddress.Loopback) || PoseLink.PrivateAddress(IPAd
     throw new InvalidOperationException("Private address boundary");
 link.Start();
 var clock = Stopwatch.StartNew();
-bool mismatchObserved = false;
-while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
+// dotnet can start the two processes seconds apart on a busy runner.
+// Start the scene and movement phases from observations of the peer.
+long? differentSince = null;
+long? initialPoseAt = null;
+long? connectedAt = null;
+while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 15000))
 {
     if (host && link.Pending(out int ticket) != null)
     {
         if (link.Approve(ticket - 1)) throw new InvalidOperationException("Stale authorization");
         if (link.ReadWorld().Available || !link.Approve(ticket)) throw new InvalidOperationException("Approval failed");
     }
-    var scene = sceneTest && !host && clock.ElapsedMilliseconds < 1200 ? 2UL : 1UL;
+    long now = clock.ElapsedMilliseconds;
+    if (connectedAt.HasValue && now - connectedAt.Value >= 7500) break;
+    bool waitingForScene = !differentSince.HasValue || now - differentSince.Value < 1200;
+    var scene = sceneTest && !host && waitingForScene ? 2UL : 1UL;
+    bool move = initialPoseAt.HasValue && now - initialPoseAt.Value >= 1300;
     var objects = new ObjectPoint[host ? ObjectPoint.Batch : 1];
     objects[0] = new ObjectPoint { Id = 25, X = host ? 8.5f : 10 };
     link.Publish(new Pose { Available = true, Scene = scene, Avatar = host ? AvatarKind.Robot : AvatarKind.Archaeologist,
-        UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (clock.ElapsedMilliseconds < 2500 ? 0 : 5),
+        UsesGameModel = host, Yaw = host ? 45f : 135f, X = (host ? 100 : 200) + (move ? 5 : 0),
         WorldStopped = museum, WorldState = host ? (ushort)4 : (ushort)0, WorldRequest = host ? (ushort)0 : (ushort)1101,
         Objects = objects, ActionId = 3, WorldEpoch = 12, ObjectMap = 87, Inventory = slots, Placed = host ? slots : null,
         Outfit = host ? (ushort)0 : (ushort)1536, Emote = host ? (byte)1 : (byte)2, EmoteId = 99 });
     var received = link.Read(out bool online, out bool moved, out SceneState comparison, out int sent, out int packets);
+    if (online) connectedAt ??= now;
     if (comparison == SceneState.Different)
     {
         if (received.Available || moved || link.ReadWorld().Available || link.ReadSignals().Emote != 0)
             throw new InvalidOperationException("Remote avatar or interaction escaped the scene boundary");
-        mismatchObserved = true;
+        differentSince ??= now;
     }
+    if (online && comparison == SceneState.Same && received.Available && received.X == (host ? 200 : 100))
+        initialPoseAt ??= now;
     if (wrongBuild && online) throw new InvalidOperationException("Wrong build accepted");
-    if (!wrongBuild && online && moved && received.Available && received.X == (host ? 205 : 105) && sent >= 2 && packets >= 2)
+    if (!wrongBuild && online && move && moved && received.Available && received.X == (host ? 205 : 105) && sent >= 2 && packets >= 2)
     {
-        if (comparison != SceneState.Same || (sceneTest && !mismatchObserved)) throw new InvalidOperationException("Scene match was not verified");
+        if (comparison != SceneState.Same || (sceneTest && !differentSince.HasValue)) throw new InvalidOperationException("Scene match was not verified");
         if (received.Avatar != (host ? AvatarKind.Archaeologist : AvatarKind.Robot) || received.UsesGameModel == host
             || received.Yaw != (host ? 135f : 45f)) throw new InvalidOperationException("Remote avatar identity was not preserved");
         var world = link.ReadWorld();
@@ -149,5 +161,6 @@ while (clock.ElapsedMilliseconds < (wrongBuild ? 1500 : 7500))
     }
     Thread.Sleep(25);
 }
-if (!wrongBuild) throw new InvalidOperationException("The other process did not report movement");
-Console.WriteLine("Mismatching build rejected.");
+if (!wrongBuild) throw new InvalidOperationException(
+    $"{args[0]} did not receive movement (connected={connectedAt.HasValue}, different={differentSince.HasValue}, initial={initialPoseAt.HasValue})");
+Console.WriteLine($"{args[0]} rejected.");
